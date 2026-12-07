@@ -47,6 +47,24 @@ class PreviewNavigationPolicyTest {
         assertNull(PreviewNavigationPolicy.forTicket("https://$HOST/", "https://$HOST/__rafiq/enter", BRIDGE))
     }
 
+    @Test
+    fun the_bridge_host_is_blocked_on_every_port_and_the_preview_origin_still_loads() {
+        // A preview on a host of its own, so only the bridge-host rule can block the bridge's other ports.
+        val bridge = WebOrigin("https", "rafiq-server.example.com", 443)
+        val ownHost = PreviewNavigationPolicy(WebOrigin("https", "preview.example.com", 443), bridge)
+
+        assertEquals(WebDecision.Load, ownHost.decide("https://preview.example.com/", NAVIGATION))
+        assertEquals(WebDecision.Load, ownHost.decide("https://cdn.example.net/app.js", SUB_RESOURCE))
+        val blocked = block(BlockReason.BRIDGE_ORIGIN)
+        assertEquals(blocked, ownHost.decide("https://rafiq-server.example.com:8443/sessions", SUB_RESOURCE))
+        assertEquals(blocked, ownHost.decide("https://rafiq-server.example.com:9000/", NAVIGATION))
+        assertEquals(blocked, ownHost.decide("https://rafiq-server.example.com/sessions", SUB_RESOURCE))
+
+        // The preview's own origin is checked first, even when it shares the bridge's host.
+        val sameHost = PreviewNavigationPolicy(WebOrigin("https", "rafiq-server.example.com", 8443), bridge)
+        assertEquals(WebDecision.Load, sameHost.decide("https://rafiq-server.example.com:8443/", PAGE_REQUEST))
+    }
+
     companion object {
         private const val HOST = "rafiq-server.example.ts.net"
         private val PREVIEW = WebOrigin("https", HOST, 8443)

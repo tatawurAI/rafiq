@@ -107,7 +107,6 @@ private val PAGES =
         DevicePage("Microsoft", Regex("""login\.microsoftonline\.com"""), Regex(".*/deviceauth")),
         DevicePage("Google", Regex("""(www\.)?google\.com"""), Regex("/device")),
         DevicePage("AWS", Regex("""device\.sso\.[a-z0-9-]+\.amazonaws\.com""")),
-        DevicePage("AWS", Regex("""[a-z0-9-]+\.awsapps\.com"""), fragment = Regex(".*device.*")),
     )
 
 /** The longest code, dashes included (ADR 0015). */

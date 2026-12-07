@@ -36,6 +36,37 @@ class EventSerializationTest {
         assertEquals(expected, encode(event))
     }
 
+    @Test
+    fun a_device_code_sign_in_and_its_clearing_have_the_documented_wire_shape() {
+        val required =
+            EventPayload.AuthRequired(
+                id = "au-1",
+                provider = "GitHub",
+                kind = AuthKind.DEVICE_CODE,
+                url = "https://github.com/login/device",
+                code = "WDJB-MJHT",
+            )
+
+        assertEquals(
+            """{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"auth_required","id":"au-1",""" +
+                """"provider":"GitHub","kind":"device_code","url":"https://github.com/login/device",""" +
+                """"code":"WDJB-MJHT"}}""",
+            encode(event(required)),
+        )
+        assertEquals(
+            """{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"auth_resolved","id":"au-1",""" +
+                """"outcome":"completed"}}""",
+            encode(event(EventPayload.AuthResolved(id = "au-1", outcome = AuthOutcome.COMPLETED))),
+        )
+        // A newer bridge may add outcomes. They read as unknown, and the card still goes away.
+        val newer =
+            decode(
+                """{"session_id":"s-1","seq":8,"ts_ms":0,"payload":{"type":"auth_resolved","id":"au-1",""" +
+                    """"outcome":"relayed"}}""",
+            )
+        assertEquals(EventPayload.AuthResolved("au-1", AuthOutcome.UNKNOWN), newer.payload)
+    }
+
     private val session =
         Session(
             id = "s-1",
@@ -102,6 +133,7 @@ class EventSerializationTest {
                 url = "https://example.com/device",
                 code = "ABCD-1234",
             ),
+            EventPayload.AuthResolved(id = "au-1", outcome = AuthOutcome.SUPERSEDED),
             EventPayload.PreviewAvailable(
                 id = "p-1",
                 url = "https://server.example.ts.net:3000",

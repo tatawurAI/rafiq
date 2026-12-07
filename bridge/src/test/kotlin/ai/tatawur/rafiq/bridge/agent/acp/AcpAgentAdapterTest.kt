@@ -4,9 +4,12 @@ import ai.tatawur.rafiq.bridge.agent.TurnInProgressException
 import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.ApprovalOptionKind
 import ai.tatawur.rafiq.protocol.ApprovalOutcome
+import ai.tatawur.rafiq.protocol.AuthKind
+import ai.tatawur.rafiq.protocol.AuthOutcome
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
 import ai.tatawur.rafiq.protocol.ThreadKind
+import ai.tatawur.rafiq.protocol.ToolCallStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -160,6 +163,33 @@ class AcpAgentAdapterTest {
                 events.filterIsInstance<EventPayload.Message>().single { it.role == MessageRole.SYSTEM }
             assertEquals(MAIN_THREAD_ID, message.threadId)
             assertTrue("weather_report" in message.text())
+        }
+
+    @Test
+    fun a_device_code_printed_by_a_running_command_is_one_card_that_goes_when_the_command_finishes() =
+        runScript("device-code.jsonl") { run ->
+            run.session.prompt(MAIN_THREAD_ID, "Sign in to GitHub.")
+            val events = run.drain()
+
+            val card = events.filterIsInstance<EventPayload.AuthRequired>().single()
+            assertEquals("GitHub", card.provider)
+            assertEquals(AuthKind.DEVICE_CODE, card.kind)
+            assertEquals("https://github.com/login/device", card.url)
+            assertEquals("WDJB-MJHT", card.code)
+            assertEquals(
+                listOf(EventPayload.AuthResolved(card.id, AuthOutcome.COMPLETED)),
+                events.filterIsInstance<EventPayload.AuthResolved>(),
+            )
+
+            // The card goes up while the command runs and comes down with its completion, not later.
+            val shown = events.indexOf(card)
+            val finished =
+                events.indexOfFirst {
+                    it is EventPayload.ToolCall && it.id == "call_001" && it.status == ToolCallStatus.COMPLETED
+                }
+            val cleared = events.indexOfFirst { it is EventPayload.AuthResolved }
+            assertTrue(shown < finished, "the card showed before the command finished")
+            assertEquals(finished + 1, cleared)
         }
 
     @Test

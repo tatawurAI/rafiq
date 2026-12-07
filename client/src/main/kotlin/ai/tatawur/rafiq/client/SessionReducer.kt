@@ -83,8 +83,16 @@ private fun SessionScreenState.apply(event: Event): SessionScreenState =
         is EventPayload.TurnProgress -> trackProgress(payload)
         is EventPayload.PromptDelivery -> copy(deliveries = deliveries + (payload.clientId to payload))
         is EventPayload.ChatIncomplete -> putChatIncomplete(payload, event.seq)
+        is EventPayload.AuthResolved -> removeNotice("auth:${payload.id}")
         else -> putNotice(noticeFor(payload, event.seq))
     }
+
+/** Takes a notice off whichever timeline holds it. A sign-in that is over leaves nothing to act on. */
+private fun SessionScreenState.removeNotice(key: String): SessionScreenState =
+    copy(
+        timelines =
+            timelines.mapValues { (_, items) -> items.filterNot { it is TimelineItem.Notice && it.key == key } },
+    )
 
 /** A turn that ends, or one whose phase this build does not know, leaves no progress line. */
 private fun SessionScreenState.trackProgress(payload: EventPayload.TurnProgress): SessionScreenState =

@@ -1,5 +1,7 @@
 package ai.tatawur.rafiq.bridge
 
+import ai.tatawur.rafiq.bridge.files.GitDiffer
+import ai.tatawur.rafiq.bridge.files.ProjectFileBrowser
 import ai.tatawur.rafiq.bridge.hook.HookSetup
 import ai.tatawur.rafiq.bridge.projects.ProjectCatalog
 import ai.tatawur.rafiq.bridge.push.PushRegistry
@@ -14,6 +16,7 @@ import ai.tatawur.rafiq.bridge.server.LoggingAuditLog
 import ai.tatawur.rafiq.bridge.server.devRoutes
 import ai.tatawur.rafiq.bridge.server.deviceRoutes
 import ai.tatawur.rafiq.bridge.server.eventsRoute
+import ai.tatawur.rafiq.bridge.server.fileRoutes
 import ai.tatawur.rafiq.bridge.server.hookRoutes
 import ai.tatawur.rafiq.bridge.server.installErrorShape
 import ai.tatawur.rafiq.bridge.server.installSecurity
@@ -52,6 +55,8 @@ import kotlinx.coroutines.runBlocking
  *   sockets at once.
  * @param hooks the hook installer for tmux sessions, which adds `/sessions/{id}/hooks`. Null keeps it out.
  * @param projects the project picker's catalog, which adds `/projects`. Null keeps it out.
+ * @param files reads a session's project folder for `GET /files` and `GET /files/content`.
+ * @param diffs runs git for `GET /git/diff`.
  * @param push the per-device push registrations, which add `/devices/me/push`. Null keeps them out.
  * @param audit where each Chat prompt and approval answer from a phone is recorded.
  * @param deviceOf names the device a call came from, for the connection registry and the per-device terminal
@@ -69,6 +74,8 @@ fun Application.bridgeModule(
     hooks: HookSetup? = null,
     projects: ProjectCatalog? = null,
     push: PushRegistry? = null,
+    files: ProjectFileBrowser = ProjectFileBrowser(),
+    diffs: GitDiffer = GitDiffer(),
     audit: AuditLog = LoggingAuditLog(),
     deviceOf: (ApplicationCall) -> String = { it.attributes.getOrNull(DevicePrincipalKey)?.deviceId ?: UNKNOWN_DEVICE },
 ) {
@@ -94,6 +101,7 @@ fun Application.bridgeModule(
         devices?.let { deviceRoutes(it) }
         hooks?.let { hookRoutes(it, sessions, deviceOf, audit) }
         projects?.let { projectRoutes(it) }
+        fileRoutes(sessions, files, diffs)
         push?.let { pushRoutes(it, deviceOf) }
         if (devPage) devRoutes(sessions)
         // Open to any caller on purpose, though the host and origin checks still apply: it reveals only

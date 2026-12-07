@@ -121,10 +121,28 @@ class CoverModelTest {
 
         val (first, second) = cards(CoverModel.of(items, locked = false, paired = true)).map { it.approval!! }
 
-        assertEquals("deny", first.denyOptionId)
+        assertTrue(first.canDeny)
         assertFalse(first.canApprove)
-        assertNull(second.denyOptionId)
+        assertFalse(second.canDeny)
         assertTrue(second.canApprove)
+    }
+
+    // A widget host can rewrite a list button's extras. Deny therefore takes the option from the approval it
+    // names, so no forged extra can turn Deny into an allow without an unlock.
+    @Test
+    fun deny_sends_only_the_named_approvals_own_deny_option() {
+        val both = approval("weather-app", options = arrayOf(allow, deny))
+        val allowOnly = approval("docs-site", options = arrayOf(allow))
+        val items =
+            listOf(
+                item("weather-app", AgentState.WAITING_ON_YOU, approvals = listOf(both)),
+                item("docs-site", AgentState.WAITING_ON_YOU, approvals = listOf(allowOnly)),
+            )
+
+        assertEquals("deny", CoverModel.denyOption(items, "weather-app", both.id))
+        assertNull(CoverModel.denyOption(items, "docs-site", allowOnly.id), "no deny option: nothing is sent")
+        assertNull(CoverModel.denyOption(items, "weather-app", "a-gone"), "an approval no longer open")
+        assertNull(CoverModel.denyOption(items, "docs-site", both.id), "an approval named under another session")
     }
 
     // An injected agent can hide a second command after a harmless first line. The card shows the first
@@ -140,22 +158,56 @@ class CoverModelTest {
         assertEquals(2, shown.lineCount)
     }
 
-    // Approve must reach the Approve screen and its biometric Keystore check, after an unlock, exactly as from
-    // a notification. Deny is the only action that runs without an unlock.
+    // The widget's buttons and CoverGateActivity act on CoverAction.route and nothing else. Approve must reach
+    // the Approve screen and its biometric Keystore check after an unlock, exactly as from a notification, and
+    // Deny is the only action that runs without an unlock.
     @Test
     fun only_approve_opens_the_approve_screen_and_only_deny_skips_the_unlock() {
-        val actions =
+        val routes =
             listOf(
                 CoverAction.Unlock,
+                CoverAction.OpenApp,
                 CoverAction.Open("s"),
                 CoverAction.Approve("s", "a"),
-                CoverAction.Deny("s", "a", "deny"),
-                CoverAction.QuickReply("s", "Yes, go ahead"),
+                CoverAction.Deny("s", "a"),
+                CoverAction.QuickReply("s", CoverReply.YES),
                 CoverAction.Voice("s"),
-            )
+            ).associate { it::class.simpleName to it.route }
 
-        assertEquals(listOf<CoverAction>(CoverAction.Approve("s", "a")), actions.filter { it.opensApproveScreen })
-        assertEquals(listOf<CoverAction>(CoverAction.Deny("s", "a", "deny")), actions.filterNot { it.needsUnlock })
+        assertEquals<Map<String?, CoverRoute>>(
+            mapOf(
+                "Unlock" to CoverRoute.REDRAW,
+                "OpenApp" to CoverRoute.OPEN_APP,
+                "Open" to CoverRoute.OPEN_SESSION,
+                "Approve" to CoverRoute.APPROVE_SCREEN,
+                "Deny" to CoverRoute.DENY_IN_PLACE,
+                "QuickReply" to CoverRoute.SEND_PROMPT,
+                "Voice" to CoverRoute.VOICE_SCREEN,
+            ),
+            routes,
+        )
+        assertEquals(listOf(CoverRoute.DENY_IN_PLACE), CoverRoute.entries.filterNot { it.needsUnlock })
+    }
+
+    // Glance's receiver throws on its own actions sent with missing extras, so another app could crash Rafiq.
+    @Test
+    fun the_exported_widget_receiver_passes_on_only_what_android_sends_a_widget() {
+        assertTrue(WidgetBroadcasts.accepts("android.appwidget.action.APPWIDGET_UPDATE"))
+        assertTrue(WidgetBroadcasts.accepts("android.appwidget.action.APPWIDGET_DELETED"))
+        assertTrue(WidgetBroadcasts.accepts("android.appwidget.action.APPWIDGET_UPDATE_OPTIONS"))
+        assertFalse(WidgetBroadcasts.accepts("androidx.glance.appwidget.action.TRIGGER_LAMBDA"))
+        assertFalse(WidgetBroadcasts.accepts("androidx.glance.appwidget.action.DEBUG_UPDATE"))
+        assertFalse(WidgetBroadcasts.accepts(null))
+    }
+
+    @Test
+    fun each_session_keeps_one_list_id_and_no_two_sessions_share_one() {
+        val ids = StableIds()
+        // "Aa" and "BB" have the same hash code.
+        val first = listOf("Aa", "BB", "weather-app").map(ids::of)
+
+        assertEquals(first, listOf("Aa", "BB", "weather-app").map(ids::of))
+        assertEquals(3, first.toSet().size)
     }
 
     @Test
@@ -174,6 +226,16 @@ class CoverModelTest {
             listOf("weather-app" to AgentState.WAITING_ON_YOU, "docs-site" to AgentState.DONE),
             merged.map { it.session.id to it.session.status },
         )
+    }
+
+    // A session your server dropped must go from the cover screen, even though the app's cache still has it.
+    @Test
+    fun a_successful_fetch_decides_which_sessions_exist_and_a_failed_one_leaves_the_cache() {
+        val cached = listOf(item("weather-app", AgentState.WORKING, 5), item("old-session", AgentState.DONE, 9))
+        val fetched = listOf(item("weather-app", AgentState.WORKING, 5))
+
+        assertEquals(listOf("weather-app"), CoverModel.merge(cached, fetched).map { it.session.id })
+        assertEquals(listOf("old-session", "weather-app"), CoverModel.merge(cached, null).map { it.session.id })
     }
 
     @Test

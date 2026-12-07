@@ -82,22 +82,24 @@ private object CoverColors {
     val deletion = ColorProvider(darkRafiqColors.deletion)
 }
 
-/** The Glance action for [action]: Deny runs in place, everything else goes through [CoverGateActivity]. */
+/**
+ * The Glance action for [action], from its [CoverAction.route]: a route that needs no unlock runs in place,
+ * every other one goes through [CoverGateActivity]. A button carries ids only, never an option id.
+ */
 private fun glanceAction(
     context: Context,
     action: CoverAction,
-): Action =
-    if (action is CoverAction.Deny) {
+): Action {
+    val session = action.session
+    val approval = action.approval
+    return if (!action.route.needsUnlock && session != null && approval != null) {
         actionRunCallback<CoverDenyCallback>(
-            actionParametersOf(
-                CoverDenyCallback.SESSION to action.sessionId,
-                CoverDenyCallback.APPROVAL to action.approvalId,
-                CoverDenyCallback.OPTION to action.optionId,
-            ),
+            actionParametersOf(CoverDenyCallback.SESSION to session, CoverDenyCallback.APPROVAL to approval),
         )
     } else {
         actionStartActivity(CoverGateActivity.intent(context, action))
     }
+}
 
 @Composable
 internal fun CoverContent(view: CoverView) {
@@ -111,7 +113,7 @@ internal fun CoverContent(view: CoverView) {
     ) {
         when (view) {
             CoverView.NotPaired -> {
-                Message(context.getString(R.string.cover_not_paired), CoverAction.Unlock)
+                Message(context.getString(R.string.cover_not_paired), CoverAction.OpenApp)
             }
 
             is CoverView.Locked -> {
@@ -130,7 +132,7 @@ internal fun CoverContent(view: CoverView) {
     }
 }
 
-/** One line in the middle of the widget. Tapping it asks for the unlock, then shows the cards. */
+/** One line in the middle of the widget. Tapping it runs [onTap]: an unlock, or opening the app to pair. */
 @Composable
 private fun Message(
     text: String,
@@ -149,7 +151,7 @@ private fun Message(
 private fun Cards(view: CoverView.Cards) {
     val context = LocalContext.current
     LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
-        items(view.cards, itemId = { it.sessionId.hashCode().toLong() }) { card ->
+        items(view.cards, itemId = { it.itemId }) { card ->
             Column(modifier = GlanceModifier.fillMaxWidth().padding(bottom = spacing.small)) {
                 Card(card)
             }
@@ -246,15 +248,15 @@ private fun ApprovalPart(
     }
     Spacer(GlanceModifier.height(spacing.small))
     Row(modifier = GlanceModifier.fillMaxWidth()) {
-        approval.denyOptionId?.let { option ->
+        if (approval.canDeny) {
             Chip(
                 label = context.getString(R.string.push_action_deny),
-                action = CoverAction.Deny(card.sessionId, approval.approvalId, option),
+                action = CoverAction.Deny(card.sessionId, approval.approvalId),
                 textColor = CoverColors.deletion,
                 modifier = GlanceModifier.defaultWeight(),
             )
         }
-        if (approval.denyOptionId != null && approval.canApprove) Spacer(GlanceModifier.width(spacing.small))
+        if (approval.canDeny && approval.canApprove) Spacer(GlanceModifier.width(spacing.small))
         if (approval.canApprove) {
             Chip(
                 label = context.getString(R.string.push_action_approve),
@@ -269,13 +271,12 @@ private fun ApprovalPart(
 @Composable
 private fun Replies(card: CoverCard) {
     val context = LocalContext.current
-    val replies = listOf(R.string.quick_reply_yes, R.string.quick_reply_tests).map(context::getString)
     Spacer(GlanceModifier.height(spacing.small))
     Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        replies.forEach { text ->
+        CoverReply.entries.forEach { reply ->
             Chip(
-                label = text,
-                action = CoverAction.QuickReply(card.sessionId, text),
+                label = context.getString(replyText(reply)),
+                action = CoverAction.QuickReply(card.sessionId, reply),
                 textColor = CoverColors.text,
                 modifier = GlanceModifier.defaultWeight(),
             )
@@ -334,17 +335,3 @@ private fun statusColor(status: AgentState): ColorProvider =
         AgentState.ERROR -> CoverColors.deletion
         AgentState.DONE, AgentState.UNKNOWN -> CoverColors.muted
     }
-
-private fun noteText(
-    context: Context,
-    note: CoverNote,
-): String =
-    context.getString(
-        when (note) {
-            CoverNote.SENT -> R.string.push_result_sent
-            CoverNote.ALREADY_ANSWERED -> R.string.push_result_already_answered
-            CoverNote.BUSY -> R.string.cover_note_busy
-            CoverNote.UNREACHABLE -> R.string.cover_note_unreachable
-            CoverNote.FAILED -> R.string.cover_note_failed
-        },
-    )

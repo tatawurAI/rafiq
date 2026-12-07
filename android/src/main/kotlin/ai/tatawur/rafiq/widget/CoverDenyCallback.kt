@@ -5,7 +5,11 @@ import androidx.glance.GlanceId
 import androidx.glance.action.ActionParameters
 import androidx.glance.appwidget.action.ActionCallback
 
-/** Deny from a card. It runs in the app, needs no unlock, and never sends anything but the deny option. */
+/**
+ * Deny from a card. It runs in the app and needs no unlock. Glance fills a list button's extras into a mutable
+ * PendingIntent, so the widget host could rewrite them: the callback therefore takes only which approval is
+ * meant, and [CoverScreen.deny] finds that approval's own deny option, or sends nothing.
+ */
 class CoverDenyCallback : ActionCallback {
     override suspend fun onAction(
         context: Context,
@@ -14,15 +18,11 @@ class CoverDenyCallback : ActionCallback {
     ) {
         val session = parameters[SESSION]
         val approval = parameters[APPROVAL]
-        val option = parameters[OPTION]
-        if (session != null && approval != null && option != null) {
-            CoverScreen.of(context).deny(CoverAction.Deny(session, approval, option))
-        }
+        if (session != null && approval != null) CoverScreen.of(context).deny(CoverAction.Deny(session, approval))
     }
 
     companion object {
         val SESSION = ActionParameters.Key<String>("session_id")
         val APPROVAL = ActionParameters.Key<String>("approval_id")
-        val OPTION = ActionParameters.Key<String>("option_id")
     }
 }

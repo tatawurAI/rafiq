@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 
 /**
@@ -46,6 +47,7 @@ import kotlinx.coroutines.launch
 class CoverVoiceActivity : ComponentActivity() {
     private var transcript by mutableStateOf("")
     private var sending by mutableStateOf(false)
+    private var label by mutableStateOf("")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -59,12 +61,16 @@ class CoverVoiceActivity : ComponentActivity() {
             return
         }
         val screen = CoverScreen.of(this)
-        val label =
-            (screen.shown.value as? CoverView.Cards)
-                ?.cards
-                ?.firstOrNull { it.sessionId == sessionId }
-                ?.label
-                .orEmpty()
+        // Read afresh: what the widget last drew may be the locked view, which names no session.
+        lifecycleScope.launch {
+            screen.recompute()
+            label =
+                (screen.shown.value as? CoverView.Cards)
+                    ?.cards
+                    ?.firstOrNull { it.sessionId == sessionId }
+                    ?.label
+                    .orEmpty()
+        }
         val scope = (application as RafiqApplication).container.push.scope
         setContent {
             RafiqTheme {
@@ -79,8 +85,8 @@ class CoverVoiceActivity : ComponentActivity() {
                             sending = true
                             // Sent in the app's scope, so closing this screen does not stop it. The outcome
                             // shows on the session's card.
-                            val reply = CoverAction.QuickReply(sessionId, transcript)
-                            scope.launch { screen.reply(reply) }
+                            val text = transcript
+                            scope.launch { screen.reply(sessionId, text) }
                             finish()
                         },
                         onCancel = ::finish,

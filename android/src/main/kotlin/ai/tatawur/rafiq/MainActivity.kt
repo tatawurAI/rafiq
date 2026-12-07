@@ -106,6 +106,7 @@ class MainActivity : ComponentActivity() {
                             onSessionShown = container.push::sessionShown,
                             coverReturn = coverReturns.pending,
                             onCoverReturnHandled = ::coverReturnHandled,
+                            files = container.files,
                         )
                     }
                 }

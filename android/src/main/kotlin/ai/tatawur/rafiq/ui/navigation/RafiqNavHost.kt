@@ -3,6 +3,9 @@ package ai.tatawur.rafiq.ui.navigation
 import ai.tatawur.rafiq.R
 import ai.tatawur.rafiq.client.ConnectionState
 import ai.tatawur.rafiq.client.SessionRepository
+import ai.tatawur.rafiq.files.ProjectFiles
+import ai.tatawur.rafiq.files.ProvideProjectLinks
+import ai.tatawur.rafiq.files.filesRoutes
 import ai.tatawur.rafiq.sessions.ApprovalGate
 import ai.tatawur.rafiq.sessions.HookSetupRoute
 import ai.tatawur.rafiq.sessions.HookSetupViewModel
@@ -70,6 +73,7 @@ import kotlinx.coroutines.flow.StateFlow
  * @param coverReturn the app came back to the main screen, as after unfolding, and has not acted on it yet.
  *   [onCoverReturnHandled] says it did, with the session the cover memory must forget, if any.
  * @param nowMs the phone's clock in milliseconds since the Unix epoch.
+ * @param files a session's project files and changes, or null to offer none.
  */
 @Suppress("LongMethod") // One destination per screen; splitting them would hide the graph.
 @Composable
@@ -88,6 +92,7 @@ fun RafiqNavHost(
     coverReturn: StateFlow<CoverReturn?> = MutableStateFlow(null),
     onCoverReturnHandled: (CoverReturn, forgetSessionId: String?) -> Unit = { _, _ -> },
     nowMs: () -> Long = System::currentTimeMillis,
+    files: ProjectFiles? = null,
 ) {
     val connection by sessions.connection.collectAsStateWithLifecycle()
     val start = remember { if (connection == ConnectionState.NotPaired) Routes.PAIRING else Routes.SESSIONS }
@@ -187,16 +192,18 @@ fun RafiqNavHost(
             }
             // A landing this screen did not take, as when it left first, must not fire on a later visit.
             DisposableEffect(entry.id) { onDispose { if (landAtLatest == sessionId) landAtLatest = null } }
-            SessionRoute(
-                viewModel = viewModel,
-                landAtLatest = landAtLatest == sessionId,
-                onLandedAtLatest = { landAtLatest = null },
-                onBack = { navController.popBackStack() },
-                onPairAgain = onPairAgain,
-                terminal = terminal,
-                approvals = approvals,
-                onOpenHooks = { navController.navigate(Routes.hooks(sessionId)) },
-            )
+            ProvideProjectLinks(sessionId, navController, enabled = files != null) {
+                SessionRoute(
+                    viewModel = viewModel,
+                    landAtLatest = landAtLatest == sessionId,
+                    onLandedAtLatest = { landAtLatest = null },
+                    onBack = { navController.popBackStack() },
+                    onPairAgain = onPairAgain,
+                    terminal = terminal,
+                    approvals = approvals,
+                    onOpenHooks = { navController.navigate(Routes.hooks(sessionId)) },
+                )
+            }
         }
         composable(
             route = Routes.HOOKS,
@@ -206,6 +213,7 @@ fun RafiqNavHost(
             val viewModel = viewModel(key = "hooks:$sessionId") { HookSetupViewModel(sessions, sessionId) }
             HookSetupRoute(viewModel = viewModel, onBack = { navController.popBackStack() })
         }
+        if (files != null) filesRoutes(files, navController)
     }
 }
 

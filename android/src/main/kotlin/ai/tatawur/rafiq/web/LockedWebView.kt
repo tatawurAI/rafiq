@@ -388,7 +388,8 @@ internal object WebStore {
     /** A browser opened: until it closes and its wipe finishes, the store may hold a page's data. */
     fun opened(context: Context) {
         alive++
-        prefs(context).edit { putBoolean(LEFT_OVER, true) }
+        // commit, not apply: the mark must be on disk before a page loads, in case the app is killed.
+        prefs(context).edit(commit = true) { putBoolean(LEFT_OVER, true) }
     }
 
     /** Wipes [webView]'s view data and the whole store, and returns once the cookies are gone. */
@@ -430,7 +431,7 @@ internal object WebStore {
         WebStorage.getInstance().deleteAllData()
         WebViewDatabase.getInstance(context).clearHttpAuthUsernamePassword()
         if (closing) alive = (alive - 1).coerceAtLeast(0)
-        if (alive == 0) prefs(context).edit { putBoolean(LEFT_OVER, false) }
+        if (alive == 0) prefs(context).edit(commit = true) { putBoolean(LEFT_OVER, false) }
     }
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

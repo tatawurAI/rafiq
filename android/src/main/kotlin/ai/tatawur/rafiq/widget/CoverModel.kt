@@ -52,6 +52,7 @@ sealed interface CoverView {
  *   not in the middle of a turn. Quick replies hide while an approval waits, as in the composer, so they are
  *   never mistaken for an answer.
  * @property note what happened to the last answer sent from this card, or null.
+ * @property itemId the card's id in the widget's list, the same for a session for as long as the process lives.
  */
 data class CoverCard(
     val sessionId: String,
@@ -62,6 +63,7 @@ data class CoverCard(
     val moreApprovals: Int,
     val canReply: Boolean,
     val note: CoverNote?,
+    val itemId: Long,
 )
 
 /**
@@ -71,14 +73,15 @@ data class CoverCard(
  * @property firstLine the request's first line. The card says how many lines there are, and the Approve
  *   screen shows all of them.
  * @property lineCount lines in the whole request.
- * @property denyOptionId the option Deny sends, or null when the agent offers no deny option.
+ * @property canDeny true when the agent offers a deny option. Deny looks that option up again when you tap it
+ *   (see [CoverModel.denyOption]); the widget's buttons never carry an option id.
  * @property canApprove true when the agent offers an option other than deny.
  */
 data class CoverApproval(
     val approvalId: String,
     val firstLine: String,
     val lineCount: Int,
-    val denyOptionId: String?,
+    val canDeny: Boolean,
     val canApprove: Boolean,
 )
 
@@ -114,12 +117,15 @@ object CoverModel {
      * @param locked true when the phone is locked or its screen is off. Nothing about a session is shown then.
      * @param paired false when there is no pairing or your server refused this phone.
      * @param notes the last answer's outcome per session id.
+     * @param ids gives each session's card its list id.
      */
+    @Suppress("LongParameterList") // Each input is one fact the view depends on; the last two have defaults.
     fun of(
         items: List<SessionListItem>,
         locked: Boolean,
         paired: Boolean,
         notes: Map<String, CoverNote> = emptyMap(),
+        ids: StableIds = StableIds(),
         maxCards: Int = MAX_CARDS,
     ): CoverView =
         when {
@@ -138,7 +144,7 @@ object CoverModel {
             else -> {
                 val ordered = items.sortedBy(::urgency)
                 CoverView.Cards(
-                    cards = ordered.take(maxCards).map { card(it, notes[it.session.id]) },
+                    cards = ordered.take(maxCards).map { card(it, notes[it.session.id], ids.of(it.session.id)) },
                     more = (ordered.size - maxCards).coerceAtLeast(0),
                 )
             }
@@ -158,6 +164,7 @@ object CoverModel {
     private fun card(
         item: SessionListItem,
         note: CoverNote?,
+        itemId: Long,
     ): CoverCard {
         val approval = item.openApprovals.firstOrNull()?.let(::approval)
         return CoverCard(
@@ -169,6 +176,7 @@ object CoverModel {
             moreApprovals = (item.openApprovals.size - 1).coerceAtLeast(0),
             canReply = approval == null && item.session.status != AgentState.WORKING,
             note = note,
+            itemId = itemId,
         )
     }
 
@@ -178,33 +186,69 @@ object CoverModel {
             approvalId = card.id,
             firstLine = text.lines.firstOrNull()?.takeIf { it.isNotBlank() } ?: card.description,
             lineCount = text.lineCount,
-            denyOptionId = card.options.firstOrNull { it.kind == ApprovalOptionKind.DENY }?.id,
+            canDeny = card.options.any { it.kind == ApprovalOptionKind.DENY },
             canApprove = card.options.any { it.kind != ApprovalOptionKind.DENY },
         )
     }
 
     /**
-     * The sessions the widget draws from: the app's cache and the widget's own latest fetch, one per session,
-     * keeping whichever was updated later. A tie goes to [fetched], the newer read. Newest update first.
+     * The sessions the widget draws from. When the widget's own fetch from your server succeeded, [fetched] says
+     * which sessions exist, so one your server dropped goes from the cover screen too. Each of them keeps the
+     * copy, cached or fetched, that was updated later; a tie goes to the fetch. When the fetch failed, or none
+     * ran yet, [fetched] is null and the cache stands. Newest update first.
      */
     fun merge(
         cached: List<SessionListItem>,
-        fetched: List<SessionListItem>,
+        fetched: List<SessionListItem>?,
     ): List<SessionListItem> {
-        val byId = LinkedHashMap<String, SessionListItem>()
-        cached.forEach { byId[it.session.id] = it }
-        fetched.forEach { item ->
-            val held = byId[item.session.id]
-            if (held == null || item.session.updatedAtMs >= held.session.updatedAtMs) byId[item.session.id] = item
-        }
-        return byId.values.sortedByDescending { it.session.updatedAtMs }
+        if (fetched == null) return cached.sortedByDescending { it.session.updatedAtMs }
+        val cachedById = cached.associateBy { it.session.id }
+        return fetched
+            .map { item ->
+                val held = cachedById[item.session.id]
+                if (held != null && held.session.updatedAtMs > item.session.updatedAtMs) held else item
+            }.sortedByDescending { it.session.updatedAtMs }
     }
+
+    /**
+     * The option Deny sends for [approvalId] in [sessionId]: that approval's own deny option, looked up in the
+     * sessions the widget shows. Null when the approval is not open there, belongs to another session, or has no
+     * deny option; Deny then sends nothing. A tap can only say which approval it means, so a widget host that
+     * rewrites a button's extras still cannot make Deny send an allow option.
+     */
+    fun denyOption(
+        items: List<SessionListItem>,
+        sessionId: String,
+        approvalId: String,
+    ): String? =
+        items
+            .firstOrNull { it.session.id == sessionId }
+            ?.openApprovals
+            ?.firstOrNull { it.id == approvalId && it.sessionId == sessionId }
+            ?.options
+            ?.firstOrNull { it.kind == ApprovalOptionKind.DENY }
+            ?.id
+}
+
+/**
+ * Gives each key its own list id, the same each time it is asked for, for as long as this object lives. A hash
+ * code could give two sessions the same id, and Glance would then mix up their cards.
+ */
+class StableIds {
+    private val ids = HashMap<String, Long>()
+
+    /** The id of [key]. */
+    @Synchronized
+    fun of(key: String): Long = ids.getOrPut(key) { ids.size.toLong() }
 }
 
 /** A button or tap on the cover widget. */
 sealed interface CoverAction {
-    /** The locked widget: unlock, then show the cards. */
+    /** The locked or empty widget: unlock, then show the cards. */
     data object Unlock : CoverAction
+
+    /** The unpaired widget: open the app, which shows pairing. */
+    data object OpenApp : CoverAction
 
     /** Open the session in the app. */
     data class Open(
@@ -217,17 +261,19 @@ sealed interface CoverAction {
         val approvalId: String,
     ) : CoverAction
 
-    /** Answer [approvalId] with its deny option. */
+    /** Answer [approvalId] with its own deny option, found by [CoverModel.denyOption]. */
     data class Deny(
         val sessionId: String,
         val approvalId: String,
-        val optionId: String,
     ) : CoverAction
 
-    /** Send [text] to the session as a prompt. */
+    /**
+     * Send one of the widget's fixed quick replies to the session as a prompt. The button names the reply, not
+     * its text, so a widget host that rewrites a button's extras cannot make it send words you did not see.
+     */
     data class QuickReply(
         val sessionId: String,
-        val text: String,
+        val reply: CoverReply,
     ) : CoverAction
 
     /** Dictate a reply to the session on the phone. */
@@ -235,11 +281,11 @@ sealed interface CoverAction {
         val sessionId: String,
     ) : CoverAction
 
-    /** The session this action is about, or null for [Unlock]. */
+    /** The session this action is about, or null for [Unlock] and [OpenApp]. */
     val session: String?
         get() =
             when (this) {
-                Unlock -> null
+                Unlock, OpenApp -> null
                 is Open -> sessionId
                 is Approve -> sessionId
                 is Deny -> sessionId
@@ -247,20 +293,65 @@ sealed interface CoverAction {
                 is Voice -> sessionId
             }
 
-    /**
-     * True when the phone must be unlocked before this action does anything, as for the notification's Approve
-     * and Reply. Only Deny skips it, as Deny from the notification does: refusing cannot make an agent act.
-     */
-    val needsUnlock: Boolean
-        get() = this !is Deny
+    /** The approval this action is about, or null when it is about none. */
+    val approval: String?
+        get() =
+            when (this) {
+                is Approve -> approvalId
+                is Deny -> approvalId
+                else -> null
+            }
+
+    /** Where this action goes. The widget's buttons and [CoverGateActivity] do exactly what this says. */
+    val route: CoverRoute
+        get() =
+            when (this) {
+                Unlock -> CoverRoute.REDRAW
+                OpenApp -> CoverRoute.OPEN_APP
+                is Open -> CoverRoute.OPEN_SESSION
+                is Approve -> CoverRoute.APPROVE_SCREEN
+                is Deny -> CoverRoute.DENY_IN_PLACE
+                is QuickReply -> CoverRoute.SEND_PROMPT
+                is Voice -> CoverRoute.VOICE_SCREEN
+            }
+}
+
+/** The quick replies a cover card offers. The app turns each into its text from the string resources. */
+enum class CoverReply {
+    YES,
+    RUN_TESTS,
+}
+
+/** The paths a cover-widget action can take. Only [DENY_IN_PLACE] runs without an unlock. */
+enum class CoverRoute {
+    /** Deny, sent from the widget with no unlock, as Deny from a notification is: refusing cannot make an agent act. */
+    DENY_IN_PLACE,
 
     /**
-     * True when this action ends on the Approve screen, which asks for the approval lock's biometric Keystore
-     * key before it sends anything. Approve is the only action that can let an agent run a command it asked
-     * about, and no cover-screen path sends an allow option directly.
+     * The Approve screen, after an unlock. It shows the whole request and asks for the approval lock's biometric
+     * Keystore key before it sends anything. No cover-screen path sends an allow option itself.
      */
-    val opensApproveScreen: Boolean
-        get() = this is Approve
+    APPROVE_SCREEN,
+
+    /** Send a quick reply, after an unlock, as the notification's Reply does. */
+    SEND_PROMPT,
+
+    /** The voice reply screen, after an unlock. */
+    VOICE_SCREEN,
+
+    /** The session in the app, after an unlock. */
+    OPEN_SESSION,
+
+    /** The app, after an unlock. */
+    OPEN_APP,
+
+    /** Unlock, then draw the widget again, now with the cards. */
+    REDRAW,
+    ;
+
+    /** True when the phone must be unlocked before this route does anything. */
+    val needsUnlock: Boolean
+        get() = this != DENY_IN_PLACE
 }
 
 /**

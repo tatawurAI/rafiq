@@ -1,0 +1,1 @@
+Your server can now show a session's project files and its git diff to your phone: a folder listing, a file as text, and the changes since the last commit, staged or not. Paths that leave the project folder, `.git`, and files named like secrets such as `.env` are refused, and git never runs a command from the repository's config.

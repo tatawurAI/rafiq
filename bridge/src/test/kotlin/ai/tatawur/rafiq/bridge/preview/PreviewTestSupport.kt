@@ -32,6 +32,7 @@ fun freePort(): Int = ServerSocket(0, 1, LOOPBACK).use { it.localPort }
  * can prove a refused request never reached it, and answers by path:
  *
  * - `/redirect` and `/away`: a 302 to the dev server's own `/login`, and to another site.
+ * - `/relative`: a 302 to the dev server's own `/login`, protocol-relative.
  * - `/cookies`: one cookie named like Rafiq's and one with a `Domain`.
  * - `/ws`: a WebSocket handshake, then every byte it gets comes back.
  * - `/upload`: reads the body and answers with it as it arrived, chunk lines included.
@@ -61,6 +62,10 @@ class FakeDevServer : AutoCloseable {
             when (head.path) {
                 "/redirect" -> {
                     answer(output, "302 Found", listOf("Location: http://localhost:$port/login"))
+                }
+
+                "/relative" -> {
+                    answer(output, "302 Found", listOf("Location: //127.0.0.1:$port/login"))
                 }
 
                 "/away" -> {
@@ -168,6 +173,7 @@ fun browserRequest(
 class PreviewRig(
     slotCount: Int = 2,
     login: String? = null,
+    limits: ProxyLimits = ProxyLimits(recheckEvery = 0.milliseconds),
 ) : AutoCloseable {
     val dev = FakeDevServer()
     val devices = DeviceFixture()
@@ -187,7 +193,7 @@ class PreviewRig(
             audit = LoggingAuditLog(logs::add),
             identity = login?.let(::TailscaleIdentityCheck),
             scope = scope,
-            limits = ProxyLimits(recheckEvery = 0.milliseconds),
+            limits = limits,
             now = { nowMs },
             log = logs::add,
         )

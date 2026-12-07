@@ -8,9 +8,7 @@ import ai.tatawur.rafiq.bridge.server.ConnectionRegistry
 import ai.tatawur.rafiq.bridge.server.TailscaleIdentityCheck
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import org.slf4j.LoggerFactory
@@ -40,18 +38,22 @@ import kotlin.time.Duration.Companion.seconds
  * @property maxUpstream upstream connections open at once per preview.
  * @property maxHeadBytes the largest request head.
  * @property responseTimeout how long the dev server may take to start its answer.
- * @property idleTimeout how long a WebSocket or a streamed body may go without a byte in either direction.
- * @property headTimeout how long a client may take to send its request head.
+ * @property idleTimeout how long a WebSocket or a streamed answer may go without a byte in either direction.
+ * @property headTimeout how long a client has, from the moment it connects, to send its whole request head. An
+ *   absolute deadline, so trickling one byte at a time does not extend it.
+ * @property bodyTimeout how long a client has to send a request body, from the end of its head. Absolute too.
  * @property connectTimeout how long connecting to the dev server may take.
  * @property recheckEvery how often, at most, the port's owner is checked again before a new upstream connection.
- * @property maxClients client connections open at once per preview, before any gate, so a flood is bounded.
+ * @property maxClients client connections open at once across every slot of the bridge, before any gate, so a flood
+ *   on one slot cannot take more than this and slow clients cannot take the bridge's threads.
  */
 data class ProxyLimits(
     val maxUpstream: Int = MAX_UPSTREAM,
     val maxHeadBytes: Int = MAX_HEAD_BYTES,
     val responseTimeout: Duration = 60.seconds,
     val idleTimeout: Duration = 5.minutes,
-    val headTimeout: Duration = 30.seconds,
+    val headTimeout: Duration = 10.seconds,
+    val bodyTimeout: Duration = 10.minutes,
     val connectTimeout: Duration = 3.seconds,
     val recheckEvery: Duration = 1.seconds,
     val maxClients: Int = MAX_CLIENTS,
@@ -59,15 +61,18 @@ data class ProxyLimits(
     private companion object {
         const val MAX_UPSTREAM = 32
         const val MAX_HEAD_BYTES = 16 * 1024
-        const val MAX_CLIENTS = 128
+        const val MAX_CLIENTS = 64
     }
 }
 
 /**
  * The reverse proxy of each preview slot (ADR 0015, "What the proxy does with every other request").
  *
- * Each open preview gets a listener on `127.0.0.1:<local port>` of its slot, which `tailscale serve` publishes as
- * `https://<host>:<public port>`. Every request passes, in this order:
+ * Every slot's `127.0.0.1:<local port>`, which `tailscale serve` publishes as `https://<host>:<public port>`, is
+ * bound by [bind] when the bridge starts and stays bound until it stops, so no other process can take the port while
+ * the slot is idle. [open] points a slot at a preview and [close] points it at nothing: an idle slot answers 503 with
+ * no body. Each client has [ProxyLimits.headTimeout] from its connection to send its head, or gets 408. Every request
+ * to a live slot passes, in this order:
  *
  * 1. `Host` is exactly the preview's `<host>:<public port>`, or 421. This stops DNS rebinding.
  * 2. With `RAFIQ_TAILSCALE_LOGIN`, the `Tailscale-User-Login` header names that login, or 403.
@@ -80,12 +85,15 @@ data class ProxyLimits(
  *
  * Only then is the request forwarded, to the loopback address [SessionPorts.check] returned, as a literal, with no
  * DNS and no proxy, after a fresh check that the port is still the session's ([ProxyLimits.recheckEvery]). A port
- * that is not gets 502 and the preview ends through [onPortLost].
+ * that is not gets 502 and the preview ends through [onPortLost]. A check that cannot tell, because a tool failed or
+ * timed out, gets 502 too, but the preview stays and the next request checks again.
  *
  * On the way: `Host` becomes `localhost:<dev port>`, the preview's own `Origin` becomes `http://localhost:<dev
- * port>`, and the `__Host-rafiq_pv_*` cookies, every `Tailscale-*` header and hop-by-hop headers are removed. Only a
+ * port>`, and the `__Host-rafiq_pv_*` cookies, every `Tailscale-*`, `X-Forwarded-*` and `Forwarded` header, and
+ * hop-by-hop headers are removed. A chunked body goes up with plain chunk sizes and no trailers. Only a
  * `websocket` upgrade is forwarded; after the dev server's 101 the two sockets are joined. Back: a `Location` on
- * the dev port of `localhost`, `127.0.0.1` or `[::1]` becomes the public origin, a `Set-Cookie` named
+ * the dev port of `localhost`, `127.0.0.1` or `[::1]`, absolute or protocol-relative, becomes the public origin, a
+ * `Set-Cookie` named
  * `__Host-rafiq_*` is dropped, and others lose their `Domain`. Redirects are passed on, never followed. Each
  * connection carries one request (`Connection: close`), so no second request on it can skip the gate.
  *
@@ -112,110 +120,151 @@ class PreviewProxy(
     private val limits: ProxyLimits = ProxyLimits(),
     private val dispatcher: CoroutineDispatcher = Executors.newVirtualThreadPerTaskExecutor().asCoroutineDispatcher(),
     private val now: () -> Long = System::currentTimeMillis,
+    private val nanos: () -> Long = System::nanoTime,
     private val log: (String) -> Unit = { logger.info(it) },
 ) : SlotListeners {
-    /** The listener of one open preview, and everything it has open. */
-    private inner class Slot(
-        val preview: Preview,
+    /** A slot's listener, bound for the bridge's lifetime, and the preview it serves right now, if any. */
+    private inner class Listener(
+        val slot: PreviewSlot,
         val server: ServerSocket,
+    ) {
+        @Volatile var served: Served? = null
+    }
+
+    /** One preview on its slot, and everything open for it. */
+    private inner class Served(
+        val preview: Preview,
     ) {
         val sockets: MutableSet<Socket> = ConcurrentHashMap.newKeySet()
         val upstream = Semaphore(limits.maxUpstream)
-        val clients = Semaphore(limits.maxClients)
         val cookieName = COOKIE_PREFIX + preview.slot.publicPort
         val hostHeader = "$host:${preview.slot.publicPort}"
 
         @Volatile var lastCheck: Pair<Long, SessionPort>? = null
 
-        @Volatile var job: Job? = null
+        fun closeAll() = sockets.forEach { it.closeQuietly() }
+    }
 
-        fun closeAll() {
-            job?.cancel()
-            server.closeQuietly()
-            sockets.forEach { it.closeQuietly() }
+    private val listeners = ConcurrentHashMap<PreviewSlot, Listener>()
+
+    /** Client connections open across every slot. */
+    private val clients = Semaphore(limits.maxClients)
+
+    /**
+     * Binds every slot's local port and starts serving it, when the bridge starts.
+     *
+     * @throws IllegalArgumentException naming `RAFIQ_PREVIEW_SLOTS` and the port, when one cannot be bound. Every
+     *   port bound before it is closed again.
+     */
+    fun bind(slots: List<PreviewSlot>) {
+        for (slot in slots) {
+            val server =
+                try {
+                    ServerSocket().apply {
+                        reuseAddress = true
+                        bind(InetSocketAddress(LOOPBACK, slot.localPort), BACKLOG)
+                    }
+                } catch (failure: IOException) {
+                    closeAll()
+                    throw IllegalArgumentException(
+                        "${PreviewSettings.SLOTS} names local port ${slot.localPort}, which cannot be bound on " +
+                            "127.0.0.1 (${failure.javaClass.simpleName}). Is another program using it?",
+                        failure,
+                    )
+                }
+            val listener = Listener(slot, server)
+            listeners[slot] = listener
+            scope.launch(dispatcher) { accept(listener) }
         }
     }
 
-    private val slots = ConcurrentHashMap<String, Slot>()
-
     override fun open(preview: Preview): Boolean {
-        val server =
-            try {
-                ServerSocket().apply {
-                    reuseAddress = true
-                    bind(InetSocketAddress(LOOPBACK, preview.slot.localPort), BACKLOG)
-                }
-            } catch (failure: IOException) {
-                log(
-                    "Preview slot ${preview.slot.publicPort}:${preview.slot.localPort} skipped, its local port " +
-                        "cannot be bound: ${failure.javaClass.simpleName}",
-                )
-                return false
-            }
-        val slot = Slot(preview, server)
-        slots[preview.id] = slot
-        slot.job = scope.launch(dispatcher) { accept(slot) }
+        val listener = listeners[preview.slot] ?: return false
+        listener.served?.closeAll()
+        listener.served = Served(preview)
         return true
     }
 
     override fun close(preview: Preview) {
-        slots.remove(preview.id)?.closeAll()
+        val listener = listeners[preview.slot] ?: return
+        val served = listener.served?.takeIf { it.preview.id == preview.id } ?: return
+        // The port stays bound: only the preview's connections go.
+        listener.served = null
+        served.closeAll()
     }
 
     /** Closes every listener and socket, when the bridge stops. */
     fun closeAll() {
-        slots.values.forEach(Slot::closeAll)
-        slots.clear()
+        listeners.values.forEach {
+            it.served?.closeAll()
+            it.server.closeQuietly()
+        }
+        listeners.clear()
     }
 
-    private suspend fun accept(slot: Slot) =
+    private suspend fun accept(listener: Listener) =
         coroutineScope {
             while (true) {
                 val client =
                     try {
-                        slot.server.accept()
+                        listener.server.accept()
                     } catch (_: IOException) {
                         return@coroutineScope
                     }
-                if (!slot.clients.tryAcquire()) {
+                if (!clients.tryAcquire()) {
                     client.closeQuietly()
                     continue
                 }
-                slot.sockets += client
                 launch {
                     try {
-                        serve(slot, client)
+                        serve(listener, client)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: IOException) {
                         // A peer that went away or broke the protocol. Nothing to answer and nothing to log.
                     } finally {
-                        slot.sockets -= client
                         client.closeQuietly()
-                        slot.clients.release()
+                        clients.release()
                     }
                 }
             }
         }
 
+    @Suppress("ReturnCount") // A return where the connection ends early: no head, a bad one, or an idle slot.
     private suspend fun serve(
-        slot: Slot,
+        listener: Listener,
         client: Socket,
     ) {
-        client.soTimeout = limits.headTimeout.inWholeMilliseconds.toInt()
-        val input = BufferedInputStream(client.getInputStream())
+        val input = DeadlineInput(client, BufferedInputStream(client.getInputStream()), nanos)
+        input.within(limits.headTimeout)
         val output = client.getOutputStream()
+        val slotName = "slot ${listener.slot.publicPort}"
         val head =
             try {
                 HttpMessage.readRequest(input, limits.maxHeadBytes) ?: return
             } catch (bad: BadMessage) {
-                refuse(slot, output, bad.status, "malformed request")
+                refuse(slotName, output, bad.status, "malformed request")
+                return
+            } catch (_: SocketTimeoutException) {
+                refuse(slotName, output, REQUEST_TIMEOUT, "head not sent in time")
                 return
             }
-        when (val decision = gate(slot, head, client.inetAddress)) {
-            is Decision.Refuse -> refuse(slot, output, decision.status, decision.reason)
-            is Decision.Enter -> enter(slot, head, output)
-            is Decision.Forward -> forward(slot, head, decision.deviceId, client, input, output)
+        val served = listener.served
+        if (served == null) {
+            refuse(slotName, output, UNAVAILABLE, "no preview on this slot", body = false)
+            return
+        }
+        served.sockets += client
+        try {
+            // A preview that ended between the read and now has already closed its sockets, so do not add one.
+            if (listener.served !== served) return
+            when (val decision = gate(served, head, client.inetAddress)) {
+                is Decision.Refuse -> refuse(served.preview.id, output, decision.status, decision.reason)
+                is Decision.Enter -> enter(served, head, output)
+                is Decision.Forward -> forward(served, head, decision.deviceId, client, input, output)
+            }
+        } finally {
+            served.sockets -= client
         }
     }
 
@@ -234,7 +283,7 @@ class PreviewProxy(
 
     @Suppress("ReturnCount") // One return per gate, in the order the class KDoc lists them.
     private suspend fun gate(
-        slot: Slot,
+        slot: Served,
         head: RequestHead,
         peer: InetAddress,
     ): Decision {
@@ -267,7 +316,7 @@ class PreviewProxy(
 
     /** `GET /__rafiq/enter?ticket=...`: a valid ticket becomes the cookie, then 303 to `/`. */
     private suspend fun enter(
-        slot: Slot,
+        slot: Served,
         head: RequestHead,
         output: OutputStream,
     ) {
@@ -283,7 +332,7 @@ class PreviewProxy(
                 ?.removePrefix("ticket=")
         val cookie = ticket?.let { tickets.redeem(it, slot.preview.id, deviceActive) }
         if (cookie == null) {
-            refuse(slot, output, FORBIDDEN, "ticket refused")
+            refuse(slot.preview.id, output, FORBIDDEN, "ticket refused")
             return
         }
         HttpMessage.writeHead(
@@ -303,39 +352,50 @@ class PreviewProxy(
 
     @Suppress("LongParameterList", "ReturnCount") // The request and the client's ends; a return per refusal.
     private suspend fun forward(
-        slot: Slot,
+        slot: Served,
         head: RequestHead,
         deviceId: String,
         client: Socket,
-        input: InputStream,
+        input: DeadlineInput,
         output: OutputStream,
     ) {
         val framing =
             try {
                 HttpBody.requestFraming(head)
             } catch (bad: BadMessage) {
-                refuse(slot, output, bad.status, "framing")
+                refuse(slot.preview.id, output, bad.status, "framing")
                 return
             }
         val upgrade = isWebSocketUpgrade(head)
         if (upgrade && framing != HttpBody.Framing.None) {
-            refuse(slot, output, BAD_REQUEST, "upgrade with a body")
+            refuse(slot.preview.id, output, BAD_REQUEST, "upgrade with a body")
             return
         }
         if (!slot.upstream.tryAcquire()) {
-            refuse(slot, output, UNAVAILABLE, "too many connections")
+            refuse(slot.preview.id, output, UNAVAILABLE, "too many connections")
             return
         }
         try {
-            val target = recheck(slot)
-            if (target == null) {
-                refuse(slot, output, BAD_GATEWAY, "port no longer the session's")
-                onPortLost(slot.preview.id)
-                return
-            }
+            val target =
+                when (val check = recheck(slot)) {
+                    is Recheck.Target -> {
+                        check.port
+                    }
+
+                    Recheck.Unsure -> {
+                        refuse(slot.preview.id, output, BAD_GATEWAY, "port owner could not be checked")
+                        return
+                    }
+
+                    Recheck.Lost -> {
+                        refuse(slot.preview.id, output, BAD_GATEWAY, "port no longer the session's")
+                        onPortLost(slot.preview.id)
+                        return
+                    }
+                }
             val upstream = connect(target)
             if (upstream == null) {
-                refuse(slot, output, BAD_GATEWAY, "dev server unreachable")
+                refuse(slot.preview.id, output, BAD_GATEWAY, "dev server unreachable")
                 return
             }
             slot.sockets += upstream
@@ -356,14 +416,30 @@ class PreviewProxy(
         }
     }
 
-    /** The port's current owner check, reused for [ProxyLimits.recheckEvery]. Null when it is not the session's. */
-    private suspend fun recheck(slot: Slot): SessionPort? {
+    /** What a recheck of the port's owner found. */
+    private sealed interface Recheck {
+        data class Target(
+            val port: SessionPort,
+        ) : Recheck
+
+        /** The tools failed or timed out. Says nothing about the port, so the preview stays. */
+        data object Unsure : Recheck
+
+        /** Another process holds the port, or nothing does. The preview ends. */
+        data object Lost : Recheck
+    }
+
+    /** The port's owner, from a fresh check at most every [ProxyLimits.recheckEvery]. Only a pass is reused. */
+    private suspend fun recheck(slot: Served): Recheck {
         val at = now()
         slot.lastCheck?.let { (checkedAt, port) ->
-            if (at - checkedAt < limits.recheckEvery.inWholeMilliseconds) return port
+            if (at - checkedAt < limits.recheckEvery.inWholeMilliseconds) return Recheck.Target(port)
         }
-        val check = ports.check(slot.preview.sessionId, slot.preview.port)
-        return (check as? PortCheck.Eligible)?.port?.also { slot.lastCheck = at to it }
+        return when (val check = ports.check(slot.preview.sessionId, slot.preview.port)) {
+            is PortCheck.Eligible -> Recheck.Target(check.port).also { slot.lastCheck = at to check.port }
+            PortCheck.Unknown -> Recheck.Unsure
+            else -> Recheck.Lost
+        }
     }
 
     private fun connect(target: SessionPort): Socket? {
@@ -383,12 +459,12 @@ class PreviewProxy(
 
     @Suppress("LongParameterList") // Both connections and the request decisions already made.
     private suspend fun exchange(
-        slot: Slot,
+        slot: Served,
         head: RequestHead,
         framing: HttpBody.Framing,
         upgrade: Boolean,
         client: Socket,
-        clientIn: InputStream,
+        clientIn: DeadlineInput,
         clientOut: OutputStream,
         upstream: Socket,
     ) = coroutineScope {
@@ -404,12 +480,12 @@ class PreviewProxy(
 
     @Suppress("LongParameterList", "LongMethod", "ReturnCount") // One whole exchange, top to bottom.
     private suspend fun CoroutineScope.relay(
-        slot: Slot,
+        slot: Served,
         head: RequestHead,
         framing: HttpBody.Framing,
         upgrade: Boolean,
         client: Socket,
-        clientIn: InputStream,
+        clientIn: DeadlineInput,
         clientOut: OutputStream,
         upstream: Socket,
     ) {
@@ -419,19 +495,32 @@ class PreviewProxy(
         val activity = AtomicLong(now())
         val idleMs = limits.idleTimeout.inWholeMilliseconds
         client.soTimeout = idleMs.toInt()
-        // The body goes up while the answer comes down, so a server that answers early does not deadlock.
-        val body = launch { quietly { HttpBody.copy(framing, clientIn, upOut) { activity.set(now()) } } }
+        // The body goes up while the answer comes down, so a server that answers early does not deadlock. It has an
+        // absolute deadline, so a body sent a byte at a time cannot hold the connection.
+        clientIn.within(limits.bodyTimeout)
+        val body =
+            launch {
+                try {
+                    HttpBody.copy(framing, clientIn, upOut, plainChunks = true) { activity.set(now()) }
+                } catch (_: SocketTimeoutException) {
+                    // Out of time: the dev server is still waiting for the rest, so end the exchange now.
+                    client.closeQuietly()
+                    upstream.closeQuietly()
+                } catch (_: IOException) {
+                    // The client went away, or the dev server answered and closed early. The answer decides.
+                }
+            }
         upstream.soTimeout = limits.responseTimeout.inWholeMilliseconds.toInt()
         var response =
             try {
                 HttpMessage.readResponse(upIn, MAX_RESPONSE_HEAD)
             } catch (_: SocketTimeoutException) {
                 body.cancel()
-                refuse(slot, clientOut, GATEWAY_TIMEOUT, "dev server did not answer")
+                refuse(slot.preview.id, clientOut, GATEWAY_TIMEOUT, "dev server did not answer")
                 return
             } catch (bad: BadMessage) {
                 body.cancel()
-                refuse(slot, clientOut, bad.status, "bad answer from dev server")
+                refuse(slot.preview.id, clientOut, bad.status, "bad answer from dev server")
                 return
             }
         // Interim answers (100 Continue, 103 Early Hints) are passed on, and the real answer follows.
@@ -443,12 +532,14 @@ class PreviewProxy(
         if (response.status == SWITCHING) {
             if (!upgrade) {
                 body.cancel()
-                refuse(slot, clientOut, BAD_GATEWAY, "unrequested upgrade")
+                refuse(slot.preview.id, clientOut, BAD_GATEWAY, "unrequested upgrade")
                 return
             }
             HttpMessage.writeHead(clientOut, statusLine(response), responseHeaders(slot, response, upgrade = true))
             activity.set(now())
             // From here the two sockets carry WebSocket frames. Either side closing, or idling too long, ends both.
+            clientIn.clear()
+            client.soTimeout = idleMs.toInt()
             val down = launch { pipe(upIn, clientOut, activity, idleMs) }
             pipe(clientIn, upOut, activity, idleMs)
             client.closeQuietly()
@@ -503,7 +594,7 @@ class PreviewProxy(
     }
 
     private fun requestHeaders(
-        slot: Slot,
+        slot: Served,
         head: RequestHead,
         upgrade: Boolean,
     ): List<Header> {
@@ -515,7 +606,7 @@ class PreviewProxy(
                 when {
                     name == "host" -> null
                     name in HOP_BY_HOP || name in named || name == "expect" -> null
-                    name.startsWith("tailscale-") -> null
+                    name.startsWith("tailscale-") || name.startsWith("x-forwarded-") || name == "forwarded" -> null
                     name == "cookie" -> withoutPreviewCookies(header.value)?.let { Header(header.name, it) }
                     name == "origin" -> Header(header.name, "http://$devHost")
                     else -> header
@@ -531,7 +622,7 @@ class PreviewProxy(
     }
 
     private fun responseHeaders(
-        slot: Slot,
+        slot: Served,
         response: ResponseHead,
         upgrade: Boolean,
     ): List<Header> {
@@ -556,41 +647,43 @@ class PreviewProxy(
     }
 
     private fun rewriteLocation(
-        slot: Slot,
+        slot: Served,
         location: String,
     ): String {
         val port = slot.preview.port
         val match =
-            Regex("^https?://(localhost|127\\.0\\.0\\.1|\\[::1]):$port(?=[/?#]|$)", RegexOption.IGNORE_CASE)
+            Regex("^(https?:)?//(localhost|127\\.0\\.0\\.1|\\[::1]):$port(?=[/?#]|$)", RegexOption.IGNORE_CASE)
                 .find(location) ?: return location
         return slot.preview.origin + location.substring(match.range.last + 1)
     }
 
-    private suspend fun refuse(
-        slot: Slot,
+    /** Answers [status] and logs one line naming [what], a preview id or a slot. [body] false sends none. */
+    private fun refuse(
+        what: String,
         output: OutputStream,
         status: Int,
         reason: String,
+        body: Boolean = true,
     ) {
         val text = REASONS[status] ?: "Refused"
-        val body = "$status $text\n".toByteArray(Charsets.ISO_8859_1)
+        val bytes = if (body) "$status $text\n".toByteArray(Charsets.ISO_8859_1) else ByteArray(0)
         try {
             HttpMessage.writeHead(
                 output,
                 "HTTP/1.1 $status $text",
                 listOf(
                     Header("Content-Type", "text/plain; charset=utf-8"),
-                    Header("Content-Length", body.size.toString()),
+                    Header("Content-Length", bytes.size.toString()),
                     Header("Cache-Control", "no-store"),
                     Header("Connection", "close"),
                 ),
             )
-            output.write(body)
+            output.write(bytes)
             output.flush()
         } catch (_: IOException) {
             // The client is gone. The refusal still counts.
         }
-        log("Preview request refused: id=${slot.preview.id} status=$status reason=$reason")
+        log("Preview request refused: $what status=$status reason=$reason")
     }
 
     companion object {
@@ -626,6 +719,7 @@ class PreviewProxy(
         private const val MAX_RESPONSE_HEAD = 64 * 1024
         private const val BAD_REQUEST = 400
         private const val FORBIDDEN = 403
+        private const val REQUEST_TIMEOUT = 408
         private const val NOT_FOUND = 404
         private const val MISDIRECTED = 421
         private const val BAD_GATEWAY = 502
@@ -637,6 +731,7 @@ class PreviewProxy(
             mapOf(
                 BAD_REQUEST to "Bad Request",
                 FORBIDDEN to "Forbidden",
+                REQUEST_TIMEOUT to "Request Timeout",
                 NOT_FOUND to "Not Found",
                 MISDIRECTED to "Misdirected Request",
                 431 to "Request Header Fields Too Large",

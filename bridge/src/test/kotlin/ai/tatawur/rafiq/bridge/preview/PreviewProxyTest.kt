@@ -5,7 +5,6 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Timeout
 import java.io.BufferedInputStream
-import java.net.ConnectException
 import java.net.Socket
 import java.net.SocketTimeoutException
 import kotlin.test.Test
@@ -325,10 +324,14 @@ class PreviewProxyTest {
     }
 
     @Test
-    fun a_port_that_leaves_closes_the_listener_and_ends_the_preview() {
+    fun a_port_that_leaves_ends_the_preview_and_its_slot_answers_503() {
         val preview = rig.openPreview()
+        val cookie = rig.enter(preview)
         runBlocking { rig.previews.watcher.update("ses_a", emptyList()) }
-        assertFailsWith<ConnectException> { Socket(LOOPBACK, preview.slot.localPort).close() }
+        val reply = send(preview, browserRequest("/", cookie = cookie))
+        assertEquals(503, reply.status)
+        assertEquals("", reply.body)
+        assertTrue(rig.dev.requests.isEmpty())
         assertEquals(OpenResult.Ended, rig.previews.open(preview.id, rig.deviceId))
     }
 

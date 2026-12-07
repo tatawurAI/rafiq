@@ -65,7 +65,8 @@ internal object HttpMessage {
     /**
      * Reads a request head of at most [maxBytes]. Returns null when the connection closed before any byte.
      *
-     * @throws BadMessage 431 when the head is too large, 400 when it is malformed.
+     * @throws BadMessage 431 when the head is too large, 400 when it is malformed. A header name with `_` is
+     *   malformed here: servers that fold `_` into `-` would read `Transfer_Encoding` as framing the proxy never saw.
      */
     fun readRequest(
         input: InputStream,
@@ -74,7 +75,9 @@ internal object HttpMessage {
         val lines = readHead(input, maxBytes, HEADERS_TOO_LARGE, BAD_REQUEST) ?: return null
         val parts = lines.first().split(' ')
         if (!isRequestLine(parts)) fail(BAD_REQUEST, "malformed request line")
-        return RequestHead(parts[0], parts[1], headers(lines.drop(1), BAD_REQUEST))
+        val headers = headers(lines.drop(1), BAD_REQUEST)
+        if (headers.any { '_' in it.name }) fail(BAD_REQUEST, "underscore in a header name")
+        return RequestHead(parts[0], parts[1], headers)
     }
 
     private fun isRequestLine(parts: List<String>): Boolean =

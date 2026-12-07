@@ -20,7 +20,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -35,61 +34,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.max
 
-/** How a line of code is drawn. */
-enum class CodeTone { PLAIN, ADDED, REMOVED, HUNK, META }
-
-/**
- * One line of the code view.
- *
- * @property number the line number in the gutter, or null for none.
- * @property marker `+` or `-` for a changed line, else empty.
- */
-@Immutable
-data class CodeLine(
-    val number: Int?,
-    val marker: String,
-    val text: String,
-    val tone: CodeTone,
-)
-
-/**
- * A patch as code lines. The file headers are left out, because the viewer names the file. An added line
- * shows its new number and a removed line its old one.
- */
-internal fun patchCodeLines(lines: List<PatchLine>): List<CodeLine> =
-    lines.mapNotNull { line ->
-        when (line.kind) {
-            PatchLineKind.HEADER -> null
-            PatchLineKind.HUNK -> CodeLine(null, "", line.text, CodeTone.HUNK)
-            PatchLineKind.META, PatchLineKind.NOTE -> CodeLine(null, "", line.text, CodeTone.META)
-            PatchLineKind.ADDED -> CodeLine(line.newNumber, "+", untab(line.text), CodeTone.ADDED)
-            PatchLineKind.REMOVED -> CodeLine(line.oldNumber, "-", untab(line.text), CodeTone.REMOVED)
-            PatchLineKind.CONTEXT -> CodeLine(line.newNumber, "", untab(line.text), CodeTone.PLAIN)
-        }
-    }
-
-/** A file's lines as code lines, numbered from one. */
-internal fun textCodeLines(lines: List<String>): List<CodeLine> =
-    lines.mapIndexed { index, text -> CodeLine(index + 1, "", untab(text), CodeTone.PLAIN) }
-
-// A tab has no fixed width in a Text, so it becomes four spaces to keep indents lined up.
-private fun untab(text: String): String = if ('\t' in text) text.replace("\t", "    ") else text
-
-/** Lines longer than this are cut when lines scroll sideways, so one huge line cannot make the row too wide. */
-internal const val MAX_SCROLL_CHARS = 2000
-
-/** True when some line is cut while lines scroll sideways. */
-internal fun hasCutLines(lines: List<CodeLine>): Boolean = lines.any { it.text.length > MAX_SCROLL_CHARS }
-
 /**
  * Lines of code in monospace with a line number gutter. With [wrap], long lines wrap to the width. Without it,
- * every line keeps to one row and the whole block scrolls sideways together, so indents stay lined up.
+ * every row stays on one line and the whole block scrolls sideways together, so indents stay lined up.
+ * [CodeText] already holds every row to [MAX_ROW_CHARS], so neither mode draws a huge line.
  *
  * @param header items above the lines, such as notes about the file, scrolling with them.
  */
 @Composable
 internal fun CodeLines(
-    lines: List<CodeLine>,
+    code: CodeText,
     wrap: Boolean,
     modifier: Modifier = Modifier,
     header: LazyListScope.() -> Unit = {},
@@ -107,17 +61,15 @@ internal fun CodeLines(
                     .toDp()
             }
         }
-    val digits = remember(lines) { (lines.maxOfOrNull { it.number ?: 0 } ?: 0).toString().length }
-    val gutter = charWidth * digits
+    val gutter = charWidth * code.digits
     val markerWidth = charWidth * 2
-    val longest = remember(lines) { minOf(lines.maxOfOrNull { it.text.length } ?: 0, MAX_SCROLL_CHARS) }
     BoxWithConstraints(modifier = modifier) {
-        val rowWidth = max(maxWidth, gutter + markerWidth + charWidth * longest + spacing.medium * 2)
+        val rowWidth = max(maxWidth, gutter + markerWidth + charWidth * code.longest + spacing.medium * 2)
         val list =
             @Composable { listModifier: Modifier ->
                 LazyColumn(modifier = listModifier) {
                     header()
-                    itemsIndexed(lines) { _, line -> CodeRow(line, wrap, style, gutter, markerWidth) }
+                    itemsIndexed(code.lines) { _, line -> CodeRow(line, wrap, style, gutter, markerWidth) }
                 }
             }
         if (wrap) {
@@ -174,7 +126,7 @@ private fun CodeRow(
             maxLines = 1,
         )
         Text(
-            text = if (wrap) line.text else line.text.take(MAX_SCROLL_CHARS),
+            text = line.text,
             modifier = Modifier.weight(1f),
             style = style,
             color = tone.text,

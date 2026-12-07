@@ -13,8 +13,13 @@ sealed interface Loadable<out T> {
         val value: T,
     ) : Loadable<T>
 
+    /**
+     * @property retryAfterMs how long your server asked the app to wait before trying again, or null when it
+     *   did not say.
+     */
     data class Failed(
         val problem: FileProblem,
+        val retryAfterMs: Long? = null,
     ) : Loadable<Nothing>
 }
 
@@ -77,7 +82,7 @@ sealed interface MorePage {
     data object Loading : MorePage
 
     data class Failed(
-        val problem: FileProblem,
+        val failure: Loadable.Failed,
     ) : MorePage
 }
 
@@ -107,12 +112,12 @@ sealed interface Viewer {
 /** What a [Viewer.Change] can show. */
 sealed interface ChangeBody {
     /**
-     * The patch, line by line.
+     * The patch, as rows to draw.
      *
      * @property truncated your server cut the patch at 1 MiB.
      */
     data class Patch(
-        val lines: List<PatchLine>,
+        val code: CodeText,
         val truncated: Boolean,
     ) : ChangeBody
 
@@ -135,13 +140,13 @@ sealed interface ChangeBody {
 /** What a [Viewer.File] can show. */
 sealed interface FileBody {
     /**
-     * The file's lines.
+     * The file's lines, as rows to draw.
      *
      * @property sizeBytes the whole file's size, also when only its start came.
      * @property truncated only the first 1 MiB came.
      */
     data class Text(
-        val lines: List<String>,
+        val code: CodeText,
         val sizeBytes: Long,
         val truncated: Boolean,
     ) : FileBody

@@ -19,7 +19,7 @@ import kotlin.time.Duration.Companion.seconds
  * at most once a minute by [nowMs].
  */
 internal class BoundedReader(
-    threads: Int = 4,
+    threads: Int = 8,
     private val timeout: Duration = 5.seconds,
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val warn: (String) -> Unit = { LoggerFactory.getLogger(BoundedReader::class.java).warn(it) },

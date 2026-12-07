@@ -305,6 +305,11 @@ class GitDiffHardeningTest {
                     "[ \"$1\" = --version ] && { echo 'git version 2.30.9'; exit 0; }\nexec \"$realGit\" \"$@\"",
                 )
             val deaf = fakeGit("deaf-git", "unset GIT_CONFIG_COUNT\nexec \"$realGit\" \"$@\"")
+            val huge =
+                fakeGit(
+                    "huge-git",
+                    "[ \"$1\" = --version ] && { echo 'git version 2.99999999999'; exit 0; }\nexec \"$realGit\" \"$@\"",
+                )
             val scope = FileScope(home, listOf(home))
             val http = startFileBridge(dir.resolve("data"), project, home, opened, differ = GitDiffer(scope, git = old))
 
@@ -317,5 +322,11 @@ class GitDiffHardeningTest {
             val refused =
                 assertFailsWith<SessionException.Conflict> { ignoring.diff(project.toString(), DiffScope.HEAD, null) }
             assertEquals(FileErrorCodes.NOT_A_REPO, refused.code)
+            // A version too big to read is no version, not a crash at start-up.
+            val unreadable =
+                assertFailsWith<SessionException.Conflict> {
+                    GitDiffer(scope, git = huge).diff(project.toString(), DiffScope.HEAD, null)
+                }
+            assertEquals(FileErrorCodes.NOT_A_REPO, unreadable.code)
         }
 }

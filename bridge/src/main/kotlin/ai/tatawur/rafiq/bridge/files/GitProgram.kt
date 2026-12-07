@@ -51,8 +51,8 @@ internal fun gitProblem(
             ?.trim()
     val version =
         run("--version")?.let { VERSION.find(it) }?.destructured?.let { (major, minor) ->
-            major.toInt() to
-                minor.toInt()
+            // The digits can still overflow an Int; such a version is as unreadable as none.
+            major.toIntOrNull()?.let { m -> minor.toIntOrNull()?.let { m to it } }
         }
     return when {
         version == null -> {

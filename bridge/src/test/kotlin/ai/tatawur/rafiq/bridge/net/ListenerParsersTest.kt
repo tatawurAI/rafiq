@@ -61,6 +61,7 @@ class ListenerParsersTest {
             LISTEN 0      244        127.0.0.1:5432           0.0.0.0:*
             LISTEN 0      4096 [::ffff:127.0.0.1]:9000              *:*    users:(("php",pid=6000,fd=8))
             LISTEN 0      511       100.64.0.1:4000           0.0.0.0:*    users:(("node",pid=4321,fd=22))
+            LISTEN 0      4096       [::1]%lo:8081              [::]:*    users:(("java",pid=5000,fd=41))
             """.trimIndent()
 
         assertEquals(
@@ -75,6 +76,8 @@ class ListenerParsersTest {
                 Listener(5432, null, Binding.LOOPBACK_V4),
                 Listener(9000, 6000, Binding.LOOPBACK_V4),
                 Listener(4000, 4321, null),
+                // Bound to one interface: not an address the bridge connects to.
+                Listener(8081, 5000, null),
             ),
             ListenerParsers.ss(output),
         )

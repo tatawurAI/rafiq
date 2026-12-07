@@ -145,14 +145,25 @@ internal class ProcListeners(
         val v4 = readCapped(root.resolve("net/tcp")) ?: return ListenerSnapshot.Unavailable("/proc/net/tcp")
         // A kernel without IPv6 has no tcp6, which means no IPv6 listeners.
         val v6 = readCapped(root.resolve("net/tcp6")).orEmpty()
-        if (v4.length >= MAX_OUTPUT_BYTES || v6.length >= MAX_OUTPUT_BYTES) return ListenerSnapshot.Failed
+        return if (v4.length >= MAX_OUTPUT_BYTES || v6.length >= MAX_OUTPUT_BYTES) {
+            ListenerSnapshot.Failed
+        } else {
+            ListenerSnapshot.Listed(listeners(v4, v6, tree))
+        }
+    }
+
+    private fun listeners(
+        v4: String,
+        v6: String,
+        tree: Set<Long>,
+    ): List<Listener> {
         val sockets =
             ListenerParsers.procNetTcp(v4, v6 = false, order) + ListenerParsers.procNetTcp(v6, v6 = true, order)
         val owners = HashMap<Long, Long>()
         for (pid in tree.sorted()) {
             for (inode in socketInodes(pid)) owners.putIfAbsent(inode, pid)
         }
-        return ListenerSnapshot.Listed(sockets.map { Listener(it.port, owners[it.inode], it.binding) })
+        return sockets.map { Listener(it.port, owners[it.inode], it.binding) }
     }
 
     private fun socketInodes(pid: Long): List<Long> =

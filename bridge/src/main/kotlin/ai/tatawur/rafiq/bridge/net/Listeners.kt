@@ -58,8 +58,7 @@ object ListenerParsers {
         val found = mutableListOf<Listener>()
         var pid: Long? = null
         var type: String? = null
-        for (line in text.lineSequence()) {
-            if (line.isEmpty()) continue
+        for (line in text.lineSequence().filter { it.isNotEmpty() }) {
             val value = line.substring(1)
             when (line[0]) {
                 'p' -> {
@@ -76,9 +75,9 @@ object ListenerParsers {
                 }
 
                 'n' -> {
-                    val (host, port) = splitHostPort(value) ?: continue
-                    val binding = if (host == "*") anyFor(type) else bindingOf(host)
-                    found += Listener(port, pid, binding)
+                    splitHostPort(value)?.let { (host, port) ->
+                        found += Listener(port, pid, if (host == "*") anyFor(type) else bindingOf(host))
+                    }
                 }
             }
         }
@@ -99,9 +98,11 @@ object ListenerParsers {
 
     private fun ssLine(line: String): List<Listener> {
         val fields = line.trim().split(WHITESPACE)
-        val local = fields.getOrNull(SS_LOCAL) ?: return emptyList()
-        if (fields[0] != "LISTEN") return emptyList()
-        val (host, port) = splitHostPort(local) ?: return emptyList()
+        val (host, port) =
+            fields
+                .getOrNull(SS_LOCAL)
+                ?.takeIf { fields[0] == "LISTEN" }
+                ?.let(::splitHostPort) ?: return emptyList()
         val binding = if (host == "*") Binding.ANY_V6 else bindingOf(host)
         val pids =
             SS_PID
@@ -135,20 +136,23 @@ object ListenerParsers {
         text
             .lineSequence()
             .drop(1)
-            .mapNotNull { line ->
-                val fields = line.trim().split(WHITESPACE)
-                val local = fields.getOrNull(PROC_LOCAL)?.split(':')
+            .map { it.trim().split(WHITESPACE) }
+            .filter { it.getOrNull(PROC_STATE) == LISTEN_STATE }
+            .mapNotNull { fields ->
+                val local = fields[PROC_LOCAL].split(':')
                 val inode = fields.getOrNull(PROC_INODE)?.toLongOrNull()
-                val port = local?.getOrNull(1)?.toIntOrNull(HEX)
-                val address = local?.getOrNull(0)?.let { hexAddress(it, v6, order) }
-                if (fields.getOrNull(PROC_STATE) != LISTEN_STATE || inode == null || port == null || address == null) {
-                    null
-                } else {
+                val port = local.getOrNull(1)?.toIntOrNull(HEX)
+                val address = hexAddress(local[0], v6, order)
+                if (inode != null && port != null &&
+                    address != null
+                ) {
                     ProcSocket(port, inode, bindingOf(address))
+                } else {
+                    null
                 }
             }.toList()
 
-    /** The inode in the target of a `/proc/<pid>/fd` link, such as `socket:[12345]`, or null for any other kind of file. */
+    /** The inode in the target of a `/proc/<pid>/fd` link, such as `socket:[12345]`. Null for any other file. */
     fun socketInode(linkTarget: String): Long? =
         linkTarget
             .takeIf { it.startsWith("socket:[") && it.endsWith("]") }
@@ -163,10 +167,14 @@ object ListenerParsers {
         order: ByteOrder,
     ): String? {
         val words = if (v6) IPV6_WORDS else 1
-        if (hex.length != words * WORD_HEX) return null
+        val values =
+            hex
+                .takeIf { it.length == words * WORD_HEX }
+                ?.chunked(WORD_HEX)
+                ?.map { it.toLongOrNull(HEX) }
+                ?.takeIf { parsed -> parsed.all { it != null } } ?: return null
         val bytes = ByteBuffer.allocate(words * Int.SIZE_BYTES)
-        for (i in 0 until words) {
-            val word = hex.substring(i * WORD_HEX, (i + 1) * WORD_HEX).toLongOrNull(HEX) ?: return null
+        for (word in values.filterNotNull()) {
             bytes.put(
                 ByteBuffer
                     .allocate(Int.SIZE_BYTES)
@@ -178,21 +186,16 @@ object ListenerParsers {
         return InetAddress.getByAddress(bytes.array()).hostAddress
     }
 
-    /** Splits `host:port`, `[v6]:port` and `[v6]%iface:port`. An interface suffix stays on the host, so it matches nothing. */
+    /**
+     * Splits `host:port`, `[v6]:port` and `[v6]%iface:port`. An interface suffix stays on the host, so the host then
+     * matches no binding.
+     */
     private fun splitHostPort(text: String): Pair<String, Int>? {
-        val colon = text.lastIndexOf(':')
-        if (colon <= 0) return null
-        val port = text.substring(colon + 1).toIntOrNull() ?: return null
-        val rawHost = text.substring(0, colon)
-        val host =
-            if (rawHost.startsWith("[")) {
-                val close = rawHost.indexOf(']')
-                if (close < 0) return null
-                rawHost.substring(1, close) + rawHost.substring(close + 1)
-            } else {
-                rawHost
-            }
-        return host to port
+        val match = HOST_PORT.matchEntire(text) ?: return null
+        val groups = match.groups
+        val bracketed = groups["v6"]?.value
+        val host = if (bracketed != null) bracketed + groups["suffix"]?.value.orEmpty() else groups["plain"]?.value
+        return groups["port"]?.value?.toIntOrNull()?.let { port -> host?.let { it to port } }
     }
 
     private fun anyFor(type: String?): Binding? =
@@ -217,6 +220,7 @@ object ListenerParsers {
 
     private val WHITESPACE = Regex("\\s+")
     private val SS_PID = Regex("pid=(\\d+)")
+    private val HOST_PORT = Regex("""^(?:\[(?<v6>[^]]*)](?<suffix>\S*?)|(?<plain>\S+)):(?<port>\d{1,5})$""")
     private const val SS_LOCAL = 3
     private const val PROC_LOCAL = 1
     private const val PROC_STATE = 3

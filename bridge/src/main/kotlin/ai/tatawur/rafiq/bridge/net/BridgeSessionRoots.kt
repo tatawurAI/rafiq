@@ -26,8 +26,7 @@ class BridgeSessionRoots(
         }
 
     private suspend fun tmuxRoots(name: String): Set<Long> {
-        val gate = tmux ?: return emptySet()
-        if (!gate.settings.allows(name)) return emptySet()
+        val gate = tmux?.takeIf { it.settings.allows(name) } ?: return emptySet()
         return try {
             // The exact name, never a prefix: tmux would match `=name` the same way.
             gate.server

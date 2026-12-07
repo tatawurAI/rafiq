@@ -18,14 +18,27 @@ object Eligibility {
         commands: Map<Long, String>,
         reserved: Set<Int>,
     ): PortCheck {
-        if (port < SessionPorts.MIN_PORT || port in reserved) return PortCheck.Reserved
         val reachable = listeners.filter { it.port == port && it.binding != null }
-        if (reachable.isEmpty()) return PortCheck.NotListening
-        // One listener of someone else's on the port is enough to refuse it: the bridge could reach that one.
-        if (reachable.any { it.pid == null || it.pid !in tree }) return PortCheck.NotInSession
-        val owner = reachable.mapNotNull { it.pid }.min()
-        val address = if (reachable.any { it.binding?.isV4 == true }) Loopback.V4 else Loopback.V6
-        return PortCheck.Eligible(SessionPort(port, owner, commands[owner].orEmpty(), address))
+        return when {
+            port < SessionPorts.MIN_PORT || port in reserved -> {
+                PortCheck.Reserved
+            }
+
+            reachable.isEmpty() -> {
+                PortCheck.NotListening
+            }
+
+            // One listener of someone else's on the port is enough to refuse it: the bridge could reach that one.
+            reachable.any { it.pid == null || it.pid !in tree } -> {
+                PortCheck.NotInSession
+            }
+
+            else -> {
+                val owner = reachable.mapNotNull { it.pid }.min()
+                val address = if (reachable.any { it.binding?.isV4 == true }) Loopback.V4 else Loopback.V6
+                PortCheck.Eligible(SessionPort(port, owner, commands[owner].orEmpty(), address))
+            }
+        }
     }
 
     /** Every eligible port of the session, sorted by port. A port no process of [tree] listens on is not looked at. */

@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed, 2026-12-06. Builds on [ADR 0012](0012-https-through-tailscale-serve.md) and [ADR 0013](0013-agents-in-tmux.md). It supersedes nothing. It settles the two features that ADR 0013 left to this milestone: the sign-in relay and live previews, for ACP sessions and for tmux sessions.
+Proposed, 2026-12-06. Builds on [ADR 0012](0012-https-through-tailscale-serve.md) and [ADR 0013](0013-agents-in-tmux.md). It supersedes nothing. It settles the two features that ADR 0013 left to this milestone: the sign-in relay and live previews, for ACP sessions and for tmux sessions. It amends one statement of ADR 0013, that pane text is read only to check the input box (see "Device-code detection in tmux sessions").
 
 ## Context
 
@@ -143,8 +143,28 @@ A port claimed by one session is not offered by another.
 
 ### What is not decided here
 
-- How an adapter detects a sign-in. For ACP agents, that is the adapter's business and ends in `AuthFlows.open`. Sign-in cards for tmux sessions are not built in this milestone. They would need to read pane text, which ADR 0013 limits to one check. That is a separate decision. `AuthFlows.open` is the only door, so adding a source later does not weaken the rules above.
+- How an ACP adapter detects a sign-in. That is the adapter's business and ends in `AuthFlows.open`. `AuthFlows.open` is the only door, so adding a source does not weaken the rules above. Tmux sessions are decided in the next section.
 - `device_code` flows need no relay. The bridge emits `AuthRequired` with a code and a URL that follows rules 1 and 5 to 7 above, and the app opens the URL in the same sign-in browser with no interception.
+
+### Device-code detection in tmux sessions
+
+This section amends [ADR 0013](0013-agents-in-tmux.md), which says the only use of pane text in the reader is the check that the input box is empty. Sign-in detection becomes a second, bounded use.
+
+**Why.** Claude Code's hooks deliver a command's output only after the command finishes, and `claude-agent-acp` also reports output only at completion. A sign-in command that prints a URL and a code and then waits never finishes, so neither source shows the card while you still need it. Only the live pane has the text.
+
+**What is read.** Device-code flows only. The redirect relay is not offered for tmux sessions in this milestone.
+
+- Only for a session on the ADR 0013 allow-list. A session that is not allowed is never captured.
+- Only while a shell tool step is open in that session (a `PreToolUse` for a shell tool with no matching `PostToolUse` yet). Output of other steps, and text outside a step, is never read.
+- Only the lines below that step's header in the pane, not the whole pane and not the scrollback above the step.
+- At most one `capture-pane` per pane per status poll, and the status poll is 1.5 seconds.
+- The text is matched in memory. Only the URL and the code leave the matcher. The captured text is never logged, stored, put in an event or sent anywhere else, and no exception message carries it.
+- The URL must pass the rules for any `device_code` URL (rules 1 and 5 to 7 of "What the bridge opens"), through `AuthFlows.open`. A code is 4 to 16 characters from letters, digits and a hyphen. A match without a code, or with a placeholder shaped like `XXXX-XXXX`, is dropped.
+- One card per step. The same URL and code seen again does not emit again.
+
+**Rejected.** No sign-in cards for tmux sessions: you would have to find the code in Terminal, which is the case this feature exists to remove. Reading the agent's session record: it lags every hook by 40 to 350 ms, it has no live output for a step that is still running, and it shows the same text only at the end.
+
+**Limit.** The text is produced by a command the agent ran, so it is untrusted. A prompt-injected agent can print a fake sign-in URL. The URL rules, the host shown on the card before the browser opens, and your own reading are the defence. The card cannot tell a real provider from a convincing fake.
 
 ## Contract for implementers
 
@@ -197,6 +217,7 @@ Error messages never echo the submitted URL. Error codes are constants next to `
 Test at the layer where a break shows (STYLE.md). Each attack below has a test.
 
 - `CallbackUrlPolicy`: a table of inputs and results, unit tests.
+- Tmux device-code matcher: pure unit tests over sample pane text, with placeholders only.
 - `AuthFlows`: the state machine, with concurrent calls on one id.
 - `LoopbackRelay`: against a real `ServerSocket` on loopback, including a second socket that must stay untouched.
 - `PreviewProxy`: against a fake dev server, with a WebSocket upgrade and a redirect.
@@ -251,6 +272,13 @@ Each line is an input and the expected outcome. All of them must have a test.
 42. A label made of control characters, bidi marks or 10 KiB of text. The event has printable text of at most 60 characters.
 43. A session with no live process, a tmux session that is not on the allow-list, or a machine with no `lsof` and no `ss`. No preview, no flow, no crash.
 44. Logs, the event log, push payloads and exception messages, searched after every test above, contain none of: a callback URL or query, a ticket, a cookie value, a device token.
+45. A prompt-injected agent prints a fake device-code URL on a private host, an IP literal, `http://` or with user info, in an open shell step. `AuthFlows.open` refuses and no card appears.
+46. The agent prints a URL with a placeholder code (`XXXX-XXXX`, `<code>`, empty) or no code. Dropped.
+47. A sign-in URL and code appear in the output of a non-shell step (a file read, a web fetch, an agent message), or outside any step. Never captured, no card.
+48. The same text appears in a pane of a tmux session that is not on the allow-list. No `capture-pane` is run for it. Check by recording the tmux commands issued.
+49. Text above the open step's header, or in scrollback, contains a URL and code. Not read, no card.
+50. Pane text near a code contains a device token, an API key or a password. Only the URL and code leave the matcher. A search of the log, event log, push payloads and exception messages finds none of the rest.
+51. A step that prints output in a tight loop. At most one capture per pane per 1.5 seconds, and the same URL and code emit one card.
 
 ## Alternatives considered
 
@@ -286,7 +314,7 @@ Each line is an input and the expected outcome. All of them must have a test.
 - A process that detaches from the session, and anything in a container, is not offered. We prefer a missing preview to a relay that reaches arbitrary ports.
 - Ports are found by polling `lsof` or `ss`, every 2 seconds, only while a session runs. That is cheap, and there is a short window in which a port can change owner between two polls. The check before each new upstream connection narrows it.
 - The sign-in browser puts your provider login on your phone for the length of the screen, and the authorization code in the app's memory for the length of one request. Both are deleted afterwards. SECURITY.md must stop claiming that no credential reaches the phone.
-- Tmux sessions get previews. They do not get sign-in cards until a separate decision allows reading the pane for them.
+- Tmux sessions get previews and device-code sign-in cards. The cards need a second use of pane text, bounded as above, which amends ADR 0013. The redirect relay is for ACP sessions only for now.
 - A prompt-injected agent can show you a phishing sign-in URL. The rules refuse anything that is not `https` with a DNS name, and the card names the host before the browser opens, but you still have to read it.
 
 ## Open risks

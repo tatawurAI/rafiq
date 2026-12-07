@@ -61,7 +61,7 @@ class CoverRecheckReceiver : BroadcastReceiver() {
         val pending = goAsync()
         scope.launch {
             try {
-                CoverScreen.of(context).refresh(fetch = false)
+                CoverScreen.of(context).refresh(fetch = false, fromRecheck = true)
             } finally {
                 pending.finish()
             }

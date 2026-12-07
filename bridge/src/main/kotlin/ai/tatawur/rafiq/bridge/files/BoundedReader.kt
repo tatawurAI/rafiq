@@ -1,23 +1,31 @@
 package ai.tatawur.rafiq.bridge.files
 
+import org.slf4j.LoggerFactory
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
  * Runs blocking file reads on a few threads of their own, each with a time limit. Opening a pipe blocks until
  * something writes to it, and no interrupt ends that, so a pipe swapped in for a file after the checks could hold a
- * thread for good. Here it holds one of at most [threads], and the request gets an answer after [timeout].
+ * thread for good. Here it holds one of at most [threads], and the request gets an answer after [timeout]. When
+ * every thread is taken, a new read is refused at once rather than queued behind stuck ones, and [warn] is told,
+ * at most once a minute by [nowMs].
  */
 internal class BoundedReader(
     threads: Int = 4,
     private val timeout: Duration = 5.seconds,
+    private val nowMs: () -> Long = System::currentTimeMillis,
+    private val warn: (String) -> Unit = { LoggerFactory.getLogger(BoundedReader::class.java).warn(it) },
 ) {
+    private val lastWarningMs = AtomicLong(Long.MIN_VALUE)
+
     private val pool =
         ThreadPoolExecutor(0, threads, IDLE_SECONDS, TimeUnit.SECONDS, SynchronousQueue()) { task ->
             Thread(task, "file-read").apply { isDaemon = true }
@@ -29,6 +37,7 @@ internal class BoundedReader(
             try {
                 pool.submit<T?>(block)
             } catch (_: RejectedExecutionException) {
+                warnBusy()
                 return Outcome.Busy
             }
         return try {
@@ -38,6 +47,14 @@ internal class BoundedReader(
             Outcome.Busy
         } catch (failure: ExecutionException) {
             throw failure.cause ?: failure
+        }
+    }
+
+    private fun warnBusy() {
+        val now = nowMs()
+        val last = lastWarningMs.get()
+        if ((last == Long.MIN_VALUE || now - last >= WARNING_INTERVAL_MS) && lastWarningMs.compareAndSet(last, now)) {
+            warn("Every file read thread is busy, so file reads are refused. A read may be stuck on a pipe.")
         }
     }
 
@@ -54,5 +71,6 @@ internal class BoundedReader(
 
     private companion object {
         const val IDLE_SECONDS = 30L
+        const val WARNING_INTERVAL_MS = 60_000L
     }
 }

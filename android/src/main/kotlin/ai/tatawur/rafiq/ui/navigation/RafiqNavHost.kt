@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -183,11 +184,12 @@ fun RafiqNavHost(
         ) { entry ->
             val sessionId = entry.arguments?.getString(Routes.SESSION_ID) ?: return@composable
             val viewModel = viewModel(key = sessionId) { SessionViewModel(sessions, sessionId) }
-            val hasDraft =
-                viewModel.state
-                    .collectAsStateWithLifecycle()
-                    .value.draft
-                    .isNotBlank()
+            // Read through derivedStateOf, so a streamed delta does not recompose this whole destination.
+            val uiState = viewModel.state.collectAsStateWithLifecycle()
+            val hasDraft = remember(uiState) { derivedStateOf { uiState.value.draft.isNotBlank() } }.value
+            // Remembered: new lambdas each pass would rebuild SessionActions and recompose every timeline item.
+            val openFiles = remember(files, sessionId) { navController.filesAction(files, sessionId) }
+            val showChange = remember(files, sessionId) { navController.showChangeAction(files, sessionId) }
             SideEffect {
                 val first = !drafts.containsKey(entry.id)
                 drafts[entry.id] = hasDraft
@@ -204,8 +206,8 @@ fun RafiqNavHost(
                 terminal = terminal,
                 approvals = approvals,
                 onOpenHooks = { navController.navigate(Routes.hooks(sessionId)) },
-                onOpenFiles = navController.filesAction(files, sessionId),
-                onShowChange = navController.showChangeAction(files, sessionId),
+                onOpenFiles = openFiles,
+                onShowChange = showChange,
                 onOpenSignIn = { authId -> navController.openSignIn(sessionId, authId) },
                 onOpenPreview = { previewId -> navController.openPreview(sessionId, previewId) },
             )

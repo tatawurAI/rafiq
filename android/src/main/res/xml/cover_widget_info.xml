@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The cover-screen widget (issue #18). The minimum size is the Galaxy Z Flip Flex Window's, and the
+     keyguard category is what Samsung asks for there. The widget draws itself locked whenever the phone is
+     locked, so the keyguard category shows nothing a lock-screen notification would not. -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+  android:description="@string/cover_widget_description"
+  android:initialLayout="@layout/glance_default_loading_layout"
+  android:minWidth="352dp"
+  android:minHeight="339dp"
+  android:resizeMode="horizontal|vertical"
+  android:updatePeriodMillis="0"
+  android:widgetCategory="keyguard|home_screen" />

@@ -235,6 +235,16 @@ export RAFIQ_DEFAULT_MODES=claude-code=default
 - If the agent does not offer the mode you set, the bridge refuses to start the session and says so, rather than start it in a mode that might never ask.
 - You can change the mode of a running session from its header on your phone. Sessions in tmux keep the mode you set in the agent itself.
 
+## Sign-in from your phone
+
+When a command your agent runs asks you to sign in through your browser, and waits for the browser to come back to `http://localhost:PORT/...` on your server, the app can finish the sign-in for you. You sign in on your phone, the app catches the last redirect, and the bridge hands it to the waiting command. This is on by default. To turn it off, set:
+
+```sh
+export RAFIQ_AUTH_RELAY=0
+```
+
+Any other value than `0` or `1` stops the bridge at start, naming the variable. With it off, sign-ins that show a code still work.
+
 ## Terminal
 
 Terminal shows a tmux session on your server in the app, and sends your keys to it. It is a remote shell. It is off until you turn it on, and it reaches only the sessions you name.

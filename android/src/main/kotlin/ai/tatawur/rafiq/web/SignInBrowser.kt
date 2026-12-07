@@ -75,8 +75,9 @@ fun SignInBrowserScreen(
 ) {
     var pageUrl by remember { mutableStateOf<String?>(null) }
     val close by rememberUpdatedState(onClose)
-    // The relay worked. Show the status for a moment, then go back to the session where the agent reports.
-    if (state is SignInState.Delivered) {
+    // The relay worked, or your server says you are signed in. Show it for a moment, then go back to the session
+    // where the agent reports.
+    if (state is SignInState.Delivered || state is SignInState.SignedIn) {
         LaunchedEffect(Unit) {
             delay(DELIVERED_SHOWN_MS)
             close()
@@ -133,6 +134,10 @@ fun SignInBrowserScreen(
                 Outcome(text, onClose)
             }
 
+            SignInState.SignedIn -> {
+                Outcome(R.string.sign_in_signed_in, onClose)
+            }
+
             is SignInState.Failed -> {
                 Outcome(failureText(state.reason), onClose)
             }
@@ -160,6 +165,7 @@ private fun RetryNote() {
 private fun failureText(reason: SignInFailure): Int =
     when (reason) {
         SignInFailure.OVER -> R.string.sign_in_over
+        SignInFailure.SIGN_IN_FAILED -> R.string.sign_in_failed
         SignInFailure.UNSAFE_URL -> R.string.sign_in_unsafe_url
         SignInFailure.ALREADY_USED -> R.string.sign_in_already_used
         SignInFailure.EXPIRED -> R.string.sign_in_expired

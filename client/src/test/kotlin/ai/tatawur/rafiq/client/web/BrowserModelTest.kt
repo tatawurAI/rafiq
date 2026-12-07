@@ -99,6 +99,51 @@ class BrowserModelTest {
         }
 
     @Test
+    fun a_device_code_sign_in_that_completes_while_open_reads_as_signed_in() =
+        runTest {
+            val deviceCode =
+                EventPayload.AuthRequired(
+                    "au_2",
+                    "Example",
+                    AuthKind.DEVICE_CODE,
+                    "https://login.example.com/device",
+                    code = "ABCD-1234",
+                )
+            val repository = FakeRelay(deviceCode)
+            val model = SignInBrowserModel(repository, "ses_1", "au_2", bridge, backgroundScope)
+            model.start()
+            testScheduler.runCurrent()
+            assertIs<SignInState.Browsing>(model.state.value)
+
+            repository.add(EventPayload.AuthResolved("au_2", AuthOutcome.COMPLETED))
+            testScheduler.runCurrent()
+
+            assertEquals(SignInState.SignedIn, model.state.value)
+        }
+
+    @Test
+    fun a_sign_in_that_ends_while_open_says_how_it_ended() =
+        runTest {
+            val expected =
+                mapOf(
+                    AuthOutcome.FAILED to SignInState.Failed(SignInFailure.SIGN_IN_FAILED),
+                    AuthOutcome.EXPIRED to SignInState.Failed(SignInFailure.OVER),
+                    AuthOutcome.SUPERSEDED to SignInState.Failed(SignInFailure.OVER),
+                    AuthOutcome.CANCELLED to SignInState.Failed(SignInFailure.OVER),
+                    AuthOutcome.UNKNOWN to SignInState.Failed(SignInFailure.OVER),
+                )
+            expected.forEach { (outcome, state) ->
+                val repository = FakeRelay(redirect)
+                val model = SignInBrowserModel(repository, "ses_1", "au_1", bridge, backgroundScope)
+                model.start()
+                testScheduler.runCurrent()
+                repository.add(EventPayload.AuthResolved("au_1", outcome))
+                testScheduler.runCurrent()
+                assertEquals(state, model.state.value, "$outcome")
+            }
+        }
+
+    @Test
     fun a_sign_in_url_the_policy_would_not_load_never_opens() =
         runTest {
             val unsafe = redirect.copy(url = "http://login.example.com/authorize")

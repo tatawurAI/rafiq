@@ -5,6 +5,7 @@ import ai.tatawur.rafiq.client.NoticeDetail
 import ai.tatawur.rafiq.client.SessionRepository
 import ai.tatawur.rafiq.client.TimelineItem
 import ai.tatawur.rafiq.protocol.AuthKind
+import ai.tatawur.rafiq.protocol.AuthOutcome
 import ai.tatawur.rafiq.protocol.api.AuthRelayErrorCodes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,6 +49,9 @@ sealed interface SignInState {
         val upstreamStatus: Int?,
     ) : SignInState
 
+    /** Your server says the sign-in finished while the browser was open, as a device-code flow does. */
+    data object SignedIn : SignInState
+
     /** It did not work. The browser is closed and the screen says why. */
     data class Failed(
         val reason: SignInFailure,
@@ -56,8 +60,11 @@ sealed interface SignInState {
 
 /** Why a sign-in could not finish from this phone. Each gets its own sentence on the screen. */
 enum class SignInFailure {
-    /** The sign-in is over: finished, expired, replaced by a newer one, or its session ended. */
+    /** The sign-in is over: expired, replaced by a newer one, cancelled, or its session ended. */
     OVER,
+
+    /** The tool that asked for the sign-in reported that it failed. */
+    SIGN_IN_FAILED,
 
     /** The sign-in URL is not one the browser may open. Nothing was loaded. */
     UNSAFE_URL,
@@ -122,7 +129,7 @@ class SignInBrowserModel(
                     session.timelines.values
                         .flatten()
                         .firstOrNull { it is TimelineItem.Notice && it.key == "auth:$authId" } as? TimelineItem.Notice
-                current.update { state -> next(state, notice) }
+                current.update { state -> next(state, notice, session.authOutcomes[authId]) }
             }
         }
     }
@@ -130,20 +137,21 @@ class SignInBrowserModel(
     private fun next(
         state: SignInState,
         notice: TimelineItem.Notice?,
+        outcome: AuthOutcome?,
     ): SignInState {
         val signIn = notice?.detail as? NoticeDetail.SignIn
         val url = notice?.url
         return when (state) {
             SignInState.Loading -> {
                 when {
-                    signIn == null || url == null -> SignInState.Failed(SignInFailure.OVER)
+                    signIn == null || url == null -> ended(outcome)
                     else -> open(signIn, url)
                 }
             }
 
-            // The flow ended before you finished it: expired, replaced, or its session ended.
+            // The flow ended while the browser was open. A device-code flow ends this way when it worked.
             is SignInState.Browsing -> {
-                if (signIn == null) SignInState.Failed(SignInFailure.OVER) else state
+                if (signIn == null) ended(outcome) else state
             }
 
             // Once the callback is on its way, the card going away is the expected outcome, not a failure.
@@ -152,6 +160,13 @@ class SignInBrowserModel(
             }
         }
     }
+
+    private fun ended(outcome: AuthOutcome?): SignInState =
+        when (outcome) {
+            AuthOutcome.COMPLETED -> SignInState.SignedIn
+            AuthOutcome.FAILED -> SignInState.Failed(SignInFailure.SIGN_IN_FAILED)
+            else -> SignInState.Failed(SignInFailure.OVER)
+        }
 
     private fun open(
         signIn: NoticeDetail.SignIn,

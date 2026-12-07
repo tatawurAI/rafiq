@@ -22,6 +22,7 @@ import ai.tatawur.rafiq.bridge.server.installIdentityCheck
 import ai.tatawur.rafiq.bridge.sessions.SessionManager
 import ai.tatawur.rafiq.bridge.sessions.isTmuxSessionId
 import ai.tatawur.rafiq.bridge.setup.Commands
+import ai.tatawur.rafiq.bridge.setup.ConfigFile
 import ai.tatawur.rafiq.bridge.setup.LoadedSettings
 import ai.tatawur.rafiq.bridge.store.DeviceStore
 import ai.tatawur.rafiq.bridge.store.EventLog
@@ -100,8 +101,7 @@ fun main(args: Array<String>) {
     sessionManager.set(sessions)
     // Project picker (#35): recent folders come from the sessions you can see, browsing from RAFIQ_PROJECT_ROOTS.
     val projects = FolderCatalog(config.projectRoots, recentPaths = { sessions.sessions().map { it.projectPath } })
-    // File and diff views (#22): only inside RAFIQ_PROJECT_ROOTS when it is set, and never the data folder.
-    val fileScope = FileScope(projectRoots = config.projectRoots, privateFolders = listOfNotNull(config.dataDir))
+    val fileScope = fileScopeFor(config, System.getenv())
     runBlocking {
         sessions.recoverAfterRestart()
         terminal?.prepare()
@@ -185,6 +185,23 @@ internal fun startPush(
     runBlocking { notifier.start() }
     return StorePushRegistry(deviceStore)
 }
+
+/**
+ * What the file and diff views (#22) may read: only inside `RAFIQ_PROJECT_ROOTS` when it is set, and never the data
+ * folder or the folder of `bridge.conf`, which hold the database, credentials and settings.
+ *
+ * @param environment where `bridge.conf` is found, as [ConfigFile.locate] finds it.
+ */
+internal fun fileScopeFor(
+    config: BridgeConfig,
+    environment: Map<String, String>,
+    home: Path = Path.of(System.getProperty("user.home")),
+): FileScope =
+    FileScope(
+        home = home,
+        projectRoots = config.projectRoots,
+        privateFolders = listOfNotNull(config.dataDir, ConfigFile.locate(environment)?.parent),
+    )
 
 /** With tmux sessions off none of this exists, so no tmux command runs and no tmux session is listed. */
 private fun terminalServiceFor(

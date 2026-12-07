@@ -1,5 +1,7 @@
 package ai.tatawur.rafiq.bridge.files
 
+import ai.tatawur.rafiq.bridge.BridgeConfig
+import ai.tatawur.rafiq.bridge.fileScopeFor
 import ai.tatawur.rafiq.bridge.sessions.SessionException
 import ai.tatawur.rafiq.protocol.api.FileErrorCodes
 import org.junit.jupiter.api.io.TempDir
@@ -27,6 +29,18 @@ class FileScopeTest {
     ) = FileScope(home, roots, private, systemFolders = listOf(system))
 
     private fun folder(name: String): String = Files.createDirectories(home.resolve(name)).toString()
+
+    @Test
+    fun the_folder_of_bridge_conf_is_never_served_even_inside_your_home() {
+        val configHome = Files.createDirectories(home.resolve("settings"))
+        Files.createDirectories(configHome.resolve("rafiq"))
+        val config = BridgeConfig.fromEnvironment(mapOf("RAFIQ_PROJECT_ROOTS" to home.toString()))
+        val scope = fileScopeFor(config, mapOf("XDG_CONFIG_HOME" to configHome.toString()), home)
+
+        assertEquals(FileErrorCodes.NO_PROJECT, refusal(scope, configHome.resolve("rafiq").toString()))
+        assertEquals(FileErrorCodes.NO_PROJECT, refusal(scope, configHome.toString()), "a folder that holds it")
+        scope.folder(folder("weather-app"))
+    }
 
     /** The code of the refusal, after checking its message names no folder of the test. */
     private fun refusal(

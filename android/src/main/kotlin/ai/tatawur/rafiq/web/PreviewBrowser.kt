@@ -135,6 +135,7 @@ private fun OpenOutsideDialog(
 private fun closedText(reason: PreviewClosed): Int =
     when (reason) {
         PreviewClosed.ENDED -> R.string.preview_ended
+        PreviewClosed.UNKNOWN -> R.string.preview_unknown
         PreviewClosed.UNSAFE_URL -> R.string.preview_unsafe_url
         PreviewClosed.TOO_MANY -> R.string.preview_too_many
         PreviewClosed.OFFLINE -> R.string.preview_offline

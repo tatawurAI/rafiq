@@ -141,6 +141,10 @@ private fun failureText(reason: SignInFailure): Int =
         SignInFailure.OVER -> R.string.sign_in_over
         SignInFailure.UNSAFE_URL -> R.string.sign_in_unsafe_url
         SignInFailure.ALREADY_USED -> R.string.sign_in_already_used
+        SignInFailure.EXPIRED -> R.string.sign_in_expired
+        SignInFailure.UNKNOWN -> R.string.sign_in_unknown
+        SignInFailure.INVALID_CALLBACK -> R.string.sign_in_invalid_callback
+        SignInFailure.TARGET_REFUSED -> R.string.sign_in_target_refused
         SignInFailure.UNREACHABLE -> R.string.sign_in_unreachable
         SignInFailure.REFUSED -> R.string.sign_in_refused
         SignInFailure.TOO_MANY -> R.string.sign_in_too_many

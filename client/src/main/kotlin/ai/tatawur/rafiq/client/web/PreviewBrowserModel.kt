@@ -39,8 +39,11 @@ sealed interface PreviewState {
 
 /** Why the preview browser is not showing the preview. */
 enum class PreviewClosed {
-    /** The preview ended: its port stopped listening, or its session ended. */
+    /** The preview ended: its port stopped listening, or its session ended. `preview_ended`. */
     ENDED,
+
+    /** Your server has no preview with this id, for example after it restarted. `unknown_preview`, or a 404. */
+    UNKNOWN,
 
     /** Your server answered with an address that is not the preview's own `https` origin. Nothing was loaded. */
     UNSAFE_URL,
@@ -112,40 +115,13 @@ class PreviewBrowserModel(
                     }
 
                     else -> {
-                        PreviewState.Closed(closedFor(result))
+                        PreviewState.Closed(previewClosedFor(result))
                     }
                 }
             // A preview_ended that arrived while the ticket was on its way wins.
             current.update { state -> if (state is PreviewState.Closed) state else next }
         }
     }
-
-    private fun closedFor(result: CommandResult<*>): PreviewClosed =
-        when (result) {
-            is CommandResult.Failed -> {
-                when (result.code) {
-                    PreviewErrorCodes.PREVIEW_ENDED, PreviewErrorCodes.UNKNOWN_PREVIEW -> PreviewClosed.ENDED
-                    PreviewErrorCodes.TOO_MANY_ATTEMPTS -> PreviewClosed.TOO_MANY
-                    else -> PreviewClosed.FAILED
-                }
-            }
-
-            CommandResult.NotFound, CommandResult.Gone -> {
-                PreviewClosed.ENDED
-            }
-
-            is CommandResult.RateLimited -> {
-                PreviewClosed.TOO_MANY
-            }
-
-            CommandResult.Offline -> {
-                PreviewClosed.OFFLINE
-            }
-
-            else -> {
-                PreviewClosed.FAILED
-            }
-        }
 
     /** The page could not load or its renderer died. */
     fun onBrowserFailed() = close(PreviewClosed.FAILED)
@@ -154,3 +130,36 @@ class PreviewBrowserModel(
         current.update { state -> if (state is PreviewState.Closed) state else PreviewState.Closed(reason) }
     }
 }
+
+/** Why the preview did not open, for each answer your server can give to `POST /previews/{id}/open`. */
+internal fun previewClosedFor(result: CommandResult<*>): PreviewClosed =
+    when (result) {
+        is CommandResult.Failed -> {
+            when (result.code) {
+                PreviewErrorCodes.PREVIEW_ENDED -> PreviewClosed.ENDED
+                PreviewErrorCodes.UNKNOWN_PREVIEW -> PreviewClosed.UNKNOWN
+                PreviewErrorCodes.TOO_MANY_ATTEMPTS -> PreviewClosed.TOO_MANY
+                else -> PreviewClosed.FAILED
+            }
+        }
+
+        CommandResult.NotFound -> {
+            PreviewClosed.UNKNOWN
+        }
+
+        CommandResult.Gone -> {
+            PreviewClosed.ENDED
+        }
+
+        is CommandResult.RateLimited -> {
+            PreviewClosed.TOO_MANY
+        }
+
+        CommandResult.Offline -> {
+            PreviewClosed.OFFLINE
+        }
+
+        else -> {
+            PreviewClosed.FAILED
+        }
+    }

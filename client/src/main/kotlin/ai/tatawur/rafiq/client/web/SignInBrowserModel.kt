@@ -59,13 +59,25 @@ enum class SignInFailure {
     /** The sign-in URL is not one the browser may open. Nothing was loaded. */
     UNSAFE_URL,
 
-    /** The callback was already sent once. A sign-in is relayed at most once. */
+    /** The callback was already sent once. A sign-in is relayed at most once. `auth_already_used`. */
     ALREADY_USED,
+
+    /** The sign-in expired, a newer one replaced it, or its session ended. `auth_expired`. */
+    EXPIRED,
+
+    /** Your server has no sign-in with this id, for example after it restarted. `unknown_auth`, or a 404. */
+    UNKNOWN,
+
+    /** The redirect did not match the sign-in's port, path or `state`, or was too long. `invalid_callback_url`. */
+    INVALID_CALLBACK,
+
+    /** The tool's port is no longer held by the session, or is one of Rafiq's own. `callback_target_refused`. */
+    TARGET_REFUSED,
 
     /** The tool on your server did not take the connection or did not answer in time. */
     UNREACHABLE,
 
-    /** Your server refused the callback: it did not match the sign-in, or the tool's port changed hands. */
+    /** Your server refused the callback for a reason this version does not know. */
     REFUSED,
 
     /** Your server is rate limiting callbacks from this phone. */
@@ -160,7 +172,7 @@ class SignInBrowserModel(
             current.value =
                 when (val result = repository.postAuthCallback(authId, url)) {
                     is CommandResult.Ok -> SignInState.Delivered(browsing.signIn, result.value.upstreamStatus)
-                    else -> SignInState.Failed(failureOf(result))
+                    else -> SignInState.Failed(signInFailureFor(result))
                 }
         }
     }
@@ -171,33 +183,45 @@ class SignInBrowserModel(
             if (state is SignInState.Browsing) SignInState.Failed(SignInFailure.PAGE_FAILED) else state
         }
     }
-
-    private fun failureOf(result: CommandResult<*>): SignInFailure =
-        when (result) {
-            is CommandResult.Failed -> {
-                when (result.code) {
-                    AuthRelayErrorCodes.AUTH_ALREADY_USED -> SignInFailure.ALREADY_USED
-                    AuthRelayErrorCodes.AUTH_EXPIRED, AuthRelayErrorCodes.UNKNOWN_AUTH -> SignInFailure.OVER
-                    AuthRelayErrorCodes.CALLBACK_UNREACHABLE -> SignInFailure.UNREACHABLE
-                    AuthRelayErrorCodes.TOO_MANY_ATTEMPTS -> SignInFailure.TOO_MANY
-                    else -> SignInFailure.REFUSED
-                }
-            }
-
-            CommandResult.NotFound, CommandResult.Gone -> {
-                SignInFailure.OVER
-            }
-
-            is CommandResult.RateLimited -> {
-                SignInFailure.TOO_MANY
-            }
-
-            CommandResult.Offline -> {
-                SignInFailure.OFFLINE
-            }
-
-            else -> {
-                SignInFailure.REFUSED
-            }
-        }
 }
+
+/** Why the callback did not go through, for each answer your server can give to `POST /auth/{id}/callback`. */
+internal fun signInFailureFor(result: CommandResult<*>): SignInFailure =
+    when (result) {
+        is CommandResult.Failed -> {
+            signInFailureForCode(result.code)
+        }
+
+        CommandResult.NotFound -> {
+            SignInFailure.UNKNOWN
+        }
+
+        CommandResult.Gone -> {
+            SignInFailure.ALREADY_USED
+        }
+
+        is CommandResult.RateLimited -> {
+            SignInFailure.TOO_MANY
+        }
+
+        CommandResult.Offline -> {
+            SignInFailure.OFFLINE
+        }
+
+        else -> {
+            SignInFailure.REFUSED
+        }
+    }
+
+private fun signInFailureForCode(code: String): SignInFailure =
+    when (code) {
+        AuthRelayErrorCodes.AUTH_ALREADY_USED -> SignInFailure.ALREADY_USED
+        AuthRelayErrorCodes.AUTH_EXPIRED -> SignInFailure.EXPIRED
+        AuthRelayErrorCodes.UNKNOWN_AUTH -> SignInFailure.UNKNOWN
+        AuthRelayErrorCodes.INVALID_CALLBACK_URL -> SignInFailure.INVALID_CALLBACK
+        AuthRelayErrorCodes.PAYLOAD_TOO_LARGE -> SignInFailure.INVALID_CALLBACK
+        AuthRelayErrorCodes.CALLBACK_TARGET_REFUSED -> SignInFailure.TARGET_REFUSED
+        AuthRelayErrorCodes.CALLBACK_UNREACHABLE -> SignInFailure.UNREACHABLE
+        AuthRelayErrorCodes.TOO_MANY_ATTEMPTS -> SignInFailure.TOO_MANY
+        else -> SignInFailure.REFUSED
+    }

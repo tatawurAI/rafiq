@@ -367,9 +367,16 @@ data class CoverShown(
 ) {
     companion object {
         /**
-         * What to remember after the cover screen drew [view] at [nowMs]. A card you acted on stays the answer
-         * while the cover screen still shows it. Otherwise the top card is, since that is the one you saw first.
-         * A locked or empty cover screen showed no session, so [previous] stands.
+         * How long a card you acted on stays the answer, from the tap. After that the top card is again, so an
+         * old tap cannot outlive the unfold that could still continue from it.
+         */
+        const val TAP_HOLDS_FOR_MS = 300_000L
+
+        /**
+         * What to remember after the cover screen drew [view] at [nowMs]. A card you acted on stays the answer,
+         * with the time of the tap, while the cover screen still shows it and for at most [TAP_HOLDS_FOR_MS].
+         * Otherwise the top card is, since that is the one you saw first. A locked or empty cover screen showed
+         * no session, so [previous] stands.
          */
         fun afterRender(
             previous: CoverShown?,
@@ -377,10 +384,14 @@ data class CoverShown(
             nowMs: Long,
         ): CoverShown? {
             val cards = (view as? CoverView.Cards)?.cards.orEmpty()
-            val tappedStillShown = previous?.tapped == true && cards.any { it.sessionId == previous.sessionId }
+            val tapHolds =
+                previous != null &&
+                    previous.tapped &&
+                    nowMs - previous.atMs in 0..TAP_HOLDS_FOR_MS &&
+                    cards.any { it.sessionId == previous.sessionId }
             val top = cards.firstOrNull()
             return when {
-                tappedStillShown -> previous?.copy(atMs = nowMs)
+                tapHolds -> previous
                 top != null -> CoverShown(top.sessionId, nowMs, tapped = false)
                 else -> previous
             }

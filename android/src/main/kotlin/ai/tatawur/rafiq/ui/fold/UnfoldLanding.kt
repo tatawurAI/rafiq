@@ -5,6 +5,7 @@ import ai.tatawur.rafiq.widget.CoverShown
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 // Unfold continuity (issue #20), free of Android so it runs in JVM tests. The app comes back to the main
 // screen, and this decides whether it opens the session the cover screen showed, and how.
@@ -93,7 +94,7 @@ sealed interface UnfoldLanding {
             val shown = back.shown ?: return Stay(StayReason.NOTHING_SHOWN)
             val away = back.awaySinceMs
             return when {
-                openPending -> Stay(StayReason.EXPLICIT_OPEN)
+                openPending || back.explicitOpen -> Stay(StayReason.EXPLICIT_OPEN)
 
                 // A time ahead of now means the clock moved back, so the age is unknown.
                 nowMs - shown.atMs !in 0..FRESH_FOR_MS -> Stay(StayReason.STALE)
@@ -135,25 +136,43 @@ sealed interface UnfoldLanding {
 }
 
 /**
+ * The session [CoverScreenMemory][ai.tatawur.rafiq.widget.CoverScreenMemory] must forget after this landing,
+ * or null. An opened session is handed off. Every other decision about a remembered session forgets it too, so
+ * an entry declined once is not offered again when Android recreates the activity.
+ */
+fun UnfoldLanding.forgets(back: CoverReturn): String? =
+    when (this) {
+        is UnfoldLanding.Open -> sessionId
+        is UnfoldLanding.Latest -> sessionId
+        is UnfoldLanding.Stay -> back.shown?.sessionId.takeIf { reason != StayReason.NOTHING_SHOWN }
+    }
+
+/**
  * The app came back to the main screen.
  *
  * @property shown what the cover screen remembered, read as the app came back.
- * @property awaySinceMs when the app left the main screen before that, or null when this process had not shown
- *   it.
+ * @property awaySinceMs when the app left the main screen before that, or null when that is not known.
+ * @property explicitOpen true when a notification or a card's Open asked for a session since the app left, even
+ *   if the navigation has already opened it.
  */
 data class CoverReturn(
     val shown: CoverShown?,
     val awaySinceMs: Long?,
+    val explicitOpen: Boolean = false,
 )
 
 /**
- * The main activity's comings and goings, for [UnfoldLanding.decide]. The activity calls [left] when it stops
- * and [returned] when it starts. The navigation handles [pending] once a screen is up, then calls [handled].
+ * The main activity's comings and goings, for [UnfoldLanding.decide], kept for the whole process in [shared] so
+ * a recreated activity still knows them. The activity calls [left] when it stops and [returned] when it starts,
+ * and [explicitOpen] for every open request. The navigation handles [pending] once a screen is up, then calls
+ * [handled].
  */
 class CoverReturns {
     private val latest = MutableStateFlow<CoverReturn?>(null)
 
     @Volatile private var awaySinceMs: Long? = null
+
+    @Volatile private var explicitOpened = false
 
     /** The return not yet handled, or null. */
     val pending: StateFlow<CoverReturn?> = latest.asStateFlow()
@@ -161,16 +180,39 @@ class CoverReturns {
     /** The app left the main screen at [nowMs]. A return not handled by then is dropped. */
     fun left(nowMs: Long) {
         awaySinceMs = nowMs
+        explicitOpened = false
         latest.value = null
     }
 
-    /** The app is back on the main screen, and the cover screen remembered [shown]. */
-    fun returned(shown: CoverShown?) {
-        latest.value = CoverReturn(shown, awaySinceMs)
+    /**
+     * The app is back on the main screen, and the cover screen remembered [shown].
+     *
+     * @param storedLeftAtMs when the app last left the main screen as saved on disk, used when this process has
+     *   not seen it leave, as after Android stopped the process while the phone was closed.
+     */
+    fun returned(
+        shown: CoverShown?,
+        storedLeftAtMs: Long? = null,
+    ) {
+        latest.value = CoverReturn(shown, awaySinceMs ?: storedLeftAtMs, explicitOpened)
+    }
+
+    /**
+     * A notification or a card's Open asked for a session. Until the app next leaves the main screen, no return
+     * opens anything else, even one read from the cover memory after the request was handled.
+     */
+    fun explicitOpen() {
+        explicitOpened = true
+        latest.update { it?.copy(explicitOpen = true) }
     }
 
     /** The navigation acted on [handledReturn], or chose to stay. */
     fun handled(handledReturn: CoverReturn) {
         latest.compareAndSet(handledReturn, null)
+    }
+
+    companion object {
+        /** The process's one [CoverReturns]. */
+        val shared = CoverReturns()
     }
 }

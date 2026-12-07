@@ -7,6 +7,7 @@ import ai.tatawur.rafiq.push.OpenSessionIntent
 import ai.tatawur.rafiq.push.PushSettingsRoute
 import ai.tatawur.rafiq.settings.SettingsRoute
 import ai.tatawur.rafiq.terminal.MultiTouchGate
+import ai.tatawur.rafiq.ui.fold.AppLeftAt
 import ai.tatawur.rafiq.ui.fold.CoverReturn
 import ai.tatawur.rafiq.ui.fold.CoverReturns
 import ai.tatawur.rafiq.ui.fold.LocalHinge
@@ -40,8 +41,10 @@ class MainActivity : ComponentActivity() {
     // A rafiq://pair link from a QR code scanned in another app, or a tapped link (ADR 0014).
     private val pairingLinks by lazy { PairingLinkInbox((application as RafiqApplication).container.pairing) }
 
-    // Unfold continuity (issue #20): each time the activity starts, the session the cover screen showed.
-    private val coverReturns = CoverReturns()
+    // Unfold continuity (issue #20): each time the activity starts, the session the cover screen showed. Kept for
+    // the process, and its leaving time on disk, so a recreated activity still knows when the app left.
+    private val coverReturns = CoverReturns.shared
+    private val appLeftAt by lazy { AppLeftAt(this) }
 
     // Terminal takes one finger at a time, so the emulator's pinch zoom never starts.
     override fun dispatchTouchEvent(event: MotionEvent): Boolean =
@@ -59,6 +62,8 @@ class MainActivity : ComponentActivity() {
         val sessions = sessionsForLaunch(intent, container.sessions)
         // Push: a notification tap that started the app opens its session.
         OpenSessionIntent.sessionOf(intent)?.let(container.push::open)
+        // A recreated activity gets its first intent again, which is no new request.
+        if (savedInstanceState == null && OpenSessionIntent.sessionOf(intent) != null) coverReturns.explicitOpen()
         // Only a fresh launch: a recreated activity must not pair again with the link it was first opened with.
         if (savedInstanceState == null) pairingLinks.accept(intent, this)
         watchCoverReturns()
@@ -94,7 +99,10 @@ class MainActivity : ComponentActivity() {
                             },
                             // Push: open the session a notification names; tell push which session is on screen.
                             openRequest = container.push.openRequest,
-                            onOpened = container.push::opened,
+                            onOpened = { id ->
+                                container.push.opened(id)
+                                coverReturns.explicitOpen()
+                            },
                             onSessionShown = container.push::sessionShown,
                             coverReturn = coverReturns.pending,
                             onCoverReturnHandled = ::coverReturnHandled,
@@ -110,31 +118,41 @@ class MainActivity : ComponentActivity() {
     // widget's redraw on that unlock does not change it, because the main screen is on by then.
     private fun watchCoverReturns() {
         val memory = CoverScreen.of(this).memory
+        // The push scope lives as long as the process, so the write finishes even if the activity is destroyed.
+        val processScope = (application as RafiqApplication).container.push.scope
         lifecycle.addObserver(
             LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_STOP) coverReturns.left(System.currentTimeMillis())
+                if (event == Lifecycle.Event.ON_STOP) {
+                    val nowMs = System.currentTimeMillis()
+                    coverReturns.left(nowMs)
+                    processScope.launch { appLeftAt.record(nowMs) }
+                }
             },
         )
         lifecycleScope.launch {
             // Cancelled on stop, so a slow read never reports a return after the app left again.
-            repeatOnLifecycle(Lifecycle.State.STARTED) { coverReturns.returned(memory.current()) }
+            repeatOnLifecycle(Lifecycle.State.STARTED) { coverReturns.returned(memory.current(), appLeftAt.read()) }
         }
     }
 
     private fun coverReturnHandled(
         handled: CoverReturn,
-        openedSessionId: String?,
+        forgetSessionId: String?,
     ) {
         coverReturns.handled(handled)
-        if (openedSessionId != null) {
-            lifecycleScope.launch { CoverScreen.of(this@MainActivity).memory.handedOff(openedSessionId) }
+        if (forgetSessionId != null) {
+            val scope = (application as RafiqApplication).container.push.scope
+            scope.launch { CoverScreen.of(this@MainActivity).memory.handedOff(forgetSessionId) }
         }
     }
 
     // Push: a notification tap while the app is open (singleTop) opens its session.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        OpenSessionIntent.sessionOf(intent)?.let((application as RafiqApplication).container.push::open)
+        OpenSessionIntent.sessionOf(intent)?.let { id ->
+            coverReturns.explicitOpen()
+            (application as RafiqApplication).container.push.open(id)
+        }
         pairingLinks.accept(intent, this)
     }
 }

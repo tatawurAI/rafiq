@@ -20,7 +20,8 @@ class UnfoldLandingTest {
         now: Long = nowMs,
         awaySinceMs: Long? = closedAtMs,
         openPending: Boolean = false,
-    ) = UnfoldLanding.decide(CoverReturn(shown, awaySinceMs), now, onScreen, openPending)
+        explicitOpen: Boolean = false,
+    ) = UnfoldLanding.decide(CoverReturn(shown, awaySinceMs, explicitOpen), now, onScreen, openPending)
 
     @Test
     fun unfolding_from_the_session_list_opens_the_session_the_cover_screen_showed() {
@@ -150,5 +151,72 @@ class UnfoldLandingTest {
         returns.handled(first)
 
         assertEquals(CoverReturn(tapped, closedAtMs), returns.pending.value)
+    }
+
+    @Test
+    fun an_open_request_handled_before_the_cover_memory_was_read_still_wins_over_a_fresh_tap() {
+        val returns = CoverReturns()
+        returns.left(closedAtMs)
+        // The notification's request is opened and consumed, then the slow cover read arrives.
+        returns.explicitOpen()
+        returns.returned(tapped)
+        val back = returns.pending.value ?: error("no return")
+
+        val landing = UnfoldLanding.decide(back, nowMs, OnScreen.Session("docs-site", false), openPending = false)
+
+        assertEquals(UnfoldLanding.Stay(StayReason.EXPLICIT_OPEN), landing)
+    }
+
+    @Test
+    fun an_open_request_after_the_cover_read_marks_the_waiting_return() {
+        val returns = CoverReturns()
+        returns.returned(tapped)
+        returns.explicitOpen()
+
+        assertEquals(true, returns.pending.value?.explicitOpen)
+    }
+
+    @Test
+    fun leaving_the_main_screen_ends_an_open_request() {
+        val returns = CoverReturns()
+        returns.explicitOpen()
+        returns.left(closedAtMs)
+        returns.returned(tapped)
+
+        assertEquals(false, returns.pending.value?.explicitOpen)
+    }
+
+    @Test
+    fun a_new_process_takes_the_leaving_time_from_disk_so_an_entry_from_before_you_left_stays() {
+        val afterProcessDeath = CoverReturns()
+        afterProcessDeath.returned(glanced, storedLeftAtMs = coverAtMs + 1)
+        val back = afterProcessDeath.pending.value ?: error("no return")
+
+        assertEquals(coverAtMs + 1, back.awaySinceMs)
+        assertEquals(
+            UnfoldLanding.Stay(StayReason.SHOWN_BEFORE_YOU_LEFT),
+            UnfoldLanding.decide(back, nowMs, OnScreen.SessionList, openPending = false),
+        )
+    }
+
+    @Test
+    fun the_leaving_time_this_process_saw_wins_over_the_one_on_disk() {
+        val returns = CoverReturns()
+        returns.left(closedAtMs)
+        returns.returned(glanced, storedLeftAtMs = closedAtMs - 5_000)
+
+        assertEquals(closedAtMs, returns.pending.value?.awaySinceMs)
+    }
+
+    @Test
+    fun every_decision_about_a_remembered_session_forgets_it_except_when_nothing_was_shown() {
+        val back = CoverReturn(glanced, closedAtMs)
+
+        assertEquals("weather-app", UnfoldLanding.Open("weather-app").forgets(back))
+        assertEquals("weather-app", UnfoldLanding.Latest("weather-app").forgets(back))
+        StayReason.entries.filter { it != StayReason.NOTHING_SHOWN }.forEach { reason ->
+            assertEquals("weather-app", UnfoldLanding.Stay(reason).forgets(back), "$reason")
+        }
+        assertNull(UnfoldLanding.Stay(StayReason.NOTHING_SHOWN).forgets(CoverReturn(null, closedAtMs)))
     }
 }

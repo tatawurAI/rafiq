@@ -39,6 +39,8 @@ android {
 
     buildFeatures {
         compose = true
+        // BuildConfig.DEBUG turns on WebView debugging in debug builds only (see LockedWebView).
+        buildConfig = true
     }
 
     // The release APK is built unsigned and signed afterwards by the release workflow, so no signing key is

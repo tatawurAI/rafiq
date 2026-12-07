@@ -13,10 +13,10 @@ import ai.tatawur.rafiq.ui.theme.RafiqTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.tooling.preview.Preview
 
 private const val PREVIEW_IMAGE_BYTES = 48_200L
+private const val PREVIEW_WAIT_MS = 30_000L
 
 private val previewChanges =
     GitDiff(
@@ -82,7 +82,7 @@ private val patchViewer =
     Viewer.Change(
         "src/forecast/Units.kt",
         previewChanges.files.first(),
-        Loadable.Ready(ChangeBody.Patch(parsePatch(previewPatch), truncated = false)),
+        Loadable.Ready(ChangeBody.Patch(CodeText.ofPatch(parsePatch(previewPatch)), truncated = false)),
     )
 
 private val fileViewer =
@@ -90,7 +90,7 @@ private val fileViewer =
         "src/forecast/Units.kt",
         Loadable.Ready(
             FileBody.Text(
-                fileLines(previewPatch.lines().drop(4).joinToString("\n") { it.drop(1) }),
+                CodeText.ofFile(fileLines(previewPatch.lines().drop(4).joinToString("\n") { it.drop(1) })),
                 sizeBytes = 3_400_000,
                 truncated = true,
             ),
@@ -126,6 +126,32 @@ private fun ChangesEmptyPreview() {
 private fun ChangesFailedPreview() {
     val state = ProjectState(changes = ChangesState(diff = Loadable.Failed(FileProblem.GIT_FAILED)))
     PreviewSurface { ProjectScreen(state, ProjectActions(), wrap = true) }
+}
+
+@Preview(name = "Changes, rate limited", widthDp = 412, heightDp = 500)
+@Composable
+private fun ChangesRateLimitedPreview() {
+    val failure = Loadable.Failed(FileProblem.RATE_LIMITED, retryAfterMs = PREVIEW_WAIT_MS)
+    PreviewSurface {
+        ProjectScreen(
+            ProjectState(changes = ChangesState(diff = failure)),
+            ProjectActions(),
+            wrap = true,
+        )
+    }
+}
+
+@Preview(name = "Changes, not accepted", widthDp = 412, heightDp = 500)
+@Composable
+private fun ChangesUnauthorizedPreview() {
+    val failure = Loadable.Failed(FileProblem.UNAUTHORIZED)
+    PreviewSurface {
+        ProjectScreen(
+            ProjectState(changes = ChangesState(diff = failure)),
+            ProjectActions(),
+            wrap = true,
+        )
+    }
 }
 
 @Preview(name = "Patch, wrapped", widthDp = 412, heightDp = 920)
@@ -217,9 +243,5 @@ private fun HalfFoldedEmptyPreview() {
 @Preview(name = "Files button")
 @Composable
 private fun FilesButtonPreview() {
-    PreviewSurface {
-        CompositionLocalProvider(LocalProjectLinks provides ProjectLinks(openFiles = {}, openChange = {})) {
-            ProjectFilesButton()
-        }
-    }
+    PreviewSurface { ProjectFilesButton(onClick = {}) }
 }

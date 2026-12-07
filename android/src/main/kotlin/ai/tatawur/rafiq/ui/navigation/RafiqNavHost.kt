@@ -4,8 +4,9 @@ import ai.tatawur.rafiq.R
 import ai.tatawur.rafiq.client.ConnectionState
 import ai.tatawur.rafiq.client.SessionRepository
 import ai.tatawur.rafiq.files.ProjectFiles
-import ai.tatawur.rafiq.files.ProvideProjectLinks
+import ai.tatawur.rafiq.files.filesAction
 import ai.tatawur.rafiq.files.filesRoutes
+import ai.tatawur.rafiq.files.showChangeAction
 import ai.tatawur.rafiq.sessions.ApprovalGate
 import ai.tatawur.rafiq.sessions.HookSetupRoute
 import ai.tatawur.rafiq.sessions.HookSetupViewModel
@@ -194,20 +195,20 @@ fun RafiqNavHost(
             }
             // A landing this screen did not take, as when it left first, must not fire on a later visit.
             DisposableEffect(entry.id) { onDispose { if (landAtLatest == sessionId) landAtLatest = null } }
-            ProvideProjectLinks(sessionId, navController, enabled = files != null) {
-                SessionRoute(
-                    viewModel = viewModel,
-                    landAtLatest = landAtLatest == sessionId,
-                    onLandedAtLatest = { landAtLatest = null },
-                    onBack = { navController.popBackStack() },
-                    onPairAgain = onPairAgain,
-                    terminal = terminal,
-                    approvals = approvals,
-                    onOpenHooks = { navController.navigate(Routes.hooks(sessionId)) },
-                    onOpenSignIn = { authId -> navController.openSignIn(sessionId, authId) },
-                    onOpenPreview = { previewId -> navController.openPreview(sessionId, previewId) },
-                )
-            }
+            SessionRoute(
+                viewModel = viewModel,
+                landAtLatest = landAtLatest == sessionId,
+                onLandedAtLatest = { landAtLatest = null },
+                onBack = { navController.popBackStack() },
+                onPairAgain = onPairAgain,
+                terminal = terminal,
+                approvals = approvals,
+                onOpenHooks = { navController.navigate(Routes.hooks(sessionId)) },
+                onOpenFiles = navController.filesAction(files, sessionId),
+                onShowChange = navController.showChangeAction(files, sessionId),
+                onOpenSignIn = { authId -> navController.openSignIn(sessionId, authId) },
+                onOpenPreview = { previewId -> navController.openPreview(sessionId, previewId) },
+            )
         }
         composable(
             route = Routes.HOOKS,
@@ -217,7 +218,7 @@ fun RafiqNavHost(
             val viewModel = viewModel(key = "hooks:$sessionId") { HookSetupViewModel(sessions, sessionId) }
             HookSetupRoute(viewModel = viewModel, onBack = { navController.popBackStack() })
         }
-        if (files != null) filesRoutes(files, navController)
+        if (files != null) filesRoutes(files, navController, onPairAgain)
         webBrowsers(sessions, navController, bridgeUrl)
     }
 }

@@ -129,6 +129,12 @@ interface SessionRepository {
      * does not work without it.
      */
     suspend fun openPreview(previewId: String): CommandResult<PreviewOpenResponse>
+
+    /**
+     * Learns from the result of a bridge call made outside this repository, such as a file read: a refused
+     * token or Tailscale login then shows in [connection] as it does for the repository's own calls.
+     */
+    fun noteResult(result: CommandResult<*>) {}
 }
 
 /** The state of the app's link to the paired bridge. */

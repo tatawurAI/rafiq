@@ -173,6 +173,10 @@ class SyncingSessionRepository(
     override suspend fun openPreview(previewId: String): CommandResult<PreviewOpenResponse> =
         api.openPreview(previewId).noting()
 
+    override fun noteResult(result: CommandResult<*>) {
+        result.noting()
+    }
+
     /** Runs [block] while the app is in the foreground and paired, restarting it when the pairing changes. */
     private suspend fun whileAllowed(block: suspend (BridgeCredentials) -> Unit) {
         combine(conditions.foreground, credentials) { foreground, paired -> paired.takeIf { foreground } }

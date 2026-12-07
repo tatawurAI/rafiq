@@ -10,6 +10,7 @@ import androidx.compose.runtime.Immutable
  *
  * @property onBack leaves the screen.
  * @property onWrap wraps long lines in the viewer, or lets them scroll sideways.
+ * @property onPairAgain forgets the refused pairing, for when your server no longer accepts this phone.
  */
 @Immutable
 data class ProjectActions(
@@ -26,4 +27,5 @@ data class ProjectActions(
     val onRetryViewer: () -> Unit = {},
     val onCloseViewer: () -> Unit = {},
     val onWrap: (Boolean) -> Unit = {},
+    val onPairAgain: () -> Unit = {},
 )

@@ -47,7 +47,7 @@ internal fun FolderList(
         if (!hasGit) InlineNote(stringResource(R.string.folder_not_git))
         when (val listing = folder.listing) {
             Loadable.Loading -> ListNote(stringResource(R.string.folder_loading))
-            is Loadable.Failed -> ProblemNote(listing.problem, actions.onRetryFolder)
+            is Loadable.Failed -> ProblemNote(listing, actions.onRetryFolder, actions.onPairAgain)
             is Loadable.Ready -> Entries(listing.value, actions)
         }
     }
@@ -98,7 +98,7 @@ private fun Entries(
     }
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         items(page.entries, key = { it.name }) { entry -> EntryRow(entry) { actions.onOpenEntry(entry) } }
-        if (page.nextCursor != null) item(key = "more") { MoreRow(page.more, actions.onLoadMore) }
+        if (page.nextCursor != null) item(key = "more") { MoreRow(page.more, actions.onLoadMore, actions.onPairAgain) }
         if (page.truncated && page.nextCursor == null) {
             item(key = "truncated") { InlineNote(stringResource(R.string.folder_truncated)) }
         }
@@ -113,6 +113,7 @@ private fun Entries(
 private fun MoreRow(
     more: MorePage,
     onLoadMore: () -> Unit,
+    onPairAgain: () -> Unit,
 ) {
     when (more) {
         MorePage.Idle -> {
@@ -125,7 +126,7 @@ private fun MoreRow(
         }
 
         is MorePage.Failed -> {
-            ProblemNote(more.problem, onLoadMore)
+            ProblemNote(more.failure, onLoadMore, onPairAgain)
         }
     }
 }

@@ -6,37 +6,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.navigation.NavHostController
 
-/**
- * Ways into the project screen from the session view: the header's Files button and the file named on an
- * edit tool card.
- *
- * It travels as a composition local because the session view's header and tool cards sit several layers
- * below the navigation that opens the screen, and threading a callback through every layer would touch each
- * of them. Null, as in previews and before a bridge offers files, hides both ways in.
- *
- * @property openFiles opens the project screen on its lists.
- * @property openChange opens the project screen on the change to a file, as a tool card names it.
- */
-@Immutable
-data class ProjectLinks(
-    val openFiles: () -> Unit,
-    val openChange: (path: String) -> Unit,
-)
-
-/** The [ProjectLinks] of the session on screen, or null when the session view offers none. */
-val LocalProjectLinks = staticCompositionLocalOf<ProjectLinks?> { null }
-
-/** The session header's button to the project screen. Shows nothing when [LocalProjectLinks] is null. */
+/** The session header's button to the Files and changes screen. */
 @Composable
-fun ProjectFilesButton(modifier: Modifier = Modifier) {
-    val links = LocalProjectLinks.current ?: return
-    IconButton(onClick = links.openFiles, modifier = modifier) {
+fun ProjectFilesButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    IconButton(onClick = onClick, modifier = modifier) {
         Icon(
             painter = painterResource(R.drawable.ic_folder),
             contentDescription = stringResource(R.string.files_open),
@@ -45,3 +26,24 @@ fun ProjectFilesButton(modifier: Modifier = Modifier) {
         )
     }
 }
+
+/**
+ * Opens the Files and changes screen of session [sessionId], on the change to [changed] when it is given.
+ * A second tap while the screen is on top does not stack another copy.
+ */
+fun NavHostController.openProject(
+    sessionId: String,
+    changed: String? = null,
+) = navigate(FilesRoutes.project(sessionId, changed)) { launchSingleTop = true }
+
+/** The session header's way to the Files and changes screen, or null when the app offers none. */
+fun NavHostController.filesAction(
+    files: ProjectFiles?,
+    sessionId: String,
+): (() -> Unit)? = files?.let { { openProject(sessionId) } }
+
+/** An edit card's way to the change it made, or null when the app offers none. */
+fun NavHostController.showChangeAction(
+    files: ProjectFiles?,
+    sessionId: String,
+): ((path: String) -> Unit)? = files?.let { { path -> openProject(sessionId, path) } }

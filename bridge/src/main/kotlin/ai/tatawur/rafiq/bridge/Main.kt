@@ -7,6 +7,9 @@ import ai.tatawur.rafiq.bridge.hook.HookChannel
 import ai.tatawur.rafiq.bridge.hook.HookSettings
 import ai.tatawur.rafiq.bridge.hook.HookSetup
 import ai.tatawur.rafiq.bridge.hook.NoopHookSink
+import ai.tatawur.rafiq.bridge.net.BridgeSessionRoots
+import ai.tatawur.rafiq.bridge.net.SessionPorts
+import ai.tatawur.rafiq.bridge.net.SystemSessionPorts
 import ai.tatawur.rafiq.bridge.projects.FolderCatalog
 import ai.tatawur.rafiq.bridge.push.HttpPushSender
 import ai.tatawur.rafiq.bridge.push.PushNotifier
@@ -84,6 +87,16 @@ fun main(args: Array<String>) {
             tmuxChat = claude,
             present = terminal?.source?.let { source -> source::present } ?: { it },
             defaultModes = config.defaultModes,
+        )
+
+    // Sign-in relay and previews (ADR 0015): the ports a session's own processes listen on. The bridge port is
+    // Rafiq's own. The preview slot ports join through `reservedExtra`.
+    // One instance, so the relay and previews cannot disagree. It runs nothing until one of them asks.
+    @Suppress("UnusedPrivateProperty") // The relay and preview routes that take it are not registered yet.
+    val sessionPorts: SessionPorts =
+        SystemSessionPorts(
+            roots = BridgeSessionRoots(sessions::agentProcessId, terminal?.gate),
+            reserved = { setOf(config.port) },
         )
     // Project picker (#35): recent folders come from the sessions you can see, browsing from RAFIQ_PROJECT_ROOTS.
     val projects = FolderCatalog(config.projectRoots, recentPaths = { sessions.sessions().map { it.projectPath } })

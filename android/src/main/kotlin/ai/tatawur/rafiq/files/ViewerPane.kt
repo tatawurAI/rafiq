@@ -21,7 +21,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -43,24 +42,18 @@ internal fun ViewerPane(
     modifier: Modifier = Modifier,
     showClose: Boolean = false,
 ) {
-    val lines =
-        remember(viewer) {
-            when (viewer) {
-                is Viewer.Change -> {
-                    ((viewer.body as? Loadable.Ready)?.value as? ChangeBody.Patch)?.let { patchCodeLines(it.lines) }
-                }
-
-                is Viewer.File -> {
-                    ((viewer.body as? Loadable.Ready)?.value as? FileBody.Text)?.let { textCodeLines(it.lines) }
-                }
-            }
+    // Built off the main thread by the model. Nothing here maps rows.
+    val code =
+        when (viewer) {
+            is Viewer.Change -> ((viewer.body as? Loadable.Ready)?.value as? ChangeBody.Patch)?.code
+            is Viewer.File -> ((viewer.body as? Loadable.Ready)?.value as? FileBody.Text)?.code
         }
     Column(modifier = modifier.fillMaxSize()) {
-        ViewerHeader(viewer, wrap, lines?.isNotEmpty() == true, actions, showClose)
+        ViewerHeader(viewer, wrap, code?.lines?.isNotEmpty() == true, actions, showClose)
         HorizontalDivider(color = RafiqTheme.colors.border, thickness = RafiqTheme.spacing.hairline)
         when (viewer) {
-            is Viewer.Change -> ChangeBodyView(viewer, lines, wrap, actions)
-            is Viewer.File -> FileBodyView(viewer, lines, wrap, actions)
+            is Viewer.Change -> ChangeBodyView(viewer, code, wrap, actions)
+            is Viewer.File -> FileBodyView(viewer, code, wrap, actions)
         }
     }
 }
@@ -124,7 +117,7 @@ private fun ViewerHeader(
 @Composable
 private fun ChangeBodyView(
     viewer: Viewer.Change,
-    lines: List<CodeLine>?,
+    code: CodeText?,
     wrap: Boolean,
     actions: ProjectActions,
 ) {
@@ -134,16 +127,16 @@ private fun ChangeBodyView(
         }
 
         is Loadable.Failed -> {
-            ProblemNote(body.problem, actions.onRetryViewer)
+            ProblemNote(body, actions.onRetryViewer, actions.onPairAgain)
         }
 
         is Loadable.Ready -> {
             when (val change = body.value) {
                 is ChangeBody.Patch -> {
-                    if (lines.isNullOrEmpty()) {
+                    if (code == null || code.lines.isEmpty()) {
                         ListNote(stringResource(R.string.change_no_lines))
                     } else {
-                        CodeLines(lines, wrap, header = { codeNotes(lines, wrap, change.truncated, null) })
+                        CodeLines(code, wrap, header = { codeNotes(change.truncated, null) })
                     }
                 }
 
@@ -173,7 +166,7 @@ private fun ChangeBodyView(
 @Composable
 private fun FileBodyView(
     viewer: Viewer.File,
-    lines: List<CodeLine>?,
+    code: CodeText?,
     wrap: Boolean,
     actions: ProjectActions,
 ) {
@@ -184,13 +177,13 @@ private fun FileBodyView(
         }
 
         is Loadable.Failed -> {
-            ProblemNote(body.problem, actions.onRetryViewer)
+            ProblemNote(body, actions.onRetryViewer, actions.onPairAgain)
         }
 
         is Loadable.Ready -> {
             when (val file = body.value) {
                 is FileBody.Text -> {
-                    FileTextView(file, lines, wrap)
+                    FileTextView(file, code, wrap)
                 }
 
                 is FileBody.Binary -> {
@@ -210,10 +203,10 @@ private fun FileBodyView(
 @Composable
 private fun FileTextView(
     file: FileBody.Text,
-    lines: List<CodeLine>?,
+    code: CodeText?,
     wrap: Boolean,
 ) {
-    if (lines.isNullOrEmpty()) {
+    if (code == null || code.lines.isEmpty()) {
         ListNote(stringResource(R.string.file_empty))
         return
     }
@@ -228,21 +221,16 @@ private fun FileTextView(
         } else {
             null
         }
-    CodeLines(lines, wrap, header = { codeNotes(lines, wrap, false, cut) })
+    CodeLines(code, wrap, header = { codeNotes(false, cut) })
 }
 
-/** Notes above the lines: a cut patch or file, and lines cut while they scroll sideways. */
+/** Notes above the lines: a patch or a file your server cut short. */
 private fun LazyListScope.codeNotes(
-    lines: List<CodeLine>,
-    wrap: Boolean,
     patchTruncated: Boolean,
     fileTruncated: String?,
 ) {
     if (patchTruncated) item(key = "patch-truncated") { InlineNote(stringResource(R.string.change_patch_truncated)) }
     fileTruncated?.let { item(key = "file-truncated") { InlineNote(it) } }
-    if (!wrap && hasCutLines(lines)) {
-        item(key = "lines-cut") { InlineNote(stringResource(R.string.files_long_lines_cut)) }
-    }
 }
 
 // What GET /files/content sends at most, for the "Showing the first ..." note.

@@ -201,8 +201,9 @@ private fun SessionOrTerminal(
  * on screen, so the same request never shows twice.
  *
  * Half folded, the conversation sits above the hinge and the controls below it, out of the crease:
- * the pinned approval with every option at full size, the quick replies when nothing waits, and the
- * composer on the bottom edge. Only the bottom pane moves up for the keyboard.
+ * the thread tabs, the pinned approval with every option at full size, the quick replies when
+ * nothing waits, and the composer on the bottom edge. Only the bottom pane moves up for the
+ * keyboard.
  *
  * @param hinge where the half-folded hinge crosses the window, or null to keep one column.
  */
@@ -228,7 +229,14 @@ fun SessionScreen(
         single = { SingleColumnSession(state, screenActions, dictation, scroll) },
         top = {
             Column(modifier = Modifier.fillMaxSize()) {
-                TimelinePane(state, screenActions, compact = false, scroll, pinnedAnsweredBelow = answeredBelow) {}
+                TimelinePane(
+                    state,
+                    screenActions,
+                    compact = false,
+                    scroll,
+                    pinnedAnsweredBelow = answeredBelow,
+                    showTabs = false,
+                ) {}
             }
         },
         bottom = { SessionBottomPane(state, screenActions, dictation) },

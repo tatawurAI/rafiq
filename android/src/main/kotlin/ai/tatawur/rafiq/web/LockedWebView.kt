@@ -27,6 +27,7 @@ import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.webkit.WebViewDatabase
+import androidx.core.content.edit
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.ByteArrayInputStream
 import kotlin.coroutines.resume
@@ -387,7 +388,7 @@ internal object WebStore {
     /** A browser opened: until it closes and its wipe finishes, the store may hold a page's data. */
     fun opened(context: Context) {
         alive++
-        prefs(context).edit().putBoolean(LEFT_OVER, true).apply()
+        prefs(context).edit { putBoolean(LEFT_OVER, true) }
     }
 
     /** Wipes [webView]'s view data and the whole store, and returns once the cookies are gone. */
@@ -429,7 +430,7 @@ internal object WebStore {
         WebStorage.getInstance().deleteAllData()
         WebViewDatabase.getInstance(context).clearHttpAuthUsernamePassword()
         if (closing) alive = (alive - 1).coerceAtLeast(0)
-        if (alive == 0) prefs(context).edit().putBoolean(LEFT_OVER, false).apply()
+        if (alive == 0) prefs(context).edit { putBoolean(LEFT_OVER, false) }
     }
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

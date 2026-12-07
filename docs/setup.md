@@ -342,7 +342,7 @@ The bridge writes these lines to its log, which goes to standard output (the sys
 - Terminal open and close, with the device, session, address, duration, bytes each way and number of resizes. Never the keys you type, because people type passwords into panes.
 - Each Chat prompt, with the device, session and a SHA-256 hash of the text. Never the text.
 - Each approval answer, with the device, session, approval and the option you chose.
-- Each preview opened from your phone, each preview entered, and each ticket the proxy refused, with the device, session, preview, port and outcome. Never the ticket, the cookie or the URL.
+- Each preview opened from your phone, each preview entered and each ticket refused, with the device, session, preview, port and outcome. Never the ticket, the cookie or the URL.
 - Each sign-in callback your phone hands over, with the device, session, sign-in id, provider, port and outcome. Never the URL or its query.
 
 The log is not the only record. Chat prompts and the agent's replies and tool output are stored in the bridge's event log in `RAFIQ_DATA_DIR`, and cached on your phone, so Chat can show them again.
@@ -351,7 +351,7 @@ The log is not the only record. Chat prompts and the agent's replies and tool ou
 
 When a session starts a dev server on your server, your phone gets a card that opens it. The bridge publishes it through a small proxy that only your paired phone can get through. See [Previews](architecture.md#previews) for how it works.
 
-Previews are off until you set slots. A slot is a port `tailscale serve` publishes over HTTPS on your tailnet name, and the loopback port the bridge's proxy for that slot listens on. Each open preview takes one slot, so two slots means two previews at once.
+Previews are off until you set slots. A slot is a port `tailscale serve` publishes over HTTPS on your tailnet name, and the loopback port the bridge's proxy for that slot listens on. Each open preview takes one slot, so two slots means two previews at once. When `rafiq-bridge setup` adds slots, it also sets `RAFIQ_PREVIEW_HOST` to this machine's name.
 
 1. Add the slots to `bridge.conf`, or let `rafiq-bridge setup` add them:
 

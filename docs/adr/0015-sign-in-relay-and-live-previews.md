@@ -39,7 +39,7 @@ Both features need to know "which processes belong to this session" and "which p
 - ACP session: the pid of the agent adapter process the bridge started.
 - tmux session: the pane pids of every pane in the tmux session (`tmux list-panes -s -t =<name> -F '#{pane_pid}'`). The session must be on the allow-list of ADR 0013. A tmux session that is not allowed has no previews and no relay.
 
-The tree is every descendant of the roots, from one `ps -axo pid=,ppid=` snapshot, capped at depth 64 and 4096 processes. A process that detaches itself and is re-parented to pid 1 (`setsid`, `nohup` with a double fork, a daemon) leaves the tree and is not seen. Containers are not seen either, because Docker's port forwarder is not a descendant. Both are accepted limits.
+The tree is every descendant of the roots, from one `ps -axo pid=,ppid=` snapshot, capped at depth 64 and 4096 processes. A process that detaches itself and is re-parented to pid 1 (`setsid`, `nohup` with a double fork, a daemon) leaves the tree and is not seen. Containers are not seen either, because Docker's port forwarder is not a descendant. Both are accepted limits. Every session and every open sign-in share one snapshot of the process table and the listeners, at most about a second old. A check at connect or callback time takes a snapshot of its own that starts after the check began.
 
 **Listening ports.** The bridge lists TCP listeners with the owning pid:
 
@@ -107,14 +107,14 @@ Then the request is:
 
 **Decision.** The bridge runs one small reverse proxy per preview, on a loopback port, and `tailscale serve` publishes a fixed pool of HTTPS ports to those proxies. Each proxy is gated by a token the app gets from the bridge. In short, option (d) from the alternatives, with the publishing done once at setup and not on demand.
 
-**Slots.** `RAFIQ_PREVIEW_SLOTS` is a list of `public:local` pairs, for example `8443:18443,10000:18444`. Previews are off unless it is set. `rafiq-bridge setup` offers to set it and prints the matching serve commands, for example `tailscale serve --bg --https=8443 http://127.0.0.1:18443`. The bridge never runs `tailscale` while it is running. That keeps it from needing more rights than it has and from changing a serve setup you wrote yourself. `RAFIQ_PREVIEW_HOST` is the `*.ts.net` name used in preview URLs. It defaults to the only `.ts.net` name in `RAFIQ_ALLOWED_HOSTS`, and the bridge refuses to start with previews on when there is none or there are several and this is unset. The number of slots is the number of previews that can be open at once.
+**Slots.** `RAFIQ_PREVIEW_SLOTS` is a list of `public:local` pairs, for example `8443:18443,10000:18444`. Previews are off unless it is set. `rafiq-bridge setup` offers to set it and prints the matching serve commands, for example `tailscale serve --bg --https=8443 http://127.0.0.1:18443`. The bridge never runs `tailscale` while it is running. That keeps it from needing more rights than it has and from changing a serve setup you wrote yourself. `RAFIQ_PREVIEW_HOST` is the `*.ts.net` name used in preview URLs. It defaults to the only `.ts.net` name in `RAFIQ_ALLOWED_HOSTS`, and the bridge refuses to start with previews on when there is none or there are several and this is unset. `rafiq-bridge setup` writes `RAFIQ_PREVIEW_HOST` along with the slots it proposes, and writes nothing when the bridge would not start with the result. The number of slots is the number of previews that can be open at once.
 
 **Detection.** For each session that has a live process, every poll lists the eligible ports. A port becomes a preview when it has been seen in two polls in a row and a slot is free. The bridge:
 
-1. Takes the first free slot. Every slot's local port is bound on `127.0.0.1` when the bridge starts and held until it stops, so no other program can take it while the slot is idle. An idle slot answers 503 with no body. If a slot cannot be bound, it is skipped and logged, and the bridge still starts. The proxy then points the slot at the dev server.
+1. Takes the first free slot. Every slot's local port is bound on `127.0.0.1` when the bridge starts and held until it stops, so no other program can take it while the slot is idle. An idle slot answers 503 with no body. If a slot cannot be bound, it is skipped and logged, and the bridge still starts. With no slot bound, previews are off and the bridge still starts. The proxy then points the slot at the dev server.
 2. Appends `PreviewAvailable` with `id` (random, 128 bits), `url` (`https://<host>:<public port>/`, with no ticket), `label` and `port` (the dev server's port).
 
-The `label` is `<command name> on port <n>`, taken from the process name, printable ASCII only, at most 60. It is untrusted text and the app shows it as plain text. A port that is also the callback port of an open sign-in flow is never a preview, because a login tool's one-shot listener is not a web page. The bridge sends no probe request to a detected port. A probe could hit the one-shot listener of a sign-in tool and spoil the login. A port that does not speak HTTP shows an error page when you open it.
+The `label` is `<command name> on port <n>`, taken from the process name, printable ASCII only, at most 60. It is untrusted text and the app shows it as plain text. A port that is also the callback port of a sign-in flow that is open or whose redirect is being sent is never a preview, because a login tool's one-shot listener is not a web page. The bridge sends no probe request to a detected port. A probe could hit the one-shot listener of a sign-in tool and spoil the login. A port that does not speak HTTP shows an error page when you open it.
 
 A port claimed by one session is not offered by another.
 
@@ -198,7 +198,7 @@ Error messages never echo the submitted URL. Error codes are constants next to `
 - `auth/AuthFlows` (the registry and its state machine `open`, `used`, `closed`), `auth/CallbackUrlPolicy` (pure, strict parsing, no I/O), `auth/LoopbackRelay` (the one request), `auth/AuthRoutes`.
 - `preview/PreviewWatcher`, `preview/PreviewRegistry`, `preview/PreviewProxy`, `preview/PreviewTickets`, `preview/PreviewRoutes`.
 - Settings, read once, a bad value fails the start naming the variable: `RAFIQ_AUTH_RELAY` (default on, `0` leaves out the route), `RAFIQ_PREVIEW_SLOTS`, `RAFIQ_PREVIEW_HOST`.
-- Both write audit lines through the existing audit log: device, session, id, port, outcome, never a URL, query, ticket or cookie.
+- Both write audit lines through the existing audit log: device, session, id, port, outcome, never a URL, query, ticket or cookie. A refused ticket swap is audited too, with its reason as the outcome, at most 30 a minute.
 - No class that holds a ticket, cookie or callback URL has a `toString` that prints it.
 
 ### `:client`

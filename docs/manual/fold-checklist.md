@@ -201,6 +201,8 @@ Nothing is ever answered for you. An approval on the card shows in the session, 
 | U-4 | Start from the session list. Close the phone with an approval waiting, and look at its card without answering. Unfold within a minute. | Rafiq opens on that session with the approval visible, once: pinned above the composer, or on its card in the timeline. Nothing is answered until you tap an option. | [ ] pass [ ] fail |
 | U-5 | Look at a card on the cover screen, then leave the phone closed for 4 minutes with the screen off. Unfold and unlock. | Rafiq stays where you left it. No session opens. | [ ] pass [ ] fail |
 | U-6 | Question: on this phone, is the main screen off while the cover screen is in use? Rafiq records the cover screen only then (`adb shell dumpsys display`, look for the default display's state while closed). If U-1 fails, note what you see here. | Note what you see. | [ ] pass [ ] fail |
+| U-7 | Open a session in Terminal (Terminal lock off). Close the phone, look at that session's card, and unfold within a minute. If Terminal shows, switch to Chat, scroll up, then switch to Terminal and back to Chat. | No error. Chat keeps the place you scrolled to each time. It never jumps to the latest event by itself later. | [ ] pass [ ] fail |
+| U-8 | Open session A and leave it with no draft. Close the phone, tap Deny or a quick reply on session B's card, and unfold within a minute. Tap Back. | Session B opens. Back returns to session A, then to the session list. | [ ] pass [ ] fail |
 
 ## Sign-off
 

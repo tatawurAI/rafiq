@@ -102,7 +102,7 @@ data class ProxyLimits(
  * Every forwarded connection is registered under its device in [connections], so revoking the device closes it.
  * No line this class logs holds a ticket, a cookie, a request target or a header value.
  *
- * @param audit records each ticket swapped for a cookie.
+ * @param audit records each ticket swapped for a cookie, and each refused, by reason.
  * @param deviceActive true when the device exists and is not revoked, asked of the device store on each request.
  * @param identity the Tailscale login check, or null without `RAFIQ_TAILSCALE_LOGIN`.
  * @param onPortLost ends a preview whose port is no longer the session's.
@@ -246,6 +246,27 @@ class PreviewProxy(
             }
         }
 
+    // The refused ticket swaps audited in the current minute, across every slot.
+    private val refusalAudits = AtomicLong(0)
+    private val refusalWindowMs = AtomicLong(Long.MIN_VALUE)
+
+    /**
+     * Audits a refused ticket swap, by its reason, never the ticket. At most [MAX_REFUSAL_AUDITS] a minute across
+     * every slot, so a client spraying tickets cannot flood the audit log.
+     */
+    private fun auditRefusal(
+        preview: Preview,
+        refused: Redemption.Refused,
+    ) {
+        val nowMs = now()
+        val window = refusalWindowMs.get()
+        if ((window == Long.MIN_VALUE || nowMs - window >= MINUTE_MS) && refusalWindowMs.compareAndSet(window, nowMs)) {
+            refusalAudits.set(0)
+        }
+        if (refusalAudits.incrementAndGet() > MAX_REFUSAL_AUDITS) return
+        audit.preview(refused.deviceId ?: UNKNOWN_DEVICE, preview.sessionId, preview.id, preview.port, refused.reason)
+    }
+
     /** Logs a failed accept on [slot], at most once a minute across every slot. */
     private fun acceptFailed(
         slot: PreviewSlot,
@@ -359,11 +380,15 @@ class PreviewProxy(
                 .singleOrNull()
                 ?.takeIf { head.method == "GET" && it.startsWith("ticket=") }
                 ?.removePrefix("ticket=")
-        val cookie = ticket?.let { tickets.redeem(it, slot.preview.id, deviceActive) }
-        if (cookie == null) {
+        val swapped =
+            ticket?.let { tickets.swap(it, slot.preview.id, deviceActive) }
+                ?: Redemption.Refused(Redemption.MISSING, null)
+        if (swapped is Redemption.Refused) {
+            auditRefusal(slot.preview, swapped)
             refuse(slot.preview.id, output, FORBIDDEN, "ticket refused")
             return
         }
+        val cookie = (swapped as Redemption.Granted).cookie
         HttpMessage.writeHead(
             output,
             "HTTP/1.1 303 See Other",
@@ -746,6 +771,13 @@ class PreviewProxy(
         private const val BACKLOG = 64
         private val ACCEPT_RETRY = 100.milliseconds
         private const val ACCEPT_WARNING_INTERVAL_MS = 60_000L
+        private const val MINUTE_MS = 60_000L
+
+        /** Refused ticket swaps audited per minute at most. */
+        const val MAX_REFUSAL_AUDITS = 30
+
+        /** The device in the audit line of a ticket that names none. */
+        private const val UNKNOWN_DEVICE = "unknown"
         private const val PIPE_BUFFER = 16 * 1024
         private const val MAX_RESPONSE_HEAD = 64 * 1024
         private const val BAD_REQUEST = 400

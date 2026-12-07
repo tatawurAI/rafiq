@@ -32,6 +32,42 @@ class IssuedCookie(
     override fun toString(): String = "IssuedCookie(value=<redacted>, deviceId=$deviceId)"
 }
 
+/** What [PreviewTickets.swap] did with a ticket. */
+sealed interface Redemption {
+    /** The ticket was good: [cookie] is the preview's cookie, a credential. */
+    class Granted(
+        val cookie: IssuedCookie,
+    ) : Redemption {
+        override fun toString(): String = "Granted(device=${cookie.deviceId})"
+    }
+
+    /**
+     * The ticket was refused for [reason], one of the codes below. [deviceId] is the device it was issued to, or
+     * null when the ticket is unknown.
+     */
+    data class Refused(
+        val reason: String,
+        val deviceId: String?,
+    ) : Redemption
+
+    companion object {
+        /** No such ticket, or it was used already. A used ticket is forgotten, so the two look the same. */
+        const val UNKNOWN = "ticket_unknown"
+
+        /** The ticket is older than its lifetime. */
+        const val EXPIRED = "ticket_expired"
+
+        /** The ticket was issued for another preview. */
+        const val OTHER_PREVIEW = "ticket_other_preview"
+
+        /** The ticket's device was revoked since. */
+        const val DEVICE_NOT_ACTIVE = "device_not_active"
+
+        /** The request carried no ticket, or more than the ticket. */
+        const val MISSING = "ticket_missing"
+    }
+}
+
 /**
  * The tickets and cookies that let a phone into a preview (ADR 0015, "Opening").
  *
@@ -81,14 +117,27 @@ class PreviewTickets(
         ticket: String,
         previewId: String,
         deviceActive: suspend (String) -> Boolean,
-    ): IssuedCookie? {
+    ): IssuedCookie? = (swap(ticket, previewId, deviceActive) as? Redemption.Granted)?.cookie
+
+    /** As [redeem], but a refusal says why, for the audit log. */
+    suspend fun swap(
+        ticket: String,
+        previewId: String,
+        deviceActive: suspend (String) -> Boolean,
+    ): Redemption {
         // Removed before any check, so two requests with the same ticket cannot both pass.
-        val grant =
-            tickets.remove(Digest.of(ticket))?.takeIf { it.previewId == previewId && it.expiresAtMs > now() }
-        if (grant == null || !deviceActive(grant.deviceId)) return null
+        val grant = tickets.remove(Digest.of(ticket)) ?: return Redemption.Refused(Redemption.UNKNOWN, null)
+        val refusal =
+            when {
+                grant.previewId != previewId -> Redemption.OTHER_PREVIEW
+                grant.expiresAtMs <= now() -> Redemption.EXPIRED
+                !deviceActive(grant.deviceId) -> Redemption.DEVICE_NOT_ACTIVE
+                else -> null
+            }
+        if (refusal != null) return Redemption.Refused(refusal, grant.deviceId)
         val value = randomValue(COOKIE_BYTES)
         cookies[Digest.of(value)] = Grant(previewId, grant.deviceId, now() + cookieLifetime.inWholeMilliseconds)
-        return IssuedCookie(value, grant.deviceId)
+        return Redemption.Granted(IssuedCookie(value, grant.deviceId))
     }
 
     /** The device a cookie of [previewId] belongs to, or null when the cookie is unknown, expired or another's. */

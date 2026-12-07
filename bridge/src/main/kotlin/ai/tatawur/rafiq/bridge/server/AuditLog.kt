@@ -1,9 +1,10 @@
 package ai.tatawur.rafiq.bridge.server
 
 /**
- * The audit log for what a phone does through Chat (ADR 0013 guard 11, issue #53), and for each read of
- * Terminal scrollback. Terminal opens and closes are already logged by the terminal route. Text is never
- * written, only its SHA-256 as lowercase hex, and keystrokes are never logged at all.
+ * The audit log for what a phone does through Chat (ADR 0013 guard 11, issue #53), for each read of
+ * Terminal scrollback, and for each way into a live preview (ADR 0015). Terminal opens and closes are already
+ * logged by the terminal route. Text is never written, only its SHA-256 as lowercase hex, and keystrokes are never
+ * logged at all.
  */
 interface AuditLog {
     /** A prompt sent from Chat. */
@@ -52,5 +53,32 @@ interface AuditLog {
         sessionId: String,
         window: Int?,
         lines: Int,
+    )
+
+    /**
+     * A call to `POST /auth/{id}/callback` (ADR 0015). [outcome] is `delivered:<status>` or the error code. The
+     * session, provider and port are null when the call did not get as far as a flow. The URL and its query are
+     * never passed here.
+     */
+    fun authCallback(
+        deviceId: String,
+        sessionId: String?,
+        authId: String,
+        provider: String?,
+        port: Int?,
+        outcome: String,
+    )
+
+    /**
+     * A step into a live preview: the open route asked for a ticket, or the preview's proxy swapped a ticket for a
+     * cookie. [outcome] is `opened`, `entered` or the refusal's error code. Never a ticket, a cookie or a URL.
+     * [sessionId] and [port] are null when the preview is unknown.
+     */
+    fun preview(
+        deviceId: String,
+        sessionId: String?,
+        previewId: String,
+        port: Int?,
+        outcome: String,
     )
 }

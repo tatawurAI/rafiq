@@ -1,6 +1,7 @@
 package ai.tatawur.rafiq.bridge.setup
 
 import ai.tatawur.rafiq.bridge.BridgeConfig
+import ai.tatawur.rafiq.bridge.preview.PreviewSlot
 import ai.tatawur.rafiq.bridge.server.DeviceAdminServer
 import java.nio.file.Files
 import java.nio.file.Path
@@ -69,6 +70,7 @@ class SetupCli(
         }
         val settings = load()
         if (tailscale?.running == true) offerTailscaleServe(settings)
+        previewServeLines(settings).forEach(out::println)
         out.println()
         out.println("Where each setting comes from")
         originLines(settings).forEach { out.println("  $it") }
@@ -249,3 +251,19 @@ class SetupCli(
         private const val WAIT_STEP_MS = 500L
     }
 }
+
+/**
+ * The `tailscale serve` command of each preview slot, to print, or nothing without slots. Setup does not run them:
+ * each publishes a port you chose, and the bridge itself never runs `tailscale` (ADR 0015).
+ */
+internal fun previewServeLines(settings: LoadedSettings): List<String> {
+    val slots = runCatching { settings.config().previews.slots }.getOrNull().orEmpty()
+    if (slots.isEmpty()) return emptyList()
+    return listOf("", "Publish each preview slot to your tailnet over HTTPS, once, with:") +
+        slots.map { "  ${previewServeCommand(it).joinToString(" ")}" } +
+        "They stay in place across restarts. Until they run, previews open to an error page."
+}
+
+/** The `tailscale serve` command that publishes [slot]: its public HTTPS port in front of its loopback port. */
+internal fun previewServeCommand(slot: PreviewSlot): List<String> =
+    listOf("tailscale", "serve", "--bg", "--https=${slot.publicPort}", "http://127.0.0.1:${slot.localPort}")

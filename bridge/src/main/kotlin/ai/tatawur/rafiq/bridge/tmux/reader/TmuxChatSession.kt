@@ -1,5 +1,6 @@
 package ai.tatawur.rafiq.bridge.tmux.reader
 
+import ai.tatawur.rafiq.bridge.auth.AuthFlows
 import ai.tatawur.rafiq.bridge.auth.DeviceCodeDetector
 import ai.tatawur.rafiq.bridge.auth.DeviceCodeWatch
 import ai.tatawur.rafiq.bridge.hook.HookEnvelope
@@ -87,6 +88,8 @@ internal class ReaderContext(
     val panes: PaneIo? = null,
     /** The Terminal gate's allow-list, by tmux session name. A pane is read only while its session is on it. */
     val allows: (tmuxSessionName: String) -> Boolean = { false },
+    /** The bridge's sign-ins. A device-code card is opened through them, and tmux sessions get no redirect relay. */
+    val signIns: AuthFlows = AuthFlows(),
 )
 
 /** A Claude pane the tmux scan found, with what `claude agents --json` said about its process. */
@@ -134,7 +137,7 @@ internal class TmuxChatSession(
     private val allows = context.allows
 
     /** The session's device-code card, tied to the shell command whose output showed it. See [watchScreens]. */
-    private val signIns = DeviceCodeWatch { "device-code:" + UUID.randomUUID() }
+    private val signIns = DeviceCodeWatch(sessionId, context.signIns)
 
     private sealed interface Input {
         class Hook(

@@ -1,5 +1,6 @@
 package ai.tatawur.rafiq.bridge
 
+import ai.tatawur.rafiq.bridge.auth.AuthFlows
 import ai.tatawur.rafiq.bridge.files.FileScope
 import ai.tatawur.rafiq.bridge.files.GitDiffer
 import ai.tatawur.rafiq.bridge.files.ProjectFileBrowser
@@ -9,7 +10,9 @@ import ai.tatawur.rafiq.bridge.hook.HookSetup
 import ai.tatawur.rafiq.bridge.hook.NoopHookSink
 import ai.tatawur.rafiq.bridge.net.BridgeSessionRoots
 import ai.tatawur.rafiq.bridge.net.SessionPorts
+import ai.tatawur.rafiq.bridge.net.SessionRoots
 import ai.tatawur.rafiq.bridge.net.SystemSessionPorts
+import ai.tatawur.rafiq.bridge.preview.Previews
 import ai.tatawur.rafiq.bridge.projects.FolderCatalog
 import ai.tatawur.rafiq.bridge.push.HttpPushSender
 import ai.tatawur.rafiq.bridge.push.PushNotifier
@@ -19,6 +22,8 @@ import ai.tatawur.rafiq.bridge.server.BridgeSecurity
 import ai.tatawur.rafiq.bridge.server.DeviceAdminServer
 import ai.tatawur.rafiq.bridge.server.DeviceService
 import ai.tatawur.rafiq.bridge.server.InMemoryConnectionRegistry
+import ai.tatawur.rafiq.bridge.server.LoggingAuditLog
+import ai.tatawur.rafiq.bridge.server.TailscaleIdentityCheck
 import ai.tatawur.rafiq.bridge.server.installIdentityCheck
 import ai.tatawur.rafiq.bridge.sessions.SessionManager
 import ai.tatawur.rafiq.bridge.sessions.isTmuxSessionId
@@ -75,12 +80,25 @@ fun main(args: Array<String>) {
     val hookDir = terminal?.let { config.dataDir }
     val hooks = hookDir?.let { hookSetup(it, deviceStore) }
     // Built before the tmux source starts, so the reader sees the source's first scan.
-    val claude = readerFor(terminal, eventLog, scope, config.dataDir, connections, devices, hooks)
+    // Sign-ins (ADR 0015): one registry for every session, so its rules and limits hold across the bridge.
+    // The ports a session's own processes listen on. One instance, so the relay and previews cannot disagree. It
+    // runs nothing until one of them asks. The bridge port is Rafiq's own; preview slot ports join through
+    // `reservedExtra`. Session roots come from the session manager, built below, so it is read late.
+    val sessionManager = AtomicReference<SessionManager?>(null)
+    val sessionRoots = BridgeSessionRoots({ id -> sessionManager.get()?.agentProcessId(id) }, terminal?.gate)
+    val sessionPorts: SessionPorts =
+        SystemSessionPorts(
+            roots = sessionRoots,
+            reserved = { setOf(config.port) },
+            reservedExtra = { config.previews.reservedPorts },
+        )
+    val signIns = signInFlowsFor(config, eventLog, scope, sessionPorts)
+    val claude = readerFor(terminal, eventLog, scope, config.dataDir, connections, devices, hooks, signIns)
     reader.set(claude)
     val sessions =
         SessionManager(
             eventLog,
-            config.agents.map(::adapterFor),
+            config.agents.map { adapterFor(it, signIns) },
             scope,
             visibility =
                 terminal?.source?.let { source -> { id: String -> source.isVisible(id) } } ?: { !isTmuxSessionId(it) },
@@ -89,15 +107,7 @@ fun main(args: Array<String>) {
             defaultModes = config.defaultModes,
         )
 
-    // Sign-in relay and previews (ADR 0015): the ports a session's own processes listen on. The bridge port is
-    // Rafiq's own. The preview slot ports join through `reservedExtra`.
-    // One instance, so the relay and previews cannot disagree. It runs nothing until one of them asks.
-    @Suppress("UnusedPrivateProperty") // The relay and preview routes that take it are not registered yet.
-    val sessionPorts: SessionPorts =
-        SystemSessionPorts(
-            roots = BridgeSessionRoots(sessions::agentProcessId, terminal?.gate),
-            reserved = { setOf(config.port) },
-        )
+    sessionManager.set(sessions)
     // Project picker (#35): recent folders come from the sessions you can see, browsing from RAFIQ_PROJECT_ROOTS.
     val projects = FolderCatalog(config.projectRoots, recentPaths = { sessions.sessions().map { it.projectPath } })
     // File and diff views (#22): only inside RAFIQ_PROJECT_ROOTS when it is set, and never the data folder.
@@ -108,6 +118,10 @@ fun main(args: Array<String>) {
     }
     // After recovery, so the events recovery writes about the past are never pushed.
     val push = startPush(config, deviceStore, eventLog, sessions, scope)
+    val previews =
+        startPreviews(config, eventLog, sessions, sessionRoots, sessionPorts, devices, connections, scope) { id, port ->
+            signIns.isCallbackPort(id, port)
+        }
     terminal?.source?.start(scope)
     terminal?.let { warnAboutInheritedSecrets(it) }
     val hookChannel = hookDir?.let { dir -> HookChannel(dir, claude ?: NoopHookSink, scope).start() }
@@ -128,11 +142,15 @@ fun main(args: Array<String>) {
                 push = push,
                 files = ProjectFileBrowser(fileScope),
                 diffs = GitDiffer(fileScope),
+                signIns = signInRelayFor(config, signIns, sessionPorts),
+                previews = previews,
             )
             // After the token check, so a request with no token still gets 401 first.
             installIdentityCheck(config.tailscaleLogin)
         }.start(wait = true)
     } finally {
+        // Before the log closes, so each open preview gets its preview_ended.
+        runBlocking { previews?.stop() }
         hookChannel?.close()
         runBlocking { claude?.close() }
         adminServer?.close()
@@ -168,6 +186,40 @@ internal fun startPush(
     return StorePushRegistry(deviceStore)
 }
 
+/**
+ * Live previews (ADR 0015): the proxies and the watcher, started, or null with no `RAFIQ_PREVIEW_SLOTS`, which leaves
+ * the open route out and emits no preview event. Either way, previews a restart left open in the log are ended first.
+ */
+@Suppress("LongParameterList") // Start-up pieces previews need, each built in main.
+private fun startPreviews(
+    config: BridgeConfig,
+    eventLog: EventLog,
+    sessions: SessionManager,
+    roots: SessionRoots,
+    ports: SessionPorts,
+    devices: DeviceService,
+    connections: InMemoryConnectionRegistry,
+    scope: CoroutineScope,
+    isSignInPort: suspend (sessionId: String, port: Int) -> Boolean,
+): Previews? {
+    runBlocking { Previews.endLeftovers(eventLog::openPreviews, { id, payload -> eventLog.append(id, payload) }, null) }
+    if (!config.previews.enabled) return null
+    val previews =
+        Previews(
+            settings = config.previews,
+            ports = ports,
+            append = { id, payload -> eventLog.append(id, payload) },
+            deviceActive = { id -> devices.devices().any { it.id == id && it.revokedAtMs == null } },
+            connections = connections,
+            audit = LoggingAuditLog(),
+            identity = config.tailscaleLogin?.let(::TailscaleIdentityCheck),
+            scope = scope,
+            isSignInPort = isSignInPort,
+        )
+    previews.start(scope, Previews.liveSessions({ sessions.sessions().map { it.id } }, roots))
+    return previews
+}
+
 /** With tmux sessions off none of this exists, so no tmux command runs and no tmux session is listed. */
 private fun terminalServiceFor(
     config: BridgeConfig,
@@ -188,6 +240,7 @@ private fun readerFor(
     connections: InMemoryConnectionRegistry,
     devices: DeviceService,
     hooks: HookSetup?,
+    signIns: AuthFlows,
 ): ClaudeReader? =
     claudeReaderFor(
         terminal,
@@ -197,6 +250,7 @@ private fun readerFor(
         connections,
         devices = { devices.devices().filter { it.revokedAtMs == null }.map { it.id } },
         hooksInstalled = hooksInstalledBy(hooks),
+        signIns = signIns,
     )
 
 /** The hook installer, or null with a warning when the hook program is not where an installed bridge has it. */

@@ -20,9 +20,12 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.OutgoingContent
 import io.ktor.http.contentType
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import io.ktor.utils.io.ByteWriteChannel
+import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -219,6 +222,27 @@ class AuthRoutesTest {
             assertEquals("payload_too_large", big.code())
             assertEquals(HttpStatusCode.BadRequest, notJson.status)
             assertEquals("invalid_body", notJson.code())
+            assertTrue(tool.requests.isEmpty())
+        }
+
+    @Test
+    fun a_streamed_body_over_8_kib_without_a_length_is_413_too() =
+        relayed { http ->
+            val id = openFlow()
+            val bytes = """{"url":"${callbackUrl()}&pad=${"a".repeat(9 * 1024)}"}""".toByteArray()
+
+            val response =
+                http.post("/auth/$id/callback") {
+                    setBody(
+                        object : OutgoingContent.WriteChannelContent() {
+                            override val contentType = ContentType.Application.Json
+
+                            override suspend fun writeTo(channel: ByteWriteChannel) = channel.writeFully(bytes)
+                        },
+                    )
+                }
+
+            assertEquals(HttpStatusCode.PayloadTooLarge, response.status)
             assertTrue(tool.requests.isEmpty())
         }
 

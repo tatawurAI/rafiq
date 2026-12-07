@@ -73,6 +73,7 @@ class CallbackUrlPolicyTest {
             "//localhost:8085/callback?code=c-abc&state=st-123",
             // 7: backslash, control characters, encoded CR LF, % in the host, a trailing dot, a space.
             "http://localhost:8085\\callback?code=c-abc&state=st-123",
+            "http://localhost:8085/callback?code=c\\abc&state=st-123",
             "http://localhost:8085/callback?code=c-abc&state=st-123\r\nX-Injected: 1",
             "http://localhost:8085/callback\n?code=c-abc&state=st-123",
             "http://localhost:8085/callback?code=c-abc%0d%0aX-Injected:%201&state=st-123",
@@ -122,6 +123,14 @@ class CallbackUrlPolicyTest {
 
         assertNotNull(CallbackUrlPolicy.check("http://localhost:$PORT/callback?code=c-abc", noState))
         assertNotNull(CallbackUrlPolicy.check("http://localhost:$PORT/callback", noState))
+    }
+
+    @Test
+    fun a_fragment_is_refused_even_when_no_state_is_compared() {
+        val noState = CallbackSpec("localhost", PORT, "/callback", state = null)
+
+        assertNull(CallbackUrlPolicy.check("http://localhost:$PORT/callback?code=c-abc#frag", noState))
+        assertNull(CallbackUrlPolicy.check("http://localhost:$PORT/callback#frag", noState))
     }
 
     @Test

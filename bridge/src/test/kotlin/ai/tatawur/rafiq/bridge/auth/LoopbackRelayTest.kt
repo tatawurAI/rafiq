@@ -106,14 +106,24 @@ class LoopbackRelayTest {
     @Test
     fun jvm_proxy_settings_do_not_apply() {
         // 19: every proxy points at the bystander. The request must still go straight to the tool.
-        val names = listOf("http.proxyHost", "http.proxyPort", "socksProxyHost", "socksProxyPort", "http.nonProxyHosts")
+        val names =
+            listOf(
+                "http.proxyHost",
+                "http.proxyPort",
+                "socksProxyHost",
+                "socksProxyPort",
+                "http.nonProxyHosts",
+                "socksNonProxyHosts",
+            )
         val saved = names.associateWith { System.getProperty(it) }
         try {
             System.setProperty("http.proxyHost", "127.0.0.1")
             System.setProperty("http.proxyPort", bystander.port.toString())
             System.setProperty("socksProxyHost", "127.0.0.1")
             System.setProperty("socksProxyPort", bystander.port.toString())
+            // Without these the JVM skips its proxy for loopback anyway, which would hide a missing NO_PROXY.
             System.setProperty("http.nonProxyHosts", "")
+            System.setProperty("socksNonProxyHosts", "")
             tool.answer("HTTP/1.1 204 No Content\r\n\r\n")
 
             assertEquals(LoopbackRelay.Result.Answered(204), runBlocking { relay.send(target()) })

@@ -24,7 +24,8 @@ import kotlinx.coroutines.launch
  * - Open opens the session in the app, and the unpaired widget opens the app. Unlock only redraws the widget,
  *   now with the cards.
  *
- * It acts on [CoverAction.route] alone, the same table the widget's buttons and the tests use.
+ * It acts on [CoverAction.route] alone, the same table the widget's buttons and the tests use, and counts the
+ * tap for unfold continuity only when it acts (see [CoverGate]).
  *
  * Not exported: only the widget's own PendingIntents start it.
  */
@@ -36,9 +37,6 @@ class CoverGateActivity : ComponentActivity() {
             finish()
             return
         }
-        val container = (application as RafiqApplication).container
-        val memory = CoverScreen.of(this).memory
-        container.push.scope.launch { CoverScreen.bestEffort { memory.tapped(action, System.currentTimeMillis()) } }
         val keyguard = getSystemService(KeyguardManager::class.java)
         if (!action.route.needsUnlock || (keyguard != null && !keyguard.isKeyguardLocked)) {
             run(action)
@@ -60,8 +58,17 @@ class CoverGateActivity : ComponentActivity() {
     private fun run(action: CoverAction) {
         // Checked again here: a callback is no reason to act on a phone that still needs its PIN.
         val locked = getSystemService(KeyguardManager::class.java)?.isDeviceLocked != false
-        if (!action.route.needsUnlock || !locked) go(action)
+        CoverGate.act(action, locked, recordTap = ::recordTap, go = ::go)
         finish()
+    }
+
+    // On the push scope, which lives as long as the process, so the write outlives this activity.
+    private fun recordTap(action: CoverAction) {
+        val memory = CoverScreen.of(this).memory
+        val nowMs = System.currentTimeMillis()
+        (application as RafiqApplication).container.push.scope.launch {
+            CoverScreen.bestEffort { memory.tapped(action, nowMs) }
+        }
     }
 
     private fun go(action: CoverAction) {

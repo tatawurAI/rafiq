@@ -18,7 +18,6 @@ import ai.tatawur.rafiq.sessions.SessionRoute
 import ai.tatawur.rafiq.sessions.SessionViewModel
 import ai.tatawur.rafiq.terminal.TerminalAccess
 import ai.tatawur.rafiq.ui.fold.CoverReturn
-import ai.tatawur.rafiq.ui.fold.OnScreen
 import ai.tatawur.rafiq.ui.fold.UnfoldLanding
 import ai.tatawur.rafiq.ui.fold.forgets
 import ai.tatawur.rafiq.ui.theme.RafiqTheme
@@ -119,9 +118,7 @@ fun RafiqNavHost(
     }
 
     // Unfold continuity: open the session the cover screen showed, unless that would cost you something.
-    // Unsent text per back stack entry, so two screens of one session never share a flag. An entry's flag goes
-    // when the entry is popped and destroyed.
-    val drafts = remember { HashMap<String, Boolean>() }
+    val drafts = remember { DraftFlags() }
     var landAtLatest by remember { mutableStateOf<String?>(null) }
     UnfoldLandingEffect(coverReturn, current, drafts, openPending = pendingOpen != null, nowMs) { back, landing ->
         when (landing) {
@@ -188,11 +185,7 @@ fun RafiqNavHost(
                     .collectAsStateWithLifecycle()
                     .value.draft
                     .isNotBlank()
-            SideEffect {
-                val first = !drafts.containsKey(entry.id)
-                drafts[entry.id] = hasDraft
-                if (first) entry.forgetOnDestroy(drafts)
-            }
+            SideEffect { if (drafts.report(entry.id, hasDraft)) entry.forgetOnDestroy(drafts) }
             // A landing this screen did not take, as when it left first, must not fire on a later visit.
             DisposableEffect(entry.id) { onDispose { if (landAtLatest == sessionId) landAtLatest = null } }
             SessionRoute(
@@ -237,7 +230,7 @@ private fun NavHostController.openSession(id: String) {
 private fun UnfoldLandingEffect(
     coverReturn: StateFlow<CoverReturn?>,
     current: NavBackStackEntry?,
-    drafts: Map<String, Boolean>,
+    drafts: DraftFlags,
     openPending: Boolean,
     nowMs: () -> Long,
     onDecided: (CoverReturn, UnfoldLanding) -> Unit,
@@ -247,39 +240,15 @@ private fun UnfoldLandingEffect(
         // Read now, not from the composed value, which may still hold a return handled a frame ago.
         val back = coverReturn.value ?: return@LaunchedEffect
         val entry = current ?: return@LaunchedEffect
-        // Pairing can show for a moment on a cold start, before the redirect, so it waits for the next screen.
-        val onScreen = onScreen(entry, drafts) ?: return@LaunchedEffect
+        val sessionId = entry.arguments?.getString(Routes.SESSION_ID)
+        val onScreen = onScreen(entry.destination.route, sessionId, entry.id, drafts) ?: return@LaunchedEffect
         onDecided(back, UnfoldLanding.decide(back, nowMs(), onScreen, openPending))
     }
 }
 
-private fun onScreen(
-    entry: NavBackStackEntry,
-    drafts: Map<String, Boolean>,
-): OnScreen? {
-    val sessionId = entry.arguments?.getString(Routes.SESSION_ID)
-    return when {
-        entry.destination.route == Routes.PAIRING -> {
-            null
-        }
-
-        entry.destination.route == Routes.SESSIONS -> {
-            OnScreen.SessionList
-        }
-
-        entry.destination.route == Routes.SESSION && sessionId != null -> {
-            OnScreen.Session(sessionId, hasDraft = drafts[entry.id] == true)
-        }
-
-        else -> {
-            OnScreen.Elsewhere
-        }
-    }
-}
-
 // Removes this entry's draft flag once the entry is popped. Added once per entry, when its flag is first set.
-private fun NavBackStackEntry.forgetOnDestroy(drafts: MutableMap<String, Boolean>) {
+private fun NavBackStackEntry.forgetOnDestroy(drafts: DraftFlags) {
     lifecycle.addObserver(
-        LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_DESTROY) drafts.remove(id) },
+        LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_DESTROY) drafts.forget(id) },
     )
 }

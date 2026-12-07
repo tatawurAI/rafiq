@@ -164,7 +164,7 @@ data class CoverReturn(
 /**
  * The main activity's comings and goings, for [UnfoldLanding.decide], kept for the whole process in [shared] so
  * a recreated activity still knows them. The activity calls [left] when it stops and [returned] when it starts,
- * and [explicitOpen] for every open request. The navigation handles [pending] once a screen is up, then calls
+ * and [openRequested] for every intent it receives. The navigation handles [pending] once a screen is up, then calls
  * [handled].
  */
 class CoverReturns {
@@ -204,6 +204,24 @@ class CoverReturns {
     fun explicitOpen() {
         explicitOpened = true
         latest.update { it?.copy(explicitOpen = true) }
+    }
+
+    /**
+     * An intent reached the main activity, asking to open [sessionId], or null when it asks for none. Only a new
+     * request counts: a recreated activity, as after process death, gets its first intent again, and that intent
+     * must neither reopen its session nor stop the next unfold from continuing from the cover screen. A new
+     * request is marked with [explicitOpen] first, then handed to [open].
+     *
+     * @param newRequest false when the activity was recreated with the intent it was first started with.
+     */
+    fun openRequested(
+        sessionId: String?,
+        newRequest: Boolean,
+        open: (String) -> Unit,
+    ) {
+        if (sessionId == null || !newRequest) return
+        explicitOpen()
+        open(sessionId)
     }
 
     /** The navigation acted on [handledReturn], or chose to stay. */

@@ -60,10 +60,13 @@ class MainActivity : ComponentActivity() {
         // The screens see only the repository interfaces from :client.
         val container = (application as RafiqApplication).container
         val sessions = sessionsForLaunch(intent, container.sessions)
-        // Push: a notification tap that started the app opens its session.
-        OpenSessionIntent.sessionOf(intent)?.let(container.push::open)
-        // A recreated activity gets its first intent again, which is no new request.
-        if (savedInstanceState == null && OpenSessionIntent.sessionOf(intent) != null) coverReturns.explicitOpen()
+        // Push: a notification tap that started the app opens its session. A recreated activity gets its first
+        // intent again, which is no new request: the restored back stack already shows what it opened.
+        coverReturns.openRequested(
+            OpenSessionIntent.sessionOf(intent),
+            newRequest = savedInstanceState == null,
+            open = container.push::open,
+        )
         // Only a fresh launch: a recreated activity must not pair again with the link it was first opened with.
         if (savedInstanceState == null) pairingLinks.accept(intent, this)
         watchCoverReturns()
@@ -103,10 +106,7 @@ class MainActivity : ComponentActivity() {
                             },
                             // Push: open the session a notification names; tell push which session is on screen.
                             openRequest = container.push.openRequest,
-                            onOpened = { id ->
-                                container.push.opened(id)
-                                coverReturns.explicitOpen()
-                            },
+                            onOpened = container.push::opened,
                             onSessionShown = container.push::sessionShown,
                             coverReturn = coverReturns.pending,
                             onCoverReturnHandled = ::coverReturnHandled,
@@ -154,10 +154,11 @@ class MainActivity : ComponentActivity() {
     // Push: a notification tap while the app is open (singleTop) opens its session.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        OpenSessionIntent.sessionOf(intent)?.let { id ->
-            coverReturns.explicitOpen()
-            (application as RafiqApplication).container.push.open(id)
-        }
+        coverReturns.openRequested(
+            OpenSessionIntent.sessionOf(intent),
+            newRequest = true,
+            open = (application as RafiqApplication).container.push::open,
+        )
         pairingLinks.accept(intent, this)
     }
 }

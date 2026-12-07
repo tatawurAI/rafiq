@@ -23,13 +23,19 @@ private fun groupsOf(part: String): List<Int>? {
     val last = pieces.last()
     val dotted = '.' in last
     val hex = if (dotted) pieces.dropLast(1) else pieces
-    val groups = hex.map { piece -> piece.takeIf { it.length in 1..4 }?.toIntOrNull(16) ?: return null }
+    // toIntOrNull alone would take a sign, so `+1` and `-1` are refused here first.
+    val groups = hex.map { piece -> piece.takeIf(::isHexGroup)?.toInt(16) ?: return null }
     if (!dotted) return groups
     val quad = last.split('.')
     if (quad.size != 4 || !quad.all(::isDecimalOctet)) return null
     val bytes = quad.map { it.toInt() }.takeIf { b -> b.all { it <= 255 } } ?: return null
     return groups + listOf((bytes[0] shl 8) or bytes[1], (bytes[2] shl 8) or bytes[3])
 }
+
+// One to four hex digits, the only spelling of an IPv6 group.
+@Suppress("MagicNumber")
+private fun isHexGroup(text: String): Boolean =
+    text.length in 1..4 && text.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
 
 // One to three decimal digits; the value is checked against 255 separately.
 @Suppress("MagicNumber")

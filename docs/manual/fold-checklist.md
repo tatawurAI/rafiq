@@ -187,18 +187,18 @@ What is expected so far, from the issue and from [architecture.md](../architectu
 Unfolding opens the session the cover screen showed you, at its latest event. It needs all of these:
 
 - Rafiq was the app on the main screen when you closed the phone, so it is the app you come back to.
-- The cover screen showed its cards while the phone was closed, unlocked, at most 5 minutes before you unfold. If Android stopped Rafiq while the phone was closed, the 5 minutes count from when the top card last changed, or from your last tap on a card.
-- You were on the session list, or on that same session. Settings, a new session, hook setup and any session with unsent text stay as they were. Another session stays too, unless you acted on the card (Deny, Approve, a reply or voice) in the last 5 minutes, since you closed the phone. Then Back returns to it.
+- The cover screen showed the card while the phone was closed, unlocked, at most 2.5 minutes before you unfold. While the phone is closed and the cover screen shows cards, Rafiq notes the time at most once a minute, so an unfold up to about a minute after you last looked always counts.
+- You were on the session list, or on that same session. Settings, a new session, hook setup and any session with unsent text stay as they were. Another session stays too, unless you acted on the card (Deny, Approve, a reply or voice) in the last 2.5 minutes, since you closed the phone. Then Back returns to it.
 
 Nothing is ever answered for you. An approval on the card shows in the session, and waits for your tap.
 
 | ID | Do | You should see | Result |
 |---|---|---|---|
-| U-1 | Open Rafiq on the session list. Close the phone, unlock the cover screen, and look at the widget's top card. Within a minute, unfold and unlock. Repeat with the same top card as last time you closed the phone. | Rafiq opens on the top card's session, at its latest event. Back returns to the session list. | [ ] pass [ ] fail |
+| U-1 | Open Rafiq on the session list. Close the phone, unlock the cover screen, and look at the widget's top card. Within a minute, unfold and unlock. Repeat with the same top card as last time you closed the phone, and once more after looking at the cover screen for 3 minutes before you unfold. | Rafiq opens on the top card's session, at its latest event. Back returns to the session list. | [ ] pass [ ] fail |
 | U-2 | Open a session and scroll up. Close the phone. Send a prompt to that session from your server, so new events arrive while it is closed. Look at its card on the cover screen, then unfold within a minute. | The same session, scrolled to the latest event, after the new ones. "Jump to latest" is gone. | [ ] pass [ ] fail |
 | U-3 | Open another session and type a few words without sending. Close the phone, tap Deny or a quick reply on a card, then unfold. | The session with your draft, unchanged. No session opens over it. Repeat with Settings open: Settings stays. | [ ] pass [ ] fail |
 | U-4 | Start from the session list. Close the phone with an approval waiting, and look at its card without answering. Unfold within a minute. | Rafiq opens on that session with the approval visible, once: pinned above the composer, or on its card in the timeline. Nothing is answered until you tap an option. | [ ] pass [ ] fail |
-| U-5 | Look at a card on the cover screen, then leave the phone closed for 6 minutes with the screen off. Unfold and unlock. | Rafiq stays where you left it. No session opens. | [ ] pass [ ] fail |
+| U-5 | Look at a card on the cover screen, then leave the phone closed for 4 minutes with the screen off. Unfold and unlock. | Rafiq stays where you left it. No session opens. | [ ] pass [ ] fail |
 | U-6 | Question: on this phone, is the main screen off while the cover screen is in use? Rafiq records the cover screen only then (`adb shell dumpsys display`, look for the default display's state while closed). If U-1 fails, note what you see here. | Note what you see. | [ ] pass [ ] fail |
 
 ## Sign-off

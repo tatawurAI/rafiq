@@ -1,5 +1,6 @@
 package ai.tatawur.rafiq.ui.fold
 
+import ai.tatawur.rafiq.widget.CoverMemoryWrite
 import ai.tatawur.rafiq.widget.CoverShown
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -67,18 +68,18 @@ sealed interface UnfoldLanding {
 
     companion object {
         /**
-         * How long after the cover screen last showed a session unfolding still continues from it. A card you
-         * acted on holds for the same time (see [CoverShown.afterRender]), so a tap never outlives it.
+         * How long after the cover screen last showed a session unfolding still continues from it. It is sized
+         * from how often the cover memory refreshes its time, and a card you acted on holds for the same time
+         * (see [CoverShown.afterRender]), so a tap never outlives it.
          */
-        const val FRESH_FOR_MS = CoverShown.TAP_HOLDS_FOR_MS
+        const val FRESH_FOR_MS = CoverMemoryWrite.FRESH_FOR_MS
 
         /**
          * Decides where the app lands when it comes back to the main screen. It never answers anything: an
          * approval on the card is answered only from the session's own buttons, after you see it.
          *
-         * The cover screen counts as seen at the later of two times: when its remembered session last changed or
-         * was tapped, and when this process last saw it show cards while the main screen was off. The first
-         * alone is not enough, as a cover screen that keeps the same top card for an hour keeps its time.
+         * The remembered time is when the cover screen last showed the card while the main screen was off, to
+         * within [CoverMemoryWrite.REFRESH_EVERY_MS], or when you tapped it.
          *
          * @param nowMs the phone's clock, in milliseconds since the Unix epoch.
          * @param openPending true while a notification's or a card's open request waits to be handled.
@@ -90,29 +91,19 @@ sealed interface UnfoldLanding {
             openPending: Boolean,
         ): UnfoldLanding {
             val shown = back.shown ?: return Stay(StayReason.NOTHING_SHOWN)
-            val seenAtMs = maxOf(shown.atMs, back.coverSeenAtMs ?: shown.atMs)
             val away = back.awaySinceMs
             return when {
                 openPending -> Stay(StayReason.EXPLICIT_OPEN)
 
                 // A time ahead of now means the clock moved back, so the age is unknown.
-                nowMs - seenAtMs !in 0..FRESH_FOR_MS -> Stay(StayReason.STALE)
+                nowMs - shown.atMs !in 0..FRESH_FOR_MS -> Stay(StayReason.STALE)
 
-                away != null && seenAtMs < away -> Stay(StayReason.SHOWN_BEFORE_YOU_LEFT)
+                // This also means a tap counts as your choice only if it came after you closed the phone.
+                away != null && shown.atMs < away -> Stay(StayReason.SHOWN_BEFORE_YOU_LEFT)
 
-                else -> onto(shown.sessionId, freshTap = freshTap(shown, nowMs, away), onScreen)
+                else -> onto(shown.sessionId, freshTap = shown.tapped, onScreen)
             }
         }
-
-        // A tap counts as your choice only if it is recent and came after the app left the main screen.
-        private fun freshTap(
-            shown: CoverShown,
-            nowMs: Long,
-            awaySinceMs: Long?,
-        ): Boolean =
-            shown.tapped &&
-                nowMs - shown.atMs in 0..FRESH_FOR_MS &&
-                (awaySinceMs == null || shown.atMs >= awaySinceMs)
 
         private fun onto(
             target: String,
@@ -149,13 +140,10 @@ sealed interface UnfoldLanding {
  * @property shown what the cover screen remembered, read as the app came back.
  * @property awaySinceMs when the app left the main screen before that, or null when this process had not shown
  *   it.
- * @property coverSeenAtMs when this process last saw the cover screen show cards while the main screen was off,
- *   or null when it has not.
  */
 data class CoverReturn(
     val shown: CoverShown?,
     val awaySinceMs: Long?,
-    val coverSeenAtMs: Long? = null,
 )
 
 /**
@@ -176,15 +164,9 @@ class CoverReturns {
         latest.value = null
     }
 
-    /**
-     * The app is back on the main screen. The cover screen remembered [shown], and was last seen showing cards
-     * at [coverSeenAtMs].
-     */
-    fun returned(
-        shown: CoverShown?,
-        coverSeenAtMs: Long? = null,
-    ) {
-        latest.value = CoverReturn(shown, awaySinceMs, coverSeenAtMs)
+    /** The app is back on the main screen, and the cover screen remembered [shown]. */
+    fun returned(shown: CoverShown?) {
+        latest.value = CoverReturn(shown, awaySinceMs)
     }
 
     /** The navigation acted on [handledReturn], or chose to stay. */

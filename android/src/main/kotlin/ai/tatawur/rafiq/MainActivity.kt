@@ -9,7 +9,6 @@ import ai.tatawur.rafiq.settings.SettingsRoute
 import ai.tatawur.rafiq.terminal.MultiTouchGate
 import ai.tatawur.rafiq.ui.fold.CoverReturn
 import ai.tatawur.rafiq.ui.fold.CoverReturns
-import ai.tatawur.rafiq.ui.fold.CoverSightings
 import ai.tatawur.rafiq.ui.fold.LocalHinge
 import ai.tatawur.rafiq.ui.fold.rememberHinge
 import ai.tatawur.rafiq.ui.navigation.RafiqNavHost
@@ -110,11 +109,7 @@ class MainActivity : ComponentActivity() {
     // when the phone closes, because the main screen turns off. The memory is read after the unlock, and the
     // widget's redraw on that unlock does not change it, because the main screen is on by then.
     private fun watchCoverReturns() {
-        val cover = CoverScreen.of(this)
-        val memory = cover.memory
-        val sightings = CoverSightings.of(this)
-        // In the push scope, which lives as long as the process, so it keeps watching while the phone is closed.
-        sightings.start(cover.shown, (application as RafiqApplication).container.push.scope)
+        val memory = CoverScreen.of(this).memory
         lifecycle.addObserver(
             LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_STOP) coverReturns.left(System.currentTimeMillis())
@@ -122,9 +117,7 @@ class MainActivity : ComponentActivity() {
         )
         lifecycleScope.launch {
             // Cancelled on stop, so a slow read never reports a return after the app left again.
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                coverReturns.returned(memory.current(), sightings.lastAtMs)
-            }
+            repeatOnLifecycle(Lifecycle.State.STARTED) { coverReturns.returned(memory.current()) }
         }
     }
 

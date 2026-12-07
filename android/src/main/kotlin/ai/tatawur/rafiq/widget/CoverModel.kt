@@ -367,10 +367,10 @@ data class CoverShown(
 ) {
     companion object {
         /**
-         * How long a card you acted on stays the answer, from the tap. After that the top card is again, so an
-         * old tap cannot outlive the unfold that could still continue from it.
+         * How long a card you acted on stays the answer, from the tap: as long as an unfold still continues from
+         * it. After that the top card is again, so an old tap cannot outlive that unfold.
          */
-        const val TAP_HOLDS_FOR_MS = 300_000L
+        const val TAP_HOLDS_FOR_MS = CoverMemoryWrite.FRESH_FOR_MS
 
         /**
          * What to remember after the cover screen drew [view] at [nowMs]. A card you acted on stays the answer,

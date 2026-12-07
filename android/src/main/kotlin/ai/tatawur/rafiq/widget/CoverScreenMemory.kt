@@ -25,8 +25,9 @@ private val Context.coverScreenStore by preferencesDataStore(
  * the process. Unfolding the phone opens it (issue #20).
  *
  * It holds a session id and a time only, never a title or text, because it is written while the phone may be
- * locked. The widget writes it when an unlocked render changes the top card and when you act on a card (that
- * card, which stays the answer for a while as the cover screen still shows it). See [CoverShown.afterRender].
+ * locked. The widget writes it when an unlocked render changes the top card, at most once a minute while the
+ * same card stays on top, and when you act on a card (that card, which stays the answer for a while as the cover
+ * screen still shows it). See [CoverShown.afterRender] and [CoverMemoryWrite].
  *
  * Both are written only while the main screen is off. The widget also redraws while the phone is open, after a
  * push, an unlock or the app going to the background, and nobody sees the cover screen then. Recording those
@@ -54,28 +55,27 @@ class CoverScreenMemory(
         store.edit { prefs -> if (prefs[SESSION] == sessionId) prefs.clear() }
     }
 
-    // A render while the same card stays on top only moves the time. That is not written, so a cover screen
-    // that redraws every few seconds does not write to disk each time; the time is that of the last change.
+    // A render while the same card stays on top only moves the time. That is written at most once a minute
+    // (see CoverMemoryWrite), so a cover screen that redraws every few seconds does not write to disk each time.
     internal suspend fun rendered(
         view: CoverView,
         nowMs: Long,
-    ) = update(writeTimeOnly = false) { previous -> CoverShown.afterRender(previous, view, nowMs) }
+    ) = update(tap = false) { previous -> CoverShown.afterRender(previous, view, nowMs) }
 
     internal suspend fun tapped(
         action: CoverAction,
         nowMs: Long,
-    ) = update(writeTimeOnly = true) { previous -> CoverShown.afterTap(action, nowMs) ?: previous }
+    ) = update(tap = true) { previous -> CoverShown.afterTap(action, nowMs) ?: previous }
 
     private suspend fun update(
-        writeTimeOnly: Boolean,
+        tap: Boolean,
         next: (CoverShown?) -> CoverShown?,
     ) {
         if (!mainScreenOff()) return
         store.edit { prefs ->
             val previous = read(prefs)
             val shown = next(previous)
-            val timeOnly = shown != null && previous != null && shown.copy(atMs = previous.atMs) == previous
-            if (shown != previous && (writeTimeOnly || !timeOnly)) {
+            if (CoverMemoryWrite.shouldWrite(previous, shown, tap)) {
                 if (shown == null) {
                     prefs.clear()
                 } else {

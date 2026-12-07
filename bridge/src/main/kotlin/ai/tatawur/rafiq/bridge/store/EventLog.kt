@@ -321,6 +321,24 @@ class EventLog(
                 }
         }
 
+    /**
+     * Every `preview_available` with no `preview_ended` for its id, as session id to preview id, oldest first. A
+     * restart ends these, since the proxies that served them are gone.
+     */
+    suspend fun openPreviews(): List<Pair<String, String>> =
+        onDispatcher {
+            connection
+                .prepareStatement(
+                    "SELECT session_id, json_extract(payload, '\$.id') FROM events " +
+                        "WHERE json_extract(payload, '\$.type') = 'preview_available' " +
+                        "AND json_extract(payload, '\$.id') NOT IN (SELECT json_extract(payload, '\$.id') " +
+                        "FROM events WHERE json_extract(payload, '\$.type') = 'preview_ended') " +
+                        "ORDER BY ts_ms, seq",
+                ).use {
+                    it.executeQuery().use { rows -> rows.collect { row -> row.getString(1) to row.getString(2) } }
+                }
+        }
+
     /** The session and its agent handle, or null when no such session exists. */
     suspend fun session(sessionId: String): StoredSession? =
         onDispatcher {

@@ -31,6 +31,17 @@ object DeviceCodeDetector {
     /** The sign-in in [text], a command's output, or null when there is none. */
     fun detect(text: String): DeviceCodeSighting? = scan(terminalLines(text))
 
+    /**
+     * The sign-in in a capture of a Claude Code pane while a shell command runs, or null when there is none.
+     * Only the lines below the newest shell step, `Bash(...)` or `PowerShell(...)`, are read. Earlier conversation
+     * on the screen may quote a sign-in, and it never counts.
+     */
+    fun detectInPane(capture: String): DeviceCodeSighting? {
+        val lines = terminalLines(capture)
+        val step = lines.indexOfLast { COMMAND_STEP.containsMatchIn(it) }
+        return if (step < 0) null else scan(lines.drop(step + 1))
+    }
+
     private fun scan(lines: List<String>): DeviceCodeSighting? {
         val pages = lines.indices.flatMap { index -> pagesOnLine(lines, index) }
         // A URL that carries the code is the best link: opening it fills the code in.
@@ -158,4 +169,5 @@ object DeviceCodeDetector {
     private val ONE_TIME_CODE = Regex("""(?i:one-time code)[ \t:]*([A-Z0-9]{4}-[A-Z0-9]{4})(?![A-Za-z0-9-])""")
     private val GITHUB_HOST = Regex("""(?i)\bgithub\.com\b""")
     private val VISIT = Regex("""(?i)\b(visit|open|go to|navigate to|browser|sign in at|log in at)\b""")
+    private val COMMAND_STEP = Regex("""\b(?:Bash|PowerShell)\(""")
 }

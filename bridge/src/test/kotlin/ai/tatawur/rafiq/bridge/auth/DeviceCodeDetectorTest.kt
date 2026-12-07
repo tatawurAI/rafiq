@@ -135,6 +135,43 @@ class DeviceCodeDetectorTest {
     }
 
     @Test
+    fun a_claude_code_pane_is_read_below_the_running_step() {
+        val pane =
+            """
+            ⏺ I will sign in to GitHub first.
+
+            ⏺ Bash(gh auth login --web --git-protocol https)
+              ⎿  ! First copy your one-time code: WDJB-MJHT
+                 Open this URL to continue in your web browser: https://github.com/login/device
+                 Running…
+            ────────────────────────────────────────
+            ❯
+            ────────────────────────────────────────
+            """.trimIndent()
+
+        assertEquals(
+            DeviceCodeSighting("GitHub", "https://github.com/login/device", "WDJB-MJHT"),
+            DeviceCodeDetector.detectInPane(pane),
+        )
+    }
+
+    @Test
+    fun a_sign_in_quoted_above_the_running_step_in_a_pane_is_not_a_sign_in() {
+        val pane =
+            """
+            ⏺ The README says: visit https://github.com/login/device and enter the code WDJB-MJHT.
+
+            ⏺ Bash(npm test)
+              ⎿  Running…
+            ────────────────────────────────────────
+            ❯
+            ────────────────────────────────────────
+            """.trimIndent()
+
+        assertNull(DeviceCodeDetector.detectInPane(pane))
+    }
+
+    @Test
     fun a_readme_with_the_device_page_but_no_code_is_not_a_sign_in() {
         val readme =
             "## Signing in\n\n" +

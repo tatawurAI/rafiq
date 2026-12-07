@@ -10,6 +10,7 @@ internal const val AGENTS = "RAFIQ_AGENTS"
 internal const val ALLOWED_HOSTS = "RAFIQ_ALLOWED_HOSTS"
 internal const val DEFAULT_MODES = "RAFIQ_DEFAULT_MODES"
 internal const val PREVIEW_SLOTS = "RAFIQ_PREVIEW_SLOTS"
+internal const val PREVIEW_HOST = "RAFIQ_PREVIEW_HOST"
 
 /** Two preview slots: two dev servers open at once, on HTTPS ports 8443 and 10000 of your tailnet name. */
 internal const val DEFAULT_PREVIEW_SLOTS = "8443:18443,10000:18444"
@@ -22,6 +23,8 @@ private const val CLAUDE_CODE = "claude-code"
  * @property needs another proposed setting this one only makes sense with. When you decline that one, this one is
  *   not asked, so the file never names an agent it does not list.
  * @property defaultYes true when an empty answer means yes, for a setting whose absence is the risky choice.
+ * @property alongWith settings written with this one on a yes, with no question of their own, because this one does
+ *   not work without them.
  */
 internal class ProposedSetting(
     val name: String,
@@ -29,12 +32,18 @@ internal class ProposedSetting(
     val reason: String,
     val needs: String? = null,
     val defaultYes: Boolean = false,
-)
+    val alongWith: Map<String, String> = emptyMap(),
+) {
+    /** Every setting a yes writes: this one first. */
+    val writes: Map<String, String> get() = mapOf(name to value) + alongWith
+}
 
 /**
  * The settings `setup` offers, given what is already set: a data folder and the Claude Code agent when they are
  * missing, the `default` permission mode for Claude Code when no default mode is set, this machine's `*.ts.net`
  * name when the allowed hosts lack it, and preview slots when there are none and a `*.ts.net` name to serve them on.
+ * The slots come with `RAFIQ_PREVIEW_HOST` set to that name, unless one is set already, so a second `*.ts.net` name
+ * in the allowed hosts cannot leave previews without a host.
  *
  * [fileHosts] is the file's own `RAFIQ_ALLOWED_HOSTS`, which the new name is added to, so hosts you listed by hand
  * stay. The mode matters because `claude-agent-acp` otherwise starts sessions in a mode that edits files without
@@ -82,13 +91,25 @@ internal fun proposedSettings(
                 )
             },
         // Previews use the ts.net name in their URLs, so they are offered only along with it.
-        ProposedSetting(
-            PREVIEW_SLOTS,
-            DEFAULT_PREVIEW_SLOTS,
-            "Live previews: your phone can open dev servers your sessions start, two at a time, on HTTPS ports " +
-                "8443 and 10000 of your tailnet name. Each needs a tailscale serve command, printed below.",
-            needs = ALLOWED_HOSTS.takeIf { proposeHost },
-        ).takeIf { dnsName != null && loaded.values[PREVIEW_SLOTS].isNullOrBlank() },
+        dnsName
+            ?.takeIf { loaded.values[PREVIEW_SLOTS].isNullOrBlank() }
+            ?.let { name ->
+                ProposedSetting(
+                    PREVIEW_SLOTS,
+                    DEFAULT_PREVIEW_SLOTS,
+                    "Live previews: your phone can open dev servers your sessions start, two at a time, on HTTPS " +
+                        "ports 8443 and 10000 of $name. Each needs a tailscale serve command, printed below.",
+                    needs = ALLOWED_HOSTS.takeIf { proposeHost },
+                    alongWith =
+                        if (loaded.values[PREVIEW_HOST].isNullOrBlank()) {
+                            mapOf(
+                                PREVIEW_HOST to name,
+                            )
+                        } else {
+                            emptyMap()
+                        },
+                )
+            },
     )
 }
 

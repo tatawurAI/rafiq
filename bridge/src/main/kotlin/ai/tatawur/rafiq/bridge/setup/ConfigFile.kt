@@ -247,7 +247,18 @@ class LoadedSettings(
          */
         fun load(environment: Map<String, String>): LoadedSettings {
             val file = ConfigFile.locate(environment)
-            val fromFile = file?.let(ConfigFile::read).orEmpty()
+            return of(environment, file?.let(ConfigFile::read).orEmpty(), file)
+        }
+
+        /**
+         * The settings the bridge would use with [fromFile] as the contents of [file] and [environment] laid over it,
+         * so `setup` can check a file before it writes it.
+         */
+        fun of(
+            environment: Map<String, String>,
+            fromFile: Map<String, String>,
+            file: Path?,
+        ): LoadedSettings {
             val fromEnvironment = environment.filterValues { it.isNotBlank() }
             val origins =
                 fromFile.keys.associateWith { SettingOrigin.FILE } +

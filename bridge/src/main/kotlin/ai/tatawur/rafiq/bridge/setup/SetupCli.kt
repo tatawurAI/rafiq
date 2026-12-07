@@ -65,7 +65,15 @@ class SetupCli(
         val changes =
             askForChanges(proposedSettings(environment, loaded, agentFound, tailscale?.dnsName, fileHosts), loaded)
         if (changes.isNotEmpty()) {
-            ConfigFile.write(file, ConfigFile.update(fileText, changes))
+            val newText = ConfigFile.update(fileText, changes)
+            // Checked before writing, so setup never leaves a file the bridge would refuse to start with.
+            val would = LoadedSettings.of(environment, ConfigFile.parse(newText, file), file)
+            runCatching { would.config() }.exceptionOrNull()?.let { problem ->
+                throw Stop(
+                    "\nThe bridge would not start with these settings, so $file is unchanged: ${problem.message}",
+                )
+            }
+            ConfigFile.write(file, newText)
             out.println("Wrote $file. Only you can read it.")
         }
         val settings = load()
@@ -152,14 +160,13 @@ class SetupCli(
                 if (loaded.origins[proposal.name] == SettingOrigin.ENVIRONMENT) {
                     out.println("  Your environment sets ${proposal.name}, which wins over the file while it is set.")
                 }
+                val what = proposal.writes.entries.joinToString(" and ") { (name, value) -> "$name=$value" }
                 console
-                    .confirm(
-                        "  Write ${proposal.name}=${proposal.value} to bridge.conf?",
-                        proposal.defaultYes,
-                    ).also { yes ->
+                    .confirm("  Write $what to bridge.conf?", proposal.defaultYes)
+                    .also { yes ->
                         if (yes) accepted += proposal.name
                     }
-            }.associate { it.name to it.value }
+            }.fold(emptyMap()) { all, proposal -> all + proposal.writes }
     }
 
     private fun offerTailscaleServe(settings: LoadedSettings) {

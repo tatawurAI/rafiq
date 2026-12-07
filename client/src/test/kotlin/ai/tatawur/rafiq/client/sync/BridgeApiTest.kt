@@ -3,6 +3,7 @@ package ai.tatawur.rafiq.client.sync
 import ai.tatawur.rafiq.client.CommandResult
 import ai.tatawur.rafiq.client.ConnectionState
 import ai.tatawur.rafiq.protocol.FileChangeKind
+import ai.tatawur.rafiq.protocol.api.AuthErrorCodes
 import ai.tatawur.rafiq.protocol.api.DiffScope
 import ai.tatawur.rafiq.protocol.api.FileErrorCodes
 import kotlinx.coroutines.test.runTest
@@ -53,6 +54,31 @@ class BridgeApiTest {
             repository.approve("apr_1", "allow_once")
             testScheduler.runCurrent()
 
+            assertEquals(ConnectionState.Unauthorized, repository.connection.value)
+        }
+
+    @Test
+    fun a_refusal_noted_from_a_call_made_elsewhere_shows_in_the_connection() =
+        runTest {
+            // File reads go through their own BridgeApi and report back with noteResult.
+            val repository =
+                SyncingSessionRepository(
+                    http = { throw IOException("This test sends nothing.") },
+                    source = { _, _ -> throw IOException("This test opens no sockets.") },
+                    store = InMemoryEventStore(),
+                    conditions = FakeConditions(),
+                    credentials = pairedWith(),
+                    scope = backgroundScope,
+                    nowMs = { testScheduler.currentTime },
+                    random = Random(seed = 1),
+                )
+
+            repository.noteResult(CommandResult.Failed(AuthErrorCodes.IDENTITY_MISMATCH, "x"))
+            testScheduler.runCurrent()
+            assertEquals(ConnectionState.IdentityRefused, repository.connection.value)
+
+            repository.noteResult(CommandResult.Unauthorized)
+            testScheduler.runCurrent()
             assertEquals(ConnectionState.Unauthorized, repository.connection.value)
         }
 

@@ -18,10 +18,7 @@ import java.nio.file.Path
  * The [ProjectCatalog] over your server's folders: recent projects from the event log, and one level at a time
  * under the project roots from `RAFIQ_PROJECT_ROOTS`.
  *
- * A path is checked twice. Its plain form, with `..` folded away, must lie under a root before the bridge looks
- * at the disk, so a path outside every root is refused the same way whether it exists or not. Then its real
- * path, with every symlink followed, must lie under a root's real path, so a link inside a root that points
- * out of it is refused too.
+ * Every path is checked by [PathScope]: before the disk is read, and again with every symlink followed.
  *
  * @param roots the folders you may browse, as absolute paths. Empty means none.
  * @param recentPaths the project folders of earlier sessions, newest first, as the event log has them.
@@ -32,7 +29,7 @@ class FolderCatalog(
     private val recentPaths: suspend () -> List<String>,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ProjectCatalog {
-    private val roots = roots.map { it.toAbsolutePath().normalize() }
+    private val scope = PathScope(roots)
 
     override suspend fun overview(): ProjectsOverview {
         val candidates = recentPaths()
@@ -45,7 +42,7 @@ class FolderCatalog(
                         .filter(::isExistingFolder)
                         .take(MAX_RECENT_PROJECTS)
                         .toList(),
-                roots = realRoots().map(Path::toString),
+                roots = scope.realRoots().map(Path::toString),
             )
         }
     }
@@ -62,16 +59,12 @@ class FolderCatalog(
      * @throws SessionException.Forbidden when [raw] is outside every root, before or after symlinks.
      * @throws SessionException.NotFound when nothing is there, or it is not a folder.
      */
-    private fun resolveUnderRoots(raw: String): Path {
-        val realRoots = realRoots()
-        // Checked before the disk is touched, so a path outside the roots reveals nothing about what exists.
-        val plain = absolutePath(raw)
-        requireUnder(plain, roots + realRoots)
-        val real = realPathOrNull(plain) ?: throw notAFolder()
-        requireUnder(real, realRoots)
-        if (!Files.isDirectory(real)) throw notAFolder()
-        return real
-    }
+    private fun resolveUnderRoots(raw: String): Path =
+        when (val resolved = scope.resolve(absolutePath(raw))) {
+            PathScope.Resolution.Outside -> throw outsideRoots()
+            PathScope.Resolution.Missing -> throw notAFolder()
+            is PathScope.Resolution.Inside -> resolved.real.takeIf { Files.isDirectory(it) } ?: throw notAFolder()
+        }
 
     private fun absolutePath(raw: String): Path =
         try {
@@ -80,21 +73,14 @@ class FolderCatalog(
             null
         } ?: throw SessionException.Invalid("invalid_path", "path must be an absolute folder path.")
 
-    private fun requireUnder(
-        path: Path,
-        anyOf: List<Path>,
-    ) {
-        if (anyOf.none(path::startsWith)) {
-            throw SessionException.Forbidden(
-                ProjectErrorCodes.OUTSIDE_ROOTS,
-                "That folder is not under a project root. Add its root to RAFIQ_PROJECT_ROOTS to browse it.",
-            )
-        }
-    }
+    private fun outsideRoots() =
+        SessionException.Forbidden(
+            ProjectErrorCodes.OUTSIDE_ROOTS,
+            "That folder is not under a project root. Add its root to RAFIQ_PROJECT_ROOTS to browse it.",
+        )
 
     /** The folders directly in [folder], sorted, without hidden ones or links that lead out of the roots. */
     private fun list(folder: Path): ProjectFolderListing {
-        val realRoots = realRoots()
         // A folder with a huge number of entries is not read to the end.
         val entries =
             try {
@@ -107,7 +93,7 @@ class FolderCatalog(
         val names =
             entries
                 .take(MAX_SCANNED_ENTRIES)
-                .filter { isFolderUnderRoots(it, realRoots) }
+                .filter(::isFolderUnderRoots)
                 .mapNotNull { it.fileName?.toString() }
                 .filterNot { it.startsWith(".") }
                 .sorted()
@@ -115,19 +101,12 @@ class FolderCatalog(
         return ProjectFolderListing(folder.toString(), names.take(MAX_PROJECT_FOLDERS), truncated)
     }
 
-    private fun isFolderUnderRoots(
-        entry: Path,
-        realRoots: List<Path>,
-    ): Boolean =
+    private fun isFolderUnderRoots(entry: Path): Boolean =
         when {
             !Files.isDirectory(entry) -> false
             !Files.isSymbolicLink(entry) -> true
-            else -> realPathOrNull(entry)?.let { real -> realRoots.any(real::startsWith) } == true
+            else -> realPathOrNull(entry)?.let(scope::containsReal) == true
         }
-
-    /** The roots as they are on disk now. A root that is gone is left out. */
-    private fun realRoots(): List<Path> =
-        roots.mapNotNull { root -> realPathOrNull(root)?.takeIf { Files.isDirectory(it) } }
 
     private fun notAFolder() =
         SessionException.NotFound(ProjectErrorCodes.NOT_A_FOLDER, "There is no folder at that path.")
@@ -140,13 +119,6 @@ class FolderCatalog(
         const val MAX_SCANNED_ENTRIES = 20_000
     }
 }
-
-private fun realPathOrNull(path: Path): Path? =
-    try {
-        path.toRealPath()
-    } catch (_: IOException) {
-        null
-    }
 
 private fun isExistingFolder(raw: String): Boolean =
     try {

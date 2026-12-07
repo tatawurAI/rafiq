@@ -101,7 +101,7 @@ A generic ACP adapter spawns any ACP agent and maps ACP updates to events. The a
 
 ### API
 
-The health, session, summary, agent, thread, prompt, cancel, approval and event routes are implemented. The file, git and auth routes are planned. Every route except `GET /health`, `GET /dev` and `POST /pair` needs a device token as `Authorization: Bearer <token>`. `WS /events` and `WS /terminal` also accept the token as a `Sec-WebSocket-Protocol` value next to `rafiq.v1` or `rafiq.term.v1`, because a browser cannot set headers on a WebSocket. A token in the query string is never accepted. The token of a revoked device gets `401` with the code `device_revoked`, so the app can tell "pair again" from "wrong token". Errors always have the shape `{"error":{"code":"...","message":"..."}}`.
+The health, session, summary, agent, thread, prompt, cancel, approval, event, file and diff routes are implemented. The auth routes are planned. Every route except `GET /health`, `GET /dev` and `POST /pair` needs a device token as `Authorization: Bearer <token>`. `WS /events` and `WS /terminal` also accept the token as a `Sec-WebSocket-Protocol` value next to `rafiq.v1` or `rafiq.term.v1`, because a browser cannot set headers on a WebSocket. A token in the query string is never accepted. The token of a revoked device gets `401` with the code `device_revoked`, so the app can tell "pair again" from "wrong token". Errors always have the shape `{"error":{"code":"...","message":"..."}}`.
 
 | Method and path | Purpose |
 |---|---|
@@ -126,10 +126,39 @@ The health, session, summary, agent, thread, prompt, cancel, approval and event 
 | `POST /sessions/{id}/prompt` | Send a prompt. Prompts go to the main thread, and a helper thread is refused. For a tmux session the send guard decides first: a refusal is `409` with a `SendRefusal` code, and what happens next comes as `prompt_delivery` events matched by `client_id`. See [Chat for tmux sessions](#chat-for-tmux-sessions). |
 | `POST /sessions/{id}/threads/{threadId}/cancel` | Stop the current turn on a thread |
 | `POST /approvals/{id}` | Answer an approval request |
-| `GET /files?path=` | List files |
-| `GET /files/content?path=` | Read a file |
-| `GET /git/diff?session=` | Diff, scoped to the session's project folder |
+| `GET /files?session=&path=&after=` | One page of the entries in a folder of the session's project, sorted by name, at most 500. Pass `next_cursor` back as `after` for the next page. See [Files and diffs](#files-and-diffs). |
+| `GET /files/content?session=&path=` | A file of the session's project as UTF-8 text, at most 1 MiB. See [Files and diffs](#files-and-diffs). |
+| `GET /git/diff?session=&scope=&path=` | What changed in the session's project folder, by git: the changed files, the patch, and the untracked files. See [Files and diffs](#files-and-diffs). |
 | `POST /auth/{id}/callback` | Complete a sign-in relay |
+
+#### Files and diffs
+
+`GET /files`, `GET /files/content` and `GET /git/diff` let you read a session's project on your phone. They never write. Each names the session with `session`, so the folder comes from the session and never from the request. Only sessions you can see are reachable: any other id is 404 `session_not_found`.
+
+**Paths.** `path` is relative to the project folder and uses `/`. Empty means the folder itself. The bridge checks a path twice, with the same code as the project picker. First its plain form, with `..` folded away, must stay inside the folder, before the disk is read. Then its real path, with every symlink followed, must stay inside the folder's real path.
+
+- An absolute or malformed path is 400 `invalid_path`.
+- A path that leaves the folder, by `..`, `%2e%2e` or a symlink, is 403 `outside_project`.
+- `.git` is never listed, and a path in it, also through a symlink, is 403 `git_internals`. It holds config with remote URLs, and hooks, and is noise in a file browser.
+- A symlink that leads out of the folder, or nowhere, is listed with the kind `other` and `link` true, and cannot be opened.
+- A tmux session's folder is its pane's working folder, so it can be anything. The bridge refuses, with 409 `no_project_folder`, a folder that is gone, the file system root, your home folder or any folder above it, a folder inside `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config`, `~/.kube`, `~/.docker` or `~/.local/share`, and a folder inside or holding the bridge's data folder. With `RAFIQ_PROJECT_ROOTS` set, the folder must also be inside one of the roots. The message names no path. Error messages never carry a path on your server: details go to the bridge's log.
+
+**Files named like secrets.** `.env`, `.env.*`, `.netrc`, `.npmrc`, `.pgpass`, `.pypirc`, `.git-credentials`, `.htpasswd`, `credentials`, `credentials.json`, private SSH keys such as `id_ed25519`, `keystore.properties`, `local.properties`, and names ending in `.pem`, `.key`, `.p12`, `.pfx`, `.jks`, `.keystore` or `.kdbx` are listed with `withheld` true. Their contents are never sent: reading one, or a symlink to one, is 403 `file_withheld`, and the patch leaves them out. Names are matched without case. This keeps a secret off your phone by accident. It is not a boundary, because the agent can read these files anyway.
+
+**Limits.** A listing page holds at most 500 entries, and a folder is read up to its first 20,000 entries, after which the listing says `truncated`. A file sends at most 1 MiB, cut at the end of a line, with `truncated` and the whole `size_bytes`. A file with a zero byte in its first 8,000 bytes is `binary` and sends no text. Only regular files are read, so a pipe or a device is 400 `not_a_file`. Once the file is open, the bridge checks again that it is the same file it checked, at the same real path inside the project, so a file or folder swapped for another after the checks is 404. A read runs on one of four threads of its own and gets 5 seconds, so a pipe swapped in after the checks gets 409 `read_timed_out` instead of holding the request.
+
+**Diffs.** `scope` is `head` (the default: everything since the last commit, staged or not), `staged` (`git diff --cached`) or `unstaged` (the working tree against the index). A repository with no commit yet is compared with the empty tree. The answer lists every changed file with how it changed and its line counts, at most 1,000, and holds the patch, at most 1 MiB, cut at the end of a line and marked `truncated`. With `path`, the patch is for that one file. Untracked files that git does not ignore are listed by name, except for `staged`. Paths are relative to the project folder, and a project folder inside a larger repository sees only its own changes. A folder outside git is 409 `not_a_git_repo`. A git call that takes over 10 seconds is killed, and the answer is 409 `git_failed`.
+
+**git reads only this repository.** Before any diff, the bridge asks git which repository it found, with `git rev-parse --show-toplevel --git-dir --git-common-dir`, and refuses it with 409 `git_failed` unless:
+
+- its working tree is the project folder or a folder above it, so a project folder inside a larger repository still works,
+- its git folder is the `.git` folder at the top of that tree, and that `.git` is not a symlink,
+- or, for a linked worktree from `git worktree add`, the `.git` file points into the main repository's `worktrees` folder and that entry points back at this `.git` file, as git writes it,
+- and the repository borrows no objects through `objects/info/alternates`.
+
+The bridge does not set `GIT_CEILING_DIRECTORIES`, because a folder inside a larger repository has to find it. These checks take the place of a ceiling. It also refuses config that sets `core.worktree`, and an `include` or `includeIf` in the repository's own config. One in your global config is yours and is allowed.
+
+**git never runs a command from the repository.** git runs as a plain process with fixed arguments and no shell, as `git -C <folder>`, from the absolute path of the first `git` in `PATH` when the bridge starts. Empty and relative `PATH` entries are skipped. The bridge lists every config key with `git config --list --name-only` and gives git overrides through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`, which win over every config file and keep a key whole, so a driver named `a=b` is still matched. They empty the clean, smudge and process command of every filter driver, and the command and textconv of every diff driver, and set `core.fsmonitor=false`, `core.hooksPath=/dev/null`, an empty `core.sshCommand` and an empty `diff.external`. Every diff also passes `--no-ext-diff --no-textconv`. One consequence: a Git LFS file you changed shows as a binary change. Submodules are ignored, because git would read their own config. Colour and pagers are off. git gets no `GIT_` or `RAFIQ_` variable from the bridge, and takes no optional locks, so looking never writes the index. Files named like secrets are left out of every patch, also when `path` names a folder that holds one.
 
 #### GET /health
 

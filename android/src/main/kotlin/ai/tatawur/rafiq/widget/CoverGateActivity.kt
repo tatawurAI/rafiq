@@ -1,5 +1,6 @@
 package ai.tatawur.rafiq.widget
 
+import ai.tatawur.rafiq.MainActivity
 import ai.tatawur.rafiq.approve.ApproveActivity
 import ai.tatawur.rafiq.data.RafiqApplication
 import ai.tatawur.rafiq.push.OpenSessionIntent
@@ -11,16 +12,19 @@ import androidx.activity.ComponentActivity
 import kotlinx.coroutines.launch
 
 /**
- * Every cover-widget button except Deny comes here first. It draws nothing and never shows over the lock
- * screen. When the phone is locked it asks Android to unlock it, and acts only once you have. That is the
- * widget's version of a notification action's `setAuthenticationRequired(true)`.
+ * Every cover-widget button whose [CoverRoute] needs an unlock comes here first: all but Deny. It draws
+ * nothing and never shows over the lock screen. When the phone is locked it asks Android to unlock it, and acts
+ * only once you have. That is the widget's version of a notification action's `setAuthenticationRequired(true)`.
  *
  * What it does then:
  * - Approve opens [ApproveActivity], the same screen as the notification's Approve. It shows the whole request
  *   and asks for the approval lock's biometric Keystore key before it answers.
  * - A quick reply is sent, as the notification's Reply sends after an unlock.
  * - Voice opens [CoverVoiceActivity].
- * - Open opens the session in the app. Unlock only redraws the widget, now with the cards.
+ * - Open opens the session in the app, and the unpaired widget opens the app. Unlock only redraws the widget,
+ *   now with the cards.
+ *
+ * It acts on [CoverAction.route] alone, the same table the widget's buttons and the tests use.
  *
  * Not exported: only the widget's own PendingIntents start it.
  */
@@ -34,9 +38,9 @@ class CoverGateActivity : ComponentActivity() {
         }
         val container = (application as RafiqApplication).container
         val memory = CoverScreen.of(this).memory
-        container.push.scope.launch { memory.tapped(action, System.currentTimeMillis()) }
+        container.push.scope.launch { CoverScreen.bestEffort { memory.tapped(action, System.currentTimeMillis()) } }
         val keyguard = getSystemService(KeyguardManager::class.java)
-        if (keyguard != null && !keyguard.isKeyguardLocked) {
+        if (!action.route.needsUnlock || (keyguard != null && !keyguard.isKeyguardLocked)) {
             run(action)
             return
         }
@@ -55,112 +59,123 @@ class CoverGateActivity : ComponentActivity() {
 
     private fun run(action: CoverAction) {
         // Checked again here: a callback is no reason to act on a phone that still needs its PIN.
-        if (getSystemService(KeyguardManager::class.java)?.isDeviceLocked != false) {
-            finish()
-            return
-        }
-        val screen = CoverScreen.of(this)
-        val scope = (application as RafiqApplication).container.push.scope
-        when (action) {
-            CoverAction.Unlock -> scope.launch { screen.refresh(fetch = true) }
-
-            is CoverAction.Open -> startActivity(OpenSessionIntent.create(this, action.sessionId))
-
-            is CoverAction.Approve -> startActivity(ApproveActivity.intent(this, action.approvalId, action.sessionId))
-
-            is CoverAction.QuickReply -> scope.launch { screen.reply(action) }
-
-            is CoverAction.Voice -> startActivity(CoverVoiceActivity.intent(this, action.sessionId))
-
-            // Deny never comes here (see actionOf), and needs no unlock.
-            is CoverAction.Deny -> Unit
-        }
+        val locked = getSystemService(KeyguardManager::class.java)?.isDeviceLocked != false
+        if (!action.route.needsUnlock || !locked) go(action)
         finish()
     }
 
+    private fun go(action: CoverAction) {
+        val screen = CoverScreen.of(this)
+        val scope = (application as RafiqApplication).container.push.scope
+        val session = action.session
+        val approval = action.approval
+        when (action.route) {
+            // Never here: the widget runs it in place (see CoverDenyCallback).
+            CoverRoute.DENY_IN_PLACE -> {
+                Unit
+            }
+
+            CoverRoute.APPROVE_SCREEN -> {
+                if (session != null && approval != null) {
+                    startActivity(ApproveActivity.intent(this, approval, session))
+                }
+            }
+
+            CoverRoute.SEND_PROMPT -> {
+                (action as? CoverAction.QuickReply)?.let { quick ->
+                    val text = getString(replyText(quick.reply))
+                    scope.launch { screen.reply(quick.sessionId, text) }
+                }
+            }
+
+            CoverRoute.VOICE_SCREEN -> {
+                session?.let { startActivity(CoverVoiceActivity.intent(this, it)) }
+            }
+
+            CoverRoute.OPEN_SESSION -> {
+                session?.let { startActivity(OpenSessionIntent.create(this, it)) }
+            }
+
+            CoverRoute.OPEN_APP -> {
+                startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+
+            CoverRoute.REDRAW -> {
+                scope.launch { screen.refresh(fetch = true) }
+            }
+        }
+    }
+
     companion object {
-        private const val EXTRA_KIND = "kind"
+        private const val EXTRA_ROUTE = "route"
         private const val EXTRA_SESSION = "session_id"
         private const val EXTRA_APPROVAL = "approval_id"
-        private const val EXTRA_TEXT = "text"
+        private const val EXTRA_REPLY = "reply"
 
-        private const val UNLOCK = "unlock"
-        private const val OPEN = "open"
-        private const val APPROVE = "approve"
-        private const val REPLY = "reply"
-        private const val VOICE = "voice"
-
-        /** The intent for [action]. Deny has none: it runs in place, without an unlock. */
+        /** The intent for [action]. A route that needs no unlock has none: it runs in place. */
         fun intent(
             context: Context,
             action: CoverAction,
         ): Intent {
-            val intent = Intent(context, CoverGateActivity::class.java)
-            val kind =
-                when (action) {
-                    CoverAction.Unlock -> {
-                        UNLOCK
-                    }
-
-                    is CoverAction.Open -> {
-                        OPEN
-                    }
-
-                    is CoverAction.Approve -> {
-                        intent.putExtra(EXTRA_APPROVAL, action.approvalId)
-                        APPROVE
-                    }
-
-                    is CoverAction.QuickReply -> {
-                        intent.putExtra(EXTRA_TEXT, action.text)
-                        REPLY
-                    }
-
-                    is CoverAction.Voice -> {
-                        VOICE
-                    }
-
-                    is CoverAction.Deny -> {
-                        throw IllegalArgumentException("Deny runs in place and needs no launch")
-                    }
-                }
-            action.session?.let { intent.putExtra(EXTRA_SESSION, it) }
+            require(action.route.needsUnlock) { "${action.route} runs in place and needs no launch" }
+            val reply = (action as? CoverAction.QuickReply)?.reply?.name
+            val intent =
+                Intent(context, CoverGateActivity::class.java)
+                    .putExtra(EXTRA_ROUTE, action.route.name)
+                    .putExtra(EXTRA_SESSION, action.session)
+                    .putExtra(EXTRA_APPROVAL, action.approval)
+                    .putExtra(EXTRA_REPLY, reply)
             // One PendingIntent per button: the identifier keeps one from replacing another's extras.
-            val identity = listOfNotNull(kind, action.session, (action as? CoverAction.QuickReply)?.text)
+            val identity = listOfNotNull(action.route.name, action.session, action.approval, reply)
             return intent
-                .putExtra(EXTRA_KIND, kind)
                 .setIdentifier(identity.joinToString("/"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         }
 
         private fun actionOf(intent: Intent?): CoverAction? {
+            val route = CoverRoute.entries.firstOrNull { it.name == intent?.getStringExtra(EXTRA_ROUTE) }
             val session = intent?.getStringExtra(EXTRA_SESSION)
-            return when (intent?.getStringExtra(EXTRA_KIND)) {
-                UNLOCK -> {
+            val approval = intent?.getStringExtra(EXTRA_APPROVAL)
+            val reply = CoverReply.entries.firstOrNull { it.name == intent?.getStringExtra(EXTRA_REPLY) }
+            return when (route) {
+                CoverRoute.REDRAW -> {
                     CoverAction.Unlock
                 }
 
-                OPEN -> {
+                CoverRoute.OPEN_APP -> {
+                    CoverAction.OpenApp
+                }
+
+                CoverRoute.OPEN_SESSION -> {
                     session?.let(CoverAction::Open)
                 }
 
-                APPROVE -> {
-                    intent.getStringExtra(EXTRA_APPROVAL)?.let { id ->
-                        session?.let { CoverAction.Approve(it, id) }
+                CoverRoute.APPROVE_SCREEN -> {
+                    if (session != null &&
+                        approval != null
+                    ) {
+                        CoverAction.Approve(session, approval)
+                    } else {
+                        null
                     }
                 }
 
-                REPLY -> {
-                    intent.getStringExtra(EXTRA_TEXT)?.let { text ->
-                        session?.let { CoverAction.QuickReply(it, text) }
+                CoverRoute.SEND_PROMPT -> {
+                    if (session != null &&
+                        reply != null
+                    ) {
+                        CoverAction.QuickReply(session, reply)
+                    } else {
+                        null
                     }
                 }
 
-                VOICE -> {
+                CoverRoute.VOICE_SCREEN -> {
                     session?.let(CoverAction::Voice)
                 }
 
-                else -> {
+                // Deny is never launched; a forged one is ignored.
+                CoverRoute.DENY_IN_PLACE, null -> {
                     null
                 }
             }

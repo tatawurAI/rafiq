@@ -46,21 +46,27 @@ class CoverScreenMemory(
         store.edit { prefs -> if (prefs[SESSION] == sessionId) prefs.clear() }
     }
 
+    // A render while the same card stays on top only moves the time. That is not written, so a cover screen
+    // that redraws every few seconds does not write to disk each time; the time is that of the last change.
     internal suspend fun rendered(
         view: CoverView,
         nowMs: Long,
-    ) = update { previous -> CoverShown.afterRender(previous, view, nowMs) }
+    ) = update(writeTimeOnly = false) { previous -> CoverShown.afterRender(previous, view, nowMs) }
 
     internal suspend fun tapped(
         action: CoverAction,
         nowMs: Long,
-    ) = update { previous -> CoverShown.afterTap(action, nowMs) ?: previous }
+    ) = update(writeTimeOnly = true) { previous -> CoverShown.afterTap(action, nowMs) ?: previous }
 
-    private suspend fun update(next: (CoverShown?) -> CoverShown?) {
+    private suspend fun update(
+        writeTimeOnly: Boolean,
+        next: (CoverShown?) -> CoverShown?,
+    ) {
         store.edit { prefs ->
             val previous = read(prefs)
             val shown = next(previous)
-            if (shown != previous) {
+            val timeOnly = shown != null && previous != null && shown.copy(atMs = previous.atMs) == previous
+            if (shown != previous && (writeTimeOnly || !timeOnly)) {
                 if (shown == null) {
                     prefs.clear()
                 } else {

@@ -15,8 +15,10 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import androidx.glance.appwidget.updateAll
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,29 +38,31 @@ import java.util.concurrent.ConcurrentHashMap
  * The cover-screen widget's state for the whole process: what it shows, when it redraws, and the answers sent
  * from it. One per process, from [of].
  *
- * The widget shows session content only while the phone is unlocked. Three things keep a locked cover screen
- * to "An agent needs you":
- * - Every render reads the keyguard, and a locked phone gets [CoverView.Locked].
- * - While the process lives, screen off redraws the widget locked at once, before the phone locks, and
- *   unlocking redraws it with the cards ([start]).
- * - A render that shows cards also sets an alarm that redraws the widget a minute later, and wakes the process
- *   to do it if Android stopped it meanwhile. It is not a wake-up alarm, so on a sleeping phone it runs when
- *   the screen next comes on.
+ * The widget shows session content only while the phone is unlocked and its screen is on. These keep a locked
+ * cover screen to "An agent needs you":
+ * - Every render reads the keyguard and whether the screen is on, and a locked phone gets [CoverView.Locked].
+ *   A screen that is off counts as locked, so a push in the delay before the phone locks draws nothing.
+ * - While the process lives, screen off redraws the widget locked at once, and unlocking redraws the cards
+ *   ([start]).
+ * - While cards show, an alarm redraws the widget every [RECHECK_AFTER_MS] for the current lock state. It may
+ *   wake the phone, and Android starts the process for it if it stopped meanwhile.
+ *
+ * What is left is in SECURITY.md: stale cards can show briefly after the phone locks, if Android stopped the
+ * process while they showed.
  */
 class CoverScreen private constructor(
     context: Context,
 ) {
     private val appContext = context.applicationContext
     private val keyguard = appContext.getSystemService(KeyguardManager::class.java)
+    private val power = appContext.getSystemService(PowerManager::class.java)
 
-    // Screen off: draw locked even before the keyguard locks, as it may only lock after a delay.
-    @Volatile private var screenOff = false
-
-    // Your server's newest list as the widget last fetched it. The app's cache may be older or newer.
-    @Volatile private var fetched: List<SessionListItem> = emptyList()
+    // Your server's newest list from the widget's last fetch, or null when that fetch failed or none ran yet.
+    @Volatile private var fetched: List<SessionListItem>? = null
 
     // The last answer's outcome per session, with when it was sent in milliseconds since the Unix epoch.
     private val notes = ConcurrentHashMap<String, Pair<CoverNote, Long>>()
+    private val ids = StableIds()
     private val view = MutableStateFlow<CoverView>(CoverView.Locked(needsYou = false))
     private val rendering = Mutex()
     private var started = false
@@ -90,6 +94,7 @@ class CoverScreen private constructor(
                 addAction(Intent.ACTION_USER_PRESENT)
             }
         // System broadcasts only. Registered from the application context, so it lives as long as the process.
+        // Each render reads the screen and the lock itself, so the broadcast only says when to look again.
         ContextCompat.registerReceiver(
             appContext,
             object : BroadcastReceiver() {
@@ -97,7 +102,6 @@ class CoverScreen private constructor(
                     context: Context,
                     intent: Intent,
                 ) {
-                    screenOff = intent.action == Intent.ACTION_SCREEN_OFF
                     scope.launch { refresh(fetch = false) }
                 }
             },
@@ -110,91 +114,87 @@ class CoverScreen private constructor(
     }
 
     /**
-     * Reads the state again and redraws every cover widget. Does nothing when none is placed.
-     *
-     * @param fetch true to ask your server for the newest list first, as after a push.
+     * Redraws every cover widget from what the phone has, then, when [fetch] is true, asks your server for the
+     * newest list and redraws again. A slow server never holds up the first redraw. Does nothing when no cover
+     * widget is placed.
      */
     suspend fun refresh(fetch: Boolean) {
-        if (!hasWidgets()) return
-        if (fetch) fetchLatest()
-        recompute()
-        CoverWidget().updateAll(appContext)
-    }
-
-    /** Works out [shown] from the lock, the pairing and the sessions. The widget calls it before it draws. */
-    suspend fun recompute() {
-        rendering.withLock {
-            val container = container()
-            val locked = screenOff || keyguard == null || keyguard.isKeyguardLocked || keyguard.isDeviceLocked
-            val connection = container.sessions.connection.value
-            val paired = connection != ConnectionState.NotPaired && connection != ConnectionState.Unauthorized
-            // Unpaired, nothing fetched from the old pairing may show once you pair again.
-            if (!paired) fetched = emptyList()
-            val cached = if (paired) container.sessions.sessions().first() else emptyList()
-            val items = CoverModel.merge(cached, fetched)
-            val nowMs = System.currentTimeMillis()
-            notes.values.removeAll { (_, atMs) -> nowMs - atMs > NOTE_FOR_MS }
-            val current = notes.mapValues { (_, note) -> note.first }
-            val next = CoverModel.of(items, locked = locked, paired = paired, notes = current)
-            view.value = next
-            memory.rendered(next, nowMs)
-            if (next is CoverView.Cards) scheduleRecheck()
+        if (!hasWidgets(appContext)) return
+        redraw()
+        if (fetch) {
+            fetchLatest()
+            redraw()
         }
     }
 
-    /** Denies an approval from its card. Like Deny from a notification, it needs no unlock. */
+    /** Works out [shown] from the screen, the lock, the pairing and the sessions. The widget calls it first. */
+    suspend fun recompute() {
+        rendering.withLock {
+            val screenOff = power?.isInteractive != true
+            val locked = screenOff || keyguard == null || keyguard.isKeyguardLocked || keyguard.isDeviceLocked
+            val paired = isPaired(container())
+            // Unpaired, nothing fetched from the old pairing may show once you pair again.
+            if (!paired) fetched = null
+            val nowMs = System.currentTimeMillis()
+            notes.values.removeAll { (_, atMs) -> nowMs - atMs > NOTE_FOR_MS }
+            val current = notes.mapValues { (_, note) -> note.first }
+            val next = CoverModel.of(items(paired), locked = locked, paired = paired, notes = current, ids = ids)
+            view.value = next
+            if (next is CoverView.Cards) scheduleRecheck(appContext)
+            bestEffort { memory.rendered(next, nowMs) }
+        }
+    }
+
+    /**
+     * Denies an approval from its card. Like Deny from a notification, it needs no unlock. The option sent is the
+     * approval's own deny option from the sessions the widget shows; anything else sends nothing. It answers and
+     * redraws from the phone's copy well inside a broadcast's time, and fetches the newest list afterwards.
+     */
     suspend fun deny(action: CoverAction.Deny) {
-        memory.tapped(action, System.currentTimeMillis())
-        val api = container().push.api
-        answered(
-            action.sessionId,
-            withTimeoutOrNull(ANSWER_BUDGET_MS) { api.approve(action.approvalId, action.optionId) },
-        )
+        bestEffort { memory.tapped(action, System.currentTimeMillis()) }
+        val container = container()
+        val option = CoverModel.denyOption(items(isPaired(container)), action.sessionId, action.approvalId) ?: return
+        val result = withTimeoutOrNull(DENY_BUDGET_MS) { container.push.api.approve(action.approvalId, option) }
+        note(action.sessionId, result)
+        redraw()
+        container.push.scope.launch { refresh(fetch = true) }
     }
 
     /**
      * Sends a quick reply or a dictated one. Only [CoverGateActivity] and [CoverVoiceActivity] call this, and
      * only after you unlocked the phone.
      */
-    suspend fun reply(action: CoverAction.QuickReply) {
+    suspend fun reply(
+        sessionId: String,
+        text: String,
+    ) {
         val api = container().push.api
-        answered(action.sessionId, withTimeoutOrNull(ANSWER_BUDGET_MS) { api.prompt(action.sessionId, action.text) })
+        note(sessionId, withTimeoutOrNull(ANSWER_BUDGET_MS) { api.prompt(sessionId, text) })
+        refresh(fetch = true)
     }
 
-    private suspend fun answered(
+    private fun note(
         sessionId: String,
         result: CommandResult<*>?,
     ) {
         val note = CoverNote.of(result ?: CommandResult.Offline)
         if (note == null) notes.remove(sessionId) else notes[sessionId] = note to System.currentTimeMillis()
-        refresh(fetch = true)
+    }
+
+    private suspend fun redraw() {
+        recompute()
+        bestEffort { CoverWidget().updateAll(appContext) }
+    }
+
+    private suspend fun items(paired: Boolean): List<SessionListItem> {
+        if (!paired) return emptyList()
+        return CoverModel.merge(container().sessions.sessions().first(), fetched)
     }
 
     private suspend fun fetchLatest() {
         val api = container().push.api
         val result = withTimeoutOrNull(FETCH_BUDGET_MS) { api.summaries() }
-        if (result is CommandResult.Ok) {
-            fetched = result.value.toListItems()
-        }
-    }
-
-    private fun hasWidgets(): Boolean =
-        AppWidgetManager
-            .getInstance(appContext)
-            .getAppWidgetIds(ComponentName(appContext, CoverWidgetReceiver::class.java))
-            .isNotEmpty()
-
-    private fun scheduleRecheck() {
-        val alarms = appContext.getSystemService(AlarmManager::class.java) ?: return
-        val recheck =
-            PendingIntent.getBroadcast(
-                appContext,
-                0,
-                Intent(appContext, CoverRecheckReceiver::class.java),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
-        // RTC, not RTC_WAKEUP: a sleeping phone is not woken for it, and runs it as soon as it wakes.
-        alarms.set(AlarmManager.RTC, System.currentTimeMillis() + RECHECK_AFTER_MS, recheck)
+        fetched = (result as? CommandResult.Ok)?.value?.toListItems()
     }
 
     // The container observes the process lifecycle, so it must first be built on the main thread.
@@ -203,17 +203,57 @@ class CoverScreen private constructor(
 
     companion object {
         /** How long a render with cards stands before the widget checks the lock again. */
-        const val RECHECK_AFTER_MS = 60_000L
+        const val RECHECK_AFTER_MS = 20_000L
 
         // Long enough to read on the cover screen; after that the card shows what your server says.
         private const val NOTE_FOR_MS = 60_000L
         private const val FETCH_BUDGET_MS = 4_000L
         private const val ANSWER_BUDGET_MS = 8_000L
 
+        // Deny runs inside Glance's broadcast, which Android gives about ten seconds.
+        private const val DENY_BUDGET_MS = 5_000L
+
         @Volatile private var instance: CoverScreen? = null
 
         /** The process's one [CoverScreen]. */
         fun of(context: Context): CoverScreen =
             instance ?: synchronized(this) { instance ?: CoverScreen(context).also { instance = it } }
+
+        /**
+         * Runs [block] and drops a failure: a full disk or a widget host that is gone must not stop the app.
+         * Cancellation still goes through.
+         */
+        internal suspend fun bestEffort(block: suspend () -> Unit) {
+            runCatching { block() }.onFailure { if (it is CancellationException) throw it }
+        }
     }
+}
+
+private fun isPaired(container: AppContainer): Boolean {
+    val connection = container.sessions.connection.value
+    return connection != ConnectionState.NotPaired && connection != ConnectionState.Unauthorized
+}
+
+private fun hasWidgets(context: Context): Boolean =
+    AppWidgetManager
+        .getInstance(context)
+        .getAppWidgetIds(ComponentName(context, CoverWidgetReceiver::class.java))
+        .isNotEmpty()
+
+private fun scheduleRecheck(context: Context) {
+    val alarms = context.getSystemService(AlarmManager::class.java) ?: return
+    val recheck =
+        PendingIntent.getBroadcast(
+            context,
+            0,
+            Intent(context, CoverRecheckReceiver::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+    // A wake-up alarm that also runs in Doze, so a phone that locked with cards on the cover screen redraws soon
+    // even asleep. Inexact, so it needs no exact-alarm permission. It is set again only while cards show.
+    alarms.setAndAllowWhileIdle(
+        AlarmManager.RTC_WAKEUP,
+        System.currentTimeMillis() + CoverScreen.RECHECK_AFTER_MS,
+        recheck,
+    )
 }

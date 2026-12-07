@@ -126,7 +126,7 @@ class PreviewWatcher(
         }
         for ((sessionId, list) in current) {
             list
-                .filter { !registry.claimed(it.port) && !isSignInPort(sessionId, it.port) }
+                .filter { !isSignInPort(sessionId, it.port) }
                 .forEach { port -> offer(sessionId, port) }
         }
     }

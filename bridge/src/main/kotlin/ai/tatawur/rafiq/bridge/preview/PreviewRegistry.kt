@@ -64,17 +64,11 @@ class PreviewRegistry(
     /** Every open preview. */
     fun all(): List<Preview> = synchronized(lock) { open.values.toList() }
 
-    /** The open preview on [slot], if any. */
-    fun onSlot(slot: PreviewSlot): Preview? = synchronized(lock) { open.values.firstOrNull { it.slot == slot } }
-
     /** What is known about [id]. */
     fun lookup(id: String): PreviewLookup =
         synchronized(lock) {
             open[id]?.let(PreviewLookup::Open) ?: if (id in ended) PreviewLookup.Ended else PreviewLookup.Unknown
         }
-
-    /** True when any session's open preview is on [port]. */
-    fun claimed(port: Int): Boolean = synchronized(lock) { open.values.any { it.port == port } }
 
     /**
      * Gives [port] of [sessionId] a preview on the first free slot that [bind] accepts. [bind] starts the slot's

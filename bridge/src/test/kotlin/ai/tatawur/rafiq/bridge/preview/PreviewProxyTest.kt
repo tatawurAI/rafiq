@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Timeout
 import java.io.BufferedInputStream
 import java.net.ConnectException
 import java.net.Socket
+import java.net.SocketTimeoutException
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -343,7 +344,9 @@ class PreviewProxyTest {
             val input = BufferedInputStream(socket.getInputStream())
             assertEquals(101, HttpMessage.readResponse(input, 64 * 1024).status)
             runBlocking { rig.devices.service.revoke(rig.deviceId) }
-            assertEquals(-1, runCatching { input.read() }.getOrDefault(-1))
+            val end = runCatching { input.read() }
+            assertFalse(end.exceptionOrNull() is SocketTimeoutException, "the socket stayed open after the revoke")
+            assertEquals(-1, end.getOrDefault(-1))
         }
         assertEquals(403, send(preview, browserRequest("/", cookie = cookie)).status)
     }

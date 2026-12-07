@@ -70,7 +70,7 @@ class SetupCli(
         }
         val settings = load()
         if (tailscale?.running == true) offerTailscaleServe(settings)
-        printPreviewServe(settings)
+        previewServeLines(settings).forEach(out::println)
         out.println()
         out.println("Where each setting comes from")
         originLines(settings).forEach { out.println("  $it") }
@@ -182,19 +182,6 @@ class SetupCli(
         }
     }
 
-    /**
-     * Prints the `tailscale serve` command of each preview slot. Setup does not run them: each publishes a port you
-     * chose, and the bridge itself never runs `tailscale` (ADR 0015).
-     */
-    private fun printPreviewServe(settings: LoadedSettings) {
-        val slots = runCatching { settings.config().previews.slots }.getOrNull().orEmpty()
-        if (slots.isEmpty()) return
-        out.println()
-        out.println("Publish each preview slot to your tailnet over HTTPS, once, with:")
-        slots.forEach { out.println("  ${previewServeCommand(it).joinToString(" ")}") }
-        out.println("They stay in place across restarts. Until they run, previews open to an error page.")
-    }
-
     /** Ends setup with a pairing code and QR, starting the bridge as a service first if you agree. */
     private fun pairPhone(
         settings: LoadedSettings,
@@ -263,6 +250,18 @@ class SetupCli(
         private const val WAIT_STEPS = 20
         private const val WAIT_STEP_MS = 500L
     }
+}
+
+/**
+ * The `tailscale serve` command of each preview slot, to print, or nothing without slots. Setup does not run them:
+ * each publishes a port you chose, and the bridge itself never runs `tailscale` (ADR 0015).
+ */
+internal fun previewServeLines(settings: LoadedSettings): List<String> {
+    val slots = runCatching { settings.config().previews.slots }.getOrNull().orEmpty()
+    if (slots.isEmpty()) return emptyList()
+    return listOf("", "Publish each preview slot to your tailnet over HTTPS, once, with:") +
+        slots.map { "  ${previewServeCommand(it).joinToString(" ")}" } +
+        "They stay in place across restarts. Until they run, previews open to an error page."
 }
 
 /** The `tailscale serve` command that publishes [slot]: its public HTTPS port in front of its loopback port. */

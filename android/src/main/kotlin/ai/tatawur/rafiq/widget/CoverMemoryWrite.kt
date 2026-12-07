@@ -9,13 +9,16 @@ package ai.tatawur.rafiq.widget
  * close to when the cover screen last showed the card.
  */
 object CoverMemoryWrite {
-    /** The most often a render that only moves the time is written. */
-    const val REFRESH_EVERY_MS = 60_000L
+    /**
+     * The most often a render that only moves the time is written: the cover screen's calm redraw interval, so
+     * each calm redraw writes and a faster one does not. Longer than that, a write would skip calm redraws.
+     */
+    const val REFRESH_EVERY_MS = Recheck.CALM_MS
 
     /**
      * How old the remembered time may be and still count as the cover screen showing it just now: two and a half
-     * refresh periods. One period can pass between writes, and the widget's own redraw and the unlock after you
-     * unfold take some of the rest.
+     * refresh periods. The oldest it gets is a quick redraw ([Recheck.SOON_MS]) without a write, then a calm
+     * one, and the unlock after you unfold takes some of the rest.
      */
     const val FRESH_FOR_MS = REFRESH_EVERY_MS * 5 / 2
 

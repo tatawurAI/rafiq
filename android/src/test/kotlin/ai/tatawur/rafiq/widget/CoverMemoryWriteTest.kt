@@ -46,40 +46,33 @@ class CoverMemoryWriteTest {
     }
 
     @Test
-    fun a_card_kept_on_the_cover_for_ten_minutes_stays_fresh_with_a_write_about_once_a_minute() {
-        val items =
-            listOf(
-                SessionListItem(
-                    Session(
-                        "weather-app",
-                        "claude-code",
-                        "/srv/weather-app",
-                        "weather-app",
-                        AgentState.WAITING_ON_YOU,
-                        0,
-                        1,
-                    ),
-                    null,
-                    emptyList(),
-                ),
-            )
-        val view = CoverModel.of(items, locked = false, paired = true)
-        val redrawEveryMs = CoverScreen.RECHECK_AFTER_MS
+    fun a_card_kept_on_the_cover_for_ten_minutes_stays_fresh_with_a_write_on_each_calm_redraw() {
+        val session =
+            Session("weather-app", "claude-code", "/srv/weather-app", "weather-app", AgentState.WAITING_ON_YOU, 0, 1)
+        val view = CoverModel.of(listOf(SessionListItem(session, null, emptyList())), locked = false, paired = true)
+        var drawn: CoverView = CoverView.Locked(needsYou = true)
         var stored: CoverShown? = null
         var writes = 0
         var nowMs = 0L
+        var fromRecheck = false
         while (nowMs <= 10 * 60_000L) {
             val next = CoverShown.afterRender(stored, view, nowMs)
             if (CoverMemoryWrite.shouldWrite(stored, next, tap = false)) {
                 stored = next
                 writes++
             }
-            val ageMs = nowMs - (stored?.atMs ?: 0)
-            // An unfold a full redraw after this one must still find the memory fresh.
-            assertTrue(ageMs + redrawEveryMs <= FRESH_FOR_MS, "at $nowMs the memory was $ageMs ms old")
-            nowMs += redrawEveryMs
+            // The widget's own schedule: soon after the cards appear, then calm while they stay the same.
+            val recheck = Recheck.after(drawn, view, fromRecheck) as Recheck.Arm
+            drawn = view
+            val ageAtNextRedrawMs = nowMs + recheck.delayMs - (stored?.atMs ?: 0)
+            // An unfold a full redraw from now must still find the memory fresh.
+            assertTrue(ageAtNextRedrawMs <= FRESH_FOR_MS, "at $nowMs the memory would be $ageAtNextRedrawMs ms old")
+            nowMs += recheck.delayMs
+            fromRecheck = true
         }
 
-        assertEquals(10 * 60_000L / (REFRESH_EVERY_MS) + 1, writes.toLong())
+        // The first render, then one per calm redraw after the quick one at 20 s.
+        val calmRedraws = (10 * 60_000L - Recheck.SOON_MS) / Recheck.CALM_MS
+        assertEquals(1 + calmRedraws, writes.toLong())
     }
 }

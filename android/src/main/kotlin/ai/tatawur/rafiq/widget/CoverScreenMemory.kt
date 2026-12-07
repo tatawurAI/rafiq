@@ -1,8 +1,7 @@
 package ai.tatawur.rafiq.widget
 
+import ai.tatawur.rafiq.ui.fold.mainScreenOffProbe
 import android.content.Context
-import android.hardware.display.DisplayManager
-import android.view.Display
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -26,8 +25,8 @@ private val Context.coverScreenStore by preferencesDataStore(
  * the process. Unfolding the phone opens it (issue #20).
  *
  * It holds a session id and a time only, never a title or text, because it is written while the phone may be
- * locked. The widget writes it after each unlocked render (the top card) and when you act on a card (that
- * card, which stays the answer while the cover screen still shows it). See [CoverShown.afterRender].
+ * locked. The widget writes it when an unlocked render changes the top card and when you act on a card (that
+ * card, which stays the answer for a while as the cover screen still shows it). See [CoverShown.afterRender].
  *
  * Both are written only while the main screen is off. The widget also redraws while the phone is open, after a
  * push, an unlock or the app going to the background, and nobody sees the cover screen then. Recording those
@@ -37,7 +36,7 @@ private val Context.coverScreenStore by preferencesDataStore(
  */
 class CoverScreenMemory(
     context: Context,
-    private val mainScreenOff: () -> Boolean = defaultDisplayOff(context.applicationContext),
+    private val mainScreenOff: () -> Boolean = mainScreenOffProbe(context),
 ) {
     private val store = context.applicationContext.coverScreenStore
 
@@ -94,17 +93,6 @@ class CoverScreenMemory(
     }
 
     private companion object {
-        // A Z Flip's main screen is the default display, and it is off or dozing while the phone is closed.
-        fun defaultDisplayOff(context: Context): () -> Boolean {
-            val displays = context.getSystemService(DisplayManager::class.java)
-            return {
-                when (displays?.getDisplay(Display.DEFAULT_DISPLAY)?.state) {
-                    Display.STATE_OFF, Display.STATE_DOZE, Display.STATE_DOZE_SUSPEND -> true
-                    else -> false
-                }
-            }
-        }
-
         val SESSION = stringPreferencesKey("session_id")
         val AT_MS = longPreferencesKey("at_ms")
         val TAPPED = booleanPreferencesKey("tapped")

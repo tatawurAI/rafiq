@@ -221,7 +221,7 @@ private fun UnfoldLandingEffect(
         val entry = current ?: return@LaunchedEffect
         // Pairing can show for a moment on a cold start, before the redirect, so it waits for the next screen.
         val onScreen = onScreen(entry, drafts) ?: return@LaunchedEffect
-        onDecided(back, UnfoldLanding.decide(back.shown, nowMs(), back.awaySinceMs, onScreen, openPending))
+        onDecided(back, UnfoldLanding.decide(back, nowMs(), onScreen, openPending))
     }
 }
 

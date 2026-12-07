@@ -67,62 +67,76 @@ sealed interface UnfoldLanding {
 
     companion object {
         /**
-         * How long after the cover screen last showed a session unfolding still continues from it. The cover
-         * widget redraws at least once a minute while it shows cards, so this allows one missed redraw.
+         * How long after the cover screen last showed a session unfolding still continues from it. A card you
+         * acted on holds for the same time (see [CoverShown.afterRender]), so a tap never outlives it.
          */
-        const val FRESH_FOR_MS = 120_000L
+        const val FRESH_FOR_MS = CoverShown.TAP_HOLDS_FOR_MS
 
         /**
          * Decides where the app lands when it comes back to the main screen. It never answers anything: an
          * approval on the card is answered only from the session's own buttons, after you see it.
          *
-         * @param shown what the cover screen last showed while the main screen was off, or null.
+         * The cover screen counts as seen at the later of two times: when its remembered session last changed or
+         * was tapped, and when this process last saw it show cards while the main screen was off. The first
+         * alone is not enough, as a cover screen that keeps the same top card for an hour keeps its time.
+         *
          * @param nowMs the phone's clock, in milliseconds since the Unix epoch.
-         * @param awaySinceMs when the app last left the main screen, or null when this process has not shown
-         *   it before, as after Android stopped the process while the phone was closed.
          * @param openPending true while a notification's or a card's open request waits to be handled.
          */
         fun decide(
-            shown: CoverShown?,
+            back: CoverReturn,
             nowMs: Long,
-            awaySinceMs: Long?,
             onScreen: OnScreen,
             openPending: Boolean,
-        ): UnfoldLanding =
-            when {
-                shown == null -> Stay(StayReason.NOTHING_SHOWN)
-
+        ): UnfoldLanding {
+            val shown = back.shown ?: return Stay(StayReason.NOTHING_SHOWN)
+            val seenAtMs = maxOf(shown.atMs, back.coverSeenAtMs ?: shown.atMs)
+            val away = back.awaySinceMs
+            return when {
                 openPending -> Stay(StayReason.EXPLICIT_OPEN)
 
                 // A time ahead of now means the clock moved back, so the age is unknown.
-                nowMs - shown.atMs !in 0..FRESH_FOR_MS -> Stay(StayReason.STALE)
+                nowMs - seenAtMs !in 0..FRESH_FOR_MS -> Stay(StayReason.STALE)
 
-                awaySinceMs != null && shown.atMs < awaySinceMs -> Stay(StayReason.SHOWN_BEFORE_YOU_LEFT)
+                away != null && seenAtMs < away -> Stay(StayReason.SHOWN_BEFORE_YOU_LEFT)
 
-                else -> onto(shown, onScreen)
+                else -> onto(shown.sessionId, freshTap = freshTap(shown, nowMs, away), onScreen)
             }
+        }
+
+        // A tap counts as your choice only if it is recent and came after the app left the main screen.
+        private fun freshTap(
+            shown: CoverShown,
+            nowMs: Long,
+            awaySinceMs: Long?,
+        ): Boolean =
+            shown.tapped &&
+                nowMs - shown.atMs in 0..FRESH_FOR_MS &&
+                (awaySinceMs == null || shown.atMs >= awaySinceMs)
 
         private fun onto(
-            shown: CoverShown,
+            target: String,
+            freshTap: Boolean,
             onScreen: OnScreen,
         ): UnfoldLanding =
             when (onScreen) {
-                OnScreen.SessionList -> Open(shown.sessionId)
+                OnScreen.SessionList -> Open(target)
                 OnScreen.Elsewhere -> Stay(StayReason.CHOSEN_SCREEN)
-                is OnScreen.Session -> ontoSession(shown, onScreen)
+                is OnScreen.Session -> ontoSession(target, freshTap, onScreen)
             }
 
         private fun ontoSession(
-            shown: CoverShown,
+            target: String,
+            freshTap: Boolean,
             onScreen: OnScreen.Session,
         ): UnfoldLanding =
             when {
                 onScreen.hasDraft -> Stay(StayReason.DRAFT)
 
-                onScreen.sessionId == shown.sessionId -> Latest(shown.sessionId)
+                onScreen.sessionId == target -> Latest(target)
 
                 // Acting on a card after leaving this session is the newer choice. Back returns here.
-                shown.tapped -> Open(shown.sessionId)
+                freshTap -> Open(target)
 
                 else -> Stay(StayReason.CHOSEN_SCREEN)
             }
@@ -132,13 +146,16 @@ sealed interface UnfoldLanding {
 /**
  * The app came back to the main screen.
  *
- * @property shown what the cover screen showed, read as the app came back.
+ * @property shown what the cover screen remembered, read as the app came back.
  * @property awaySinceMs when the app left the main screen before that, or null when this process had not shown
  *   it.
+ * @property coverSeenAtMs when this process last saw the cover screen show cards while the main screen was off,
+ *   or null when it has not.
  */
 data class CoverReturn(
     val shown: CoverShown?,
     val awaySinceMs: Long?,
+    val coverSeenAtMs: Long? = null,
 )
 
 /**
@@ -159,9 +176,15 @@ class CoverReturns {
         latest.value = null
     }
 
-    /** The app is back on the main screen, and the cover screen last showed [shown]. */
-    fun returned(shown: CoverShown?) {
-        latest.value = CoverReturn(shown, awaySinceMs)
+    /**
+     * The app is back on the main screen. The cover screen remembered [shown], and was last seen showing cards
+     * at [coverSeenAtMs].
+     */
+    fun returned(
+        shown: CoverShown?,
+        coverSeenAtMs: Long? = null,
+    ) {
+        latest.value = CoverReturn(shown, awaySinceMs, coverSeenAtMs)
     }
 
     /** The navigation acted on [handledReturn], or chose to stay. */

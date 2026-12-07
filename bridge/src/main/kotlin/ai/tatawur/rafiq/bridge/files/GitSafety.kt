@@ -19,9 +19,10 @@ internal object GitSafety {
      * its git folder is the `.git` folder at the top of that tree, and it borrows objects from nowhere. A `.git`
      * that is a symlink, or a `.git` file that sends git to another repository, is refused. A linked worktree
      * (`git worktree add`), whose `.git` file points into the main repository's `worktrees` folder, is allowed
-     * when that folder points back at this `.git` file, as git itself writes it, and when the main repository's
-     * folder passes [allowsMainRepository]. The back-link alone proves nothing: whoever can write in this folder
-     * may be able to write that link too. The main repository's folder is checked by the same rules as a session's
+     * when that folder points back at this `.git` file, as git itself writes it, and when both the main
+     * repository's folder and its git folder, which is the whole repository when it is bare, pass
+     * [allowsMainRepository]. The back-link alone proves nothing: whoever can write in this folder may be able to
+     * write that link too. The main repository's folder is checked by the same rules as a session's
      * folder, so a worktree can only lead git into a repository the phone could open anyway.
      *
      * @param topLevel, gitDir, commonDir what `git rev-parse` reported, as absolute paths.
@@ -78,7 +79,7 @@ internal object GitSafety {
                         "the .git file points at a repository that does not list this folder as a worktree"
                     }
 
-                    common.parent?.let(allowsMainRepository) != true -> {
+                    !allowsMainRepository(common) || common.parent?.let(allowsMainRepository) != true -> {
                         "the worktree's main repository is in a folder the phone may not read"
                     }
 

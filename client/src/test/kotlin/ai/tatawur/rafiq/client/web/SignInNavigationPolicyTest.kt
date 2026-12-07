@@ -1,0 +1,125 @@
+package ai.tatawur.rafiq.client.web
+
+import ai.tatawur.rafiq.client.web.WebRequestKind.FRAME_NAVIGATION
+import ai.tatawur.rafiq.client.web.WebRequestKind.NAVIGATION
+import ai.tatawur.rafiq.client.web.WebRequestKind.PAGE_REQUEST
+import ai.tatawur.rafiq.client.web.WebRequestKind.SUB_RESOURCE
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.MethodSource
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/**
+ * The sign-in browser's navigation rules from ADR 0015, one row per input. The attack numbers are those of
+ * the ADR's "Attacks the implementation must withstand". Every blocking row has an allowed neighbour that
+ * differs only in the thing the rule checks, so a rule that is too wide fails a row too.
+ */
+class SignInNavigationPolicyTest {
+    private val policy = SignInNavigationPolicy(callbackPort = CALLBACK, bridgeOrigin = BRIDGE)
+
+    @ParameterizedTest(name = "{0} as {1}")
+    @MethodSource("rows")
+    fun each_url_gets_the_decision_the_adr_states(
+        url: String,
+        kind: WebRequestKind,
+        expected: WebDecision,
+    ) {
+        assertEquals(expected, policy.decide(url, kind))
+    }
+
+    @Test
+    fun a_device_code_flow_intercepts_nothing() {
+        val deviceCode = SignInNavigationPolicy(callbackPort = null, bridgeOrigin = BRIDGE)
+
+        assertEquals(block(BlockReason.LOOPBACK), deviceCode.decide("http://localhost:$CALLBACK/cb", NAVIGATION))
+        assertEquals(WebDecision.Load, deviceCode.decide("https://login.example.com/device", NAVIGATION))
+    }
+
+    companion object {
+        private const val CALLBACK = 49152
+        private const val OTHER = 49153
+        private val BRIDGE = WebOrigin("https", "rafiq-server.example.ts.net", 443)
+
+        private fun block(reason: BlockReason) = WebDecision.Block(reason)
+
+        private fun row(
+            url: String,
+            kind: WebRequestKind,
+            expected: WebDecision,
+        ) = Arguments.of(url, kind, expected)
+
+        @JvmStatic
+        @Suppress("LongMethod") // A table; splitting it would hide the pairs of neighbours.
+        fun rows(): List<Arguments> =
+            listOf(
+                // https anywhere, since sign-in chains through identity providers.
+                row("https://login.example.com/authorize?client_id=weather-app", NAVIGATION, WebDecision.Load),
+                row("https://id.example.org/sso", FRAME_NAVIGATION, WebDecision.Load),
+                row("https://cdn.example.net/app.js", SUB_RESOURCE, WebDecision.Load),
+                row("https://login.example.com/", PAGE_REQUEST, WebDecision.Load),
+                // The callback: intercepted as a top-level navigation on exactly its port and a loopback literal.
+                row("http://localhost:$CALLBACK/cb?code=placeholder&state=s", NAVIGATION, WebDecision.Intercept),
+                row("http://127.0.0.1:$CALLBACK/cb?code=placeholder", NAVIGATION, WebDecision.Intercept),
+                row("http://[::1]:$CALLBACK/cb?code=placeholder", NAVIGATION, WebDecision.Intercept),
+                row("HTTP://LOCALHOST:$CALLBACK/cb", NAVIGATION, WebDecision.Intercept),
+                // Attack 24: another loopback port, or the callback as a frame or a sub-resource. Blocked.
+                row("http://localhost:$OTHER/cb", NAVIGATION, block(BlockReason.LOOPBACK)),
+                row("http://127.0.0.1:$OTHER/", NAVIGATION, block(BlockReason.LOOPBACK)),
+                row("http://localhost/cb", NAVIGATION, block(BlockReason.LOOPBACK)),
+                row("http://127.0.0.1:$CALLBACK/cb?code=placeholder", SUB_RESOURCE, block(BlockReason.LOOPBACK)),
+                row("http://127.0.0.1:$CALLBACK/cb?code=placeholder", FRAME_NAVIGATION, block(BlockReason.LOOPBACK)),
+                // A main-frame request the navigation callback did not see, such as a form POST. Not interceptable.
+                row("http://localhost:$CALLBACK/cb", PAGE_REQUEST, block(BlockReason.LOOPBACK)),
+                row("https://localhost:$OTHER/", SUB_RESOURCE, block(BlockReason.LOOPBACK)),
+                row("https://127.0.0.1/", SUB_RESOURCE, block(BlockReason.LOOPBACK)),
+                row("https://[::1]:8443/", SUB_RESOURCE, block(BlockReason.LOOPBACK)),
+                row("https://app.localhost/", SUB_RESOURCE, block(BlockReason.LOOPBACK)),
+                row("http://0.0.0.0:$OTHER/", SUB_RESOURCE, block(BlockReason.LOOPBACK)),
+                row("https://[::ffff:127.0.0.1]/", SUB_RESOURCE, block(BlockReason.LOOPBACK)),
+                // Attack 5 on the phone: IPv4 spellings of loopback are loopback, and never the callback.
+                row("http://2130706433:$CALLBACK/cb", NAVIGATION, block(BlockReason.LOOPBACK)),
+                row("http://0x7f.0.0.1:$CALLBACK/cb", NAVIGATION, block(BlockReason.LOOPBACK)),
+                row("http://127.1:$CALLBACK/cb", NAVIGATION, block(BlockReason.LOOPBACK)),
+                row("http://017700000001:$CALLBACK/cb", NAVIGATION, block(BlockReason.LOOPBACK)),
+                row("https://2130706433/", SUB_RESOURCE, block(BlockReason.LOOPBACK)),
+                // Attack 6: the callback over https is not the callback, it is a loopback probe.
+                row("https://localhost:$CALLBACK/cb", NAVIGATION, block(BlockReason.LOOPBACK)),
+                // Attack 3: names that resolve to loopback are not loopback literals. Cleartext, so blocked.
+                row("http://127.0.0.1.nip.io:$CALLBACK/cb", NAVIGATION, block(BlockReason.CLEARTEXT)),
+                row("http://localtest.me:$CALLBACK/cb", NAVIGATION, block(BlockReason.CLEARTEXT)),
+                row("http://localhost.evil.test:$CALLBACK/cb", NAVIGATION, block(BlockReason.CLEARTEXT)),
+                // Attack 7: a trailing dot is not the callback host.
+                row("http://localhost.:$CALLBACK/cb", NAVIGATION, block(BlockReason.LOOPBACK)),
+                // Attack 4: user info disguises the host. Blocked whichever side holds the loopback name.
+                row("http://localhost@evil.test:$CALLBACK/cb", NAVIGATION, block(BlockReason.USER_INFO)),
+                row("http://evil.test@localhost:$CALLBACK/cb", NAVIGATION, block(BlockReason.USER_INFO)),
+                row("https://user@login.example.com/", NAVIGATION, block(BlockReason.USER_INFO)),
+                // Attack 7: backslash and control characters do not parse.
+                row("http://localhost:$CALLBACK\\@evil.test/cb", NAVIGATION, block(BlockReason.MALFORMED)),
+                row("http://localhost:$CALLBACK/cb\r\nX: y", NAVIGATION, block(BlockReason.MALFORMED)),
+                row("http://local%68ost:$CALLBACK/cb", NAVIGATION, block(BlockReason.MALFORMED)),
+                row("http://localhost:99999/cb", NAVIGATION, block(BlockReason.MALFORMED)),
+                // Plain http to any other host.
+                row("http://login.example.com/authorize", NAVIGATION, block(BlockReason.CLEARTEXT)),
+                row("http://cdn.example.net/app.js", SUB_RESOURCE, block(BlockReason.CLEARTEXT)),
+                row("http://169.254.169.254/latest/meta-data/", NAVIGATION, block(BlockReason.CLEARTEXT)),
+                // Attack 25 and 6: every other scheme.
+                row("intent://scan/#Intent;scheme=zxing;end", NAVIGATION, block(BlockReason.SCHEME)),
+                row("market://details?id=weather-app", NAVIGATION, block(BlockReason.SCHEME)),
+                row("file:///etc/passwd", NAVIGATION, block(BlockReason.SCHEME)),
+                row("content://settings/system", NAVIGATION, block(BlockReason.SCHEME)),
+                row("javascript:alert(1)", NAVIGATION, block(BlockReason.SCHEME)),
+                row("ftp://files.example.com/", NAVIGATION, block(BlockReason.SCHEME)),
+                row("gopher://example.com/", NAVIGATION, block(BlockReason.SCHEME)),
+                row("data:text/html,hello", NAVIGATION, block(BlockReason.SCHEME)),
+                row("about:blank", NAVIGATION, block(BlockReason.SCHEME)),
+                row("about:blank", FRAME_NAVIGATION, WebDecision.Load),
+                // Attack 26: your server's origin, however the page reaches for it.
+                row("https://rafiq-server.example.ts.net/sessions", SUB_RESOURCE, block(BlockReason.BRIDGE_ORIGIN)),
+                row("https://RAFIQ-SERVER.example.ts.net:443/sessions", NAVIGATION, block(BlockReason.BRIDGE_ORIGIN)),
+                row("https://rafiq-server.example.ts.net/", PAGE_REQUEST, block(BlockReason.BRIDGE_ORIGIN)),
+                row("https://rafiq-server.example.ts.net:8443/", SUB_RESOURCE, WebDecision.Load),
+            )
+    }
+}

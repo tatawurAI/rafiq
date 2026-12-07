@@ -8,6 +8,8 @@ import ai.tatawur.rafiq.protocol.api.AuthCallbackRequest
 import ai.tatawur.rafiq.protocol.api.AuthCallbackResponse
 import ai.tatawur.rafiq.protocol.api.AuthRelayErrorCodes
 import ai.tatawur.rafiq.protocol.protocolJson
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 
 /**
@@ -81,16 +83,22 @@ class AuthCallbacks(
         body: ByteArray,
     ): Outcome {
         val step = prepare(authId, body)
-        val outcome =
-            when (step) {
-                is Step.Stop -> step.refused
-                is Step.Go -> send(authId, step.target)
-            }
-        audited(deviceId, authId, step.flow, outcome)
-        return outcome
+        if (step is Step.Stop) {
+            audited(deviceId, authId, step.flow, step.refused)
+            return step.refused
+        }
+        step as Step.Go
+        // From the claim on, nothing may stop halfway: a phone that drops its connection must not leave the flow
+        // used with no outcome. The relay's own timeouts bound how long this runs.
+        return withContext(NonCancellable) {
+            val claimed = flows.claim(authId)
+            val outcome = if (claimed is AuthFlows.Lookup.Found) send(authId, step.target) else refusedFor(claimed)
+            audited(deviceId, authId, step.flow, outcome)
+            outcome
+        }
     }
 
-    /** Where a callback stands after the checks: refused, or claimed and ready to send. */
+    /** Where a callback stands after the checks: refused, or ready to claim and send. */
     private sealed interface Step {
         val flow: AuthFlows.Lookup.Found?
 
@@ -105,7 +113,7 @@ class AuthCallbacks(
         ) : Step
     }
 
-    /** Steps 3 to 6, in order. Each runs only when the one before it passed, and only the last changes the flow. */
+    /** Steps 3 to 5, in order. Each runs only when the one before it passed. None changes the flow. */
     private suspend fun prepare(
         authId: String,
         body: ByteArray,
@@ -115,7 +123,6 @@ class AuthCallbacks(
         val url = urlOf(body)
         val request = url?.let { CallbackUrlPolicy.check(it, flow.callback) }
         val port = request?.let { ports.check(flow.sessionId, flow.callback.port) }
-        val claimed = (port as? PortCheck.Eligible)?.let { flows.claim(authId) }
         return when {
             url == null -> {
                 Step.Stop(flow, invalidBody)
@@ -129,25 +136,35 @@ class AuthCallbacks(
                 Step.Stop(flow, refusedTarget)
             }
 
-            claimed !is AuthFlows.Lookup.Found -> {
-                Step.Stop(flow, refusedFor(claimed ?: AuthFlows.Lookup.Unknown))
-            }
-
             else -> {
-                Step.Go(
-                    claimed,
-                    RelayTarget(port.port.address, claimed.callback.port, hostHeader(claimed.callback), request),
-                )
+                Step.Go(flow, RelayTarget(port.port.address, flow.callback.port, hostHeader(flow.callback), request))
             }
         }
     }
 
-    /** Sends the claimed flow's request and settles the flow by how it went. */
+    /**
+     * Sends the claimed flow's request and settles the flow by how it went. Whatever happens, the flow is settled:
+     * a send that throws closes it as failed.
+     */
     private suspend fun send(
         authId: String,
         target: RelayTarget,
+    ): Outcome {
+        var settled = false
+        try {
+            val outcome = settle(authId, relay.send(target))
+            settled = true
+            return outcome
+        } finally {
+            if (!settled) flows.finished(authId, AuthOutcome.FAILED)
+        }
+    }
+
+    private suspend fun settle(
+        authId: String,
+        result: LoopbackRelay.Result,
     ): Outcome =
-        when (val result = relay.send(target)) {
+        when (result) {
             is LoopbackRelay.Result.Answered -> {
                 val ok = result.status in SUCCESS_OR_REDIRECT
                 flows.finished(authId, if (ok) AuthOutcome.COMPLETED else AuthOutcome.FAILED)

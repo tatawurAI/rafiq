@@ -92,6 +92,7 @@ fun main(args: Array<String>) {
             reserved = { setOf(config.port) },
             reservedExtra = { config.previews.reservedPorts },
         )
+    runBlocking { AuthFlows.endLeftovers(eventLog::openSignIns) { id, payload -> eventLog.append(id, payload) } }
     val signIns = signInFlowsFor(config, eventLog, scope, sessionPorts)
     val claude = readerFor(terminal, eventLog, scope, config.dataDir, connections, devices, hooks, signIns)
     reader.set(claude)

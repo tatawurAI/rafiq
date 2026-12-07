@@ -92,7 +92,7 @@ class DeviceCodeDetectorTest {
     }
 
     @Test
-    fun the_older_aws_portal_device_page_is_recognised() {
+    fun a_portal_on_a_shared_aws_domain_is_named_by_its_host_not_as_aws() {
         val output =
             "If the browser does not open or you wish to use a different device to authorize this request, " +
                 "open the following URL:\n\n" +
@@ -101,7 +101,12 @@ class DeviceCodeDetectorTest {
                 "QRST-UVWX\n"
 
         assertEquals(
-            DeviceCodeSighting("AWS", "https://weather-app.awsapps.com/start/#/device", "QRST-UVWX"),
+            // Anyone can have a name under awsapps.com, so the card must not vouch for the page as AWS.
+            DeviceCodeSighting(
+                "weather-app.awsapps.com",
+                "https://weather-app.awsapps.com/start/#/device",
+                "QRST-UVWX",
+            ),
             DeviceCodeDetector.detect(output),
         )
     }

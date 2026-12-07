@@ -21,8 +21,8 @@ import kotlin.time.TimeSource
  * - It connects to [RelayTarget.address], a literal from `SessionPorts`, with a plain socket built with
  *   [Proxy.NO_PROXY]. No name is resolved, and no JVM proxy setting applies.
  * - It sends `Host`, `User-Agent: rafiq-bridge`, an `Accept` of any type and `Connection: close`, and nothing else.
- * - It reads the status line and stops. No header and no body is read, so a redirect is never followed and the
- *   tool's answer cannot reach your phone.
+ * - It reads the first status line and stops. An interim `1xx` status is no answer. No header and no body is
+ *   read, so a redirect is never followed and the tool's answer cannot reach your phone.
  * - Connecting may take [connectTimeout], and the whole exchange [exchangeTimeout].
  *
  * @param ioDispatcher runs the blocking socket. Tests can pass their own.
@@ -42,7 +42,7 @@ class LoopbackRelay(
         /** Nothing was sent: the connection was refused or did not open in time. */
         data object NotConnected : Result
 
-        /** The request was sent, but no status line came back in time or it was not HTTP. */
+        /** The request was sent, but no final status line came back in time, or it was not HTTP or was 1xx. */
         data object NoAnswer : Result
     }
 
@@ -129,7 +129,9 @@ class LoopbackRelay(
 
     private companion object {
         const val MAX_STATUS_LINE = 1024
-        val STATUS_LINE = Regex("""HTTP/1\.[01] ([1-5][0-9][0-9])(?: .*)?""")
+
+        // 1xx is not an answer: an interim status says nothing about whether the tool took the code.
+        val STATUS_LINE = Regex("""HTTP/1\.[01] ([2-5][0-9][0-9])(?: .*)?""")
     }
 }
 

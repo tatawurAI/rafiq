@@ -34,7 +34,10 @@ import kotlin.time.Duration.Companion.minutes
  * 5. Each flow gets a random id of 128 bits and records its session. Your phone never names the session.
  * 6. A flow expires [DEFAULT_EXPIRY] after it opens. An adapter may ask for less, never more.
  * 7. One flow is open per session, and a new one closes the old as superseded. At most [maxOpen] are open on the
- *    bridge, and more are refused.
+ *    bridge, and more are refused. A flow whose redirect is being sent (used) is never superseded and does not
+ *    count, so its real outcome is the one recorded.
+ * 8. A session opens at most [maxOpensPerMinute] flows in any 60 seconds, so an agent printing sign-ins in a loop
+ *    cannot churn cards or ids. Over the limit nothing opens and one line is logged.
  *
  * Device-code flows follow rules 1 and 5 to 7. A flow moves from open to used (redirect flows only, see [claim])
  * to closed, and every flow that opened is closed exactly once, with one `auth_resolved`.
@@ -61,6 +64,7 @@ class AuthFlows(
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val random: SecureRandom = SecureRandom(),
     private val maxOpen: Int = DEFAULT_MAX_OPEN,
+    private val maxOpensPerMinute: Int = DEFAULT_MAX_OPENS_PER_MINUTE,
 ) {
     private enum class Status { OPEN, USED, CLOSED }
 
@@ -81,6 +85,9 @@ class AuthFlows(
 
     private val lock = Any()
     private val flows = mutableMapOf<String, Flow>()
+
+    // When each session last opened flows, for rule 8. Pruned as entries age out of the window.
+    private val opensBySession = mutableMapOf<String, ArrayDeque<Long>>()
 
     /**
      * True when [port] is the callback port of an open redirect flow of [sessionId]. Live previews never offer such a
@@ -310,20 +317,51 @@ class AuthFlows(
         val opened =
             synchronized(lock) {
                 forgetOld(now)
-                val previous = flows.values.filter { it.sessionId == sessionId && it.status != Status.CLOSED }
-                val openElsewhere = flows.values.count { it.status != Status.CLOSED } - previous.size
-                if (openElsewhere >= maxOpen) return@synchronized null
+                if (!takeOpenSlot(sessionId, now)) return@synchronized Refused.TOO_OFTEN
+                // A used flow is mid-delivery: it neither blocks nor gets replaced, and settles with its own outcome.
+                val previous = flows.values.filter { it.sessionId == sessionId && it.status == Status.OPEN }
+                val openElsewhere = flows.values.count { it.status == Status.OPEN } - previous.size
+                if (openElsewhere >= maxOpen) return@synchronized Refused.BRIDGE_FULL
                 val superseded = previous.map { closeLocked(it, AuthOutcome.SUPERSEDED).second }
                 val flow = Flow(newId(), sessionId, provider, callback, expiresAtMs)
                 flows[flow.id] = flow
                 Opened(flow.id, superseded + required(flow.id, expiresAtMs))
             }
-        if (opened == null) {
-            logger.info("A sign-in in session {} was refused: {} sign-ins are open already.", sessionId, maxOpen)
+        if (opened !is Opened) {
+            if (opened == Refused.TOO_OFTEN) {
+                logger.info(
+                    "A sign-in in session {} was refused: it opened {} in the last minute.",
+                    sessionId,
+                    maxOpensPerMinute,
+                )
+            } else {
+                logger.info("A sign-in in session {} was refused: {} sign-ins are open already.", sessionId, maxOpen)
+            }
             return null
         }
         scheduleExpiry(opened.id, sessionId, expiresAtMs - now)
         return opened
+    }
+
+    private enum class Refused { TOO_OFTEN, BRIDGE_FULL }
+
+    /** Counts an open for [sessionId] at [now] and returns true, or false when it already had its share (rule 8). */
+    private fun takeOpenSlot(
+        sessionId: String,
+        now: Long,
+    ): Boolean {
+        opensBySession.values.forEach { opens ->
+            while (opens.isNotEmpty() &&
+                now - opens.first() >= MINUTE_MS
+            ) {
+                opens.removeFirst()
+            }
+        }
+        opensBySession.values.removeAll { it.isEmpty() }
+        val opens = opensBySession.getOrPut(sessionId) { ArrayDeque() }
+        if (opens.size >= maxOpensPerMinute) return false
+        opens.addLast(now)
+        return true
     }
 
     private fun scheduleExpiry(
@@ -440,6 +478,27 @@ class AuthFlows(
 
         /** The most sign-ins open on the bridge at once (rule 7). */
         const val DEFAULT_MAX_OPEN = 4
+
+        /** The most flows one session opens in any 60 seconds (rule 8). */
+        const val DEFAULT_MAX_OPENS_PER_MINUTE = 6
+
+        private const val MINUTE_MS = 60_000L
+
+        /**
+         * Appends `auth_resolved` with outcome `cancelled` for every sign-in [openInLog] lists, at start-up. Flows
+         * live in memory only, so a card a restart left open could never finish.
+         */
+        suspend fun endLeftovers(
+            openInLog: suspend () -> List<Pair<String, String>>,
+            append: suspend (sessionId: String, payload: EventPayload) -> Unit,
+        ) {
+            for ((sessionId, authId) in openInLog()) {
+                append(
+                    sessionId,
+                    EventPayload.AuthResolved(authId, AuthOutcome.CANCELLED),
+                )
+            }
+        }
 
         /** How many times a claimed flow may fail to connect and go back to open. */
         const val MAX_CONNECT_FAILURES = 3

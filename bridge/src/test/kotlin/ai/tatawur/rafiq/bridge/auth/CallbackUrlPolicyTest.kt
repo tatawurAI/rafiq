@@ -102,6 +102,10 @@ class CallbackUrlPolicyTest {
             "http://localhost:8085/callback?code=c-abc&state=st-124",
             "http://localhost:8085/callback?code=c-abc&state=",
             "http://localhost:8085/callback?code=c-abc&State=st-123",
+            // 10: a second state hidden by escaping its name, which the tool would decode. Any escaped name refuses.
+            "http://localhost:8085/callback?code=c-abc&state=st-123&st%61te=evil",
+            "http://localhost:8085/callback?code=c-abc&%73tate=evil&state=st-123",
+            "http://localhost:8085/callback?c%6fde=c-abc&state=st-123",
         ],
     )
     fun every_attack_url_is_refused(url: String) {
@@ -170,6 +174,8 @@ class CallbackUrlPolicyTest {
             // Two redirect_uri values, two states, none at all.
             "https://accounts.example.com/auth?redirect_uri=http://localhost:8085/a&redirect_uri=http://localhost:9/b",
             "https://accounts.example.com/auth?redirect_uri=http://localhost:8085/a&state=1&state=2",
+            "https://accounts.example.com/auth?redirect_uri=http://localhost:8085/a&state=1&st%61te=2",
+            "https://accounts.example.com/auth?redirect_uri=http://localhost:8085/a&redirect%5Furi=http://evil.test/",
             "https://accounts.example.com/auth?client_id=weather-app",
             // A control character hidden in the encoding.
             "https://accounts.example.com/auth?redirect_uri=http%3A%2F%2Flocalhost%3A8085%2Fcb%0d%0a",

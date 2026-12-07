@@ -1,6 +1,9 @@
 package ai.tatawur.rafiq.bridge.auth
 
+import ai.tatawur.rafiq.bridge.TEST_SESSION
 import ai.tatawur.rafiq.bridge.net.FakeSessionPorts
+import ai.tatawur.rafiq.bridge.seed
+import ai.tatawur.rafiq.bridge.store.EventLog
 import ai.tatawur.rafiq.protocol.AuthKind
 import ai.tatawur.rafiq.protocol.AuthOutcome
 import ai.tatawur.rafiq.protocol.EventPayload
@@ -181,6 +184,61 @@ class AuthFlowsTest {
         }
 
     @Test
+    fun a_flow_being_delivered_is_not_superseded_and_records_its_real_outcome() =
+        runTest {
+            ports.listen("ses_a", CALLBACK_PORT)
+            val flows = flows()
+            val first = assertNotNull(flows.openRedirect("ses_a", "example.com", signInUrl()))
+            assertIs<AuthFlows.Lookup.Found>(flows.claim(first.id))
+
+            // The agent prints another sign-in while the first redirect is in flight.
+            val second = assertNotNull(flows.openRedirect("ses_a", "example.com", signInUrl(state = "other")))
+            flows.finished(first.id, AuthOutcome.COMPLETED)
+
+            assertIs<EventPayload.AuthRequired>(second.events.single())
+            assertEquals(
+                listOf("ses_a" to EventPayload.AuthResolved(first.id, AuthOutcome.COMPLETED)),
+                emitted.toList(),
+            )
+            assertIs<AuthFlows.Lookup.Found>(flows.claim(second.id))
+        }
+
+    @Test
+    fun a_flow_being_delivered_does_not_count_against_the_bridge_limit() =
+        runTest {
+            ports.listen("ses_a", CALLBACK_PORT)
+            val flows = flows(maxOpen = 1)
+            val first = assertNotNull(flows.openRedirect("ses_a", "example.com", signInUrl()))
+            assertIs<AuthFlows.Lookup.Found>(flows.claim(first.id))
+
+            assertNotNull(flows.openDeviceCode("ses_b", "GitHub", GITHUB, "WDJB-MJHT"))
+        }
+
+    @Test
+    fun a_session_opens_at_most_six_flows_a_minute_across_both_kinds() =
+        runTest {
+            ports.listen("ses_a", CALLBACK_PORT)
+            val flows = flows()
+            LogCapture().use { logs ->
+                repeat(3) { assertNotNull(flows.openDeviceCode("ses_a", "GitHub", GITHUB, "WDJB-MJHT")) }
+                repeat(2) { assertNotNull(flows.openRedirect("ses_a", "example.com", signInUrl())) }
+                val sixth = assertNotNull(flows.openRedirect("ses_a", "example.com", signInUrl()))
+
+                assertNull(flows.openDeviceCode("ses_a", "GitHub", GITHUB, "QRST-UVWX"))
+                assertNull(flows.openRedirect("ses_a", "example.com", signInUrl()))
+                assertIs<AuthFlows.Lookup.Found>(flows.inspect(sixth.id), "a refused open supersedes nothing")
+                assertEquals(2, logs.text().count { "in the last minute" in it }, "one line per refusal")
+            }
+            assertNotNull(
+                flows.openDeviceCode("ses_b", "GitHub", GITHUB, "WDJB-MJHT"),
+                "other sessions are not limited",
+            )
+
+            advanceTimeBy(60.seconds)
+            assertNotNull(flows.openDeviceCode("ses_a", "GitHub", GITHUB, "QRST-UVWX"), "the window moves on")
+        }
+
+    @Test
     fun at_most_four_flows_are_open_on_the_bridge() =
         runTest {
             val flows = flows()
@@ -339,6 +397,27 @@ class AuthFlowsTest {
 
             assertTrue("st-secret" !in found.toString())
             assertTrue("st-secret" !in (found as AuthFlows.Lookup.Found).callback.toString())
+        }
+
+    @Test
+    fun a_restart_cancels_every_sign_in_the_log_shows_open() =
+        runBlocking {
+            EventLog.open(null, Dispatchers.IO.limitedParallelism(1)).use { log ->
+                log.seed()
+                val session = TEST_SESSION.id
+                log.append(session, EventPayload.AuthRequired("auth_1", "GitHub", AuthKind.DEVICE_CODE, GITHUB))
+                log.append(session, EventPayload.AuthRequired("auth_2", "example.com", AuthKind.REDIRECT, GITHUB))
+                log.append(session, EventPayload.AuthResolved("auth_1", AuthOutcome.COMPLETED))
+                assertEquals(listOf(session to "auth_2"), log.openSignIns())
+
+                AuthFlows.endLeftovers(log::openSignIns) { id, payload -> log.append(id, payload) }
+
+                assertEquals(
+                    EventPayload.AuthResolved("auth_2", AuthOutcome.CANCELLED),
+                    log.latest(session, 1).single().payload,
+                )
+                assertTrue(log.openSignIns().isEmpty())
+            }
         }
 
     private fun signInUrl(

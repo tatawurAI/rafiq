@@ -42,7 +42,8 @@ It goes through these steps:
    - `RAFIQ_AGENTS=claude-code=claude-agent-acp`, when the adapter is installed.
    - `RAFIQ_DEFAULT_MODES=claude-code=default`, when Claude Code is in the agent list. Sessions you start from your phone ask before edits and commands. Without it, `claude-agent-acp` starts them in a mode that edits files without asking. This question defaults to yes.
    - `RAFIQ_ALLOWED_HOSTS` with your `*.ts.net` name, added to any names already there.
-4. It prints the `tailscale serve --bg 8740` command and offers to run it. On Linux that needs `sudo`, or allow your user once with `sudo tailscale set --operator=$USER`.
+   - `RAFIQ_PREVIEW_SLOTS=8443:18443,10000:18444`, for live previews. Asked only when setup knows your `*.ts.net` name. See [Live previews](#live-previews).
+4. It prints the `tailscale serve --bg 8740` command and offers to run it. On Linux that needs `sudo`, or allow your user once with `sudo tailscale set --operator=$USER`. With preview slots set, it also prints one `tailscale serve` command per slot. It does not run those. Run them yourself.
 5. It prints every setting the bridge will use and where it came from:
 
    ```text
@@ -327,8 +328,41 @@ The bridge writes these lines to its log, which goes to standard output (the sys
 - Terminal open and close, with the device, session, address, duration, bytes each way and number of resizes. Never the keys you type, because people type passwords into panes.
 - Each Chat prompt, with the device, session and a SHA-256 hash of the text. Never the text.
 - Each approval answer, with the device, session, approval and the option you chose.
+- Each preview opened from your phone and each preview entered, with the device, session, preview, port and outcome. Never the ticket, the cookie or the URL.
 
 The log is not the only record. Chat prompts and the agent's replies and tool output are stored in the bridge's event log in `RAFIQ_DATA_DIR`, and cached on your phone, so Chat can show them again.
+
+## Live previews
+
+When a session starts a dev server on your server, your phone gets a card that opens it. The bridge publishes it through a small proxy that only your paired phone can get through. See [Previews](architecture.md#previews) for how it works.
+
+Previews are off until you set slots. A slot is a port `tailscale serve` publishes over HTTPS on your tailnet name, and the loopback port the bridge's proxy for that slot listens on. Each open preview takes one slot, so two slots means two previews at once.
+
+1. Add the slots to `bridge.conf`, or let `rafiq-bridge setup` add them:
+
+   ```text
+   RAFIQ_PREVIEW_SLOTS=8443:18443,10000:18444
+   ```
+
+   Each entry is `public:local`. A public port must not be 443, which the bridge itself uses. Local ports must be 1024 or higher and free. No port may appear twice, or be the bridge's own port.
+2. Publish each slot once. These stay in place across restarts:
+
+   ```sh
+   tailscale serve --bg --https=8443 http://127.0.0.1:18443
+   tailscale serve --bg --https=10000 http://127.0.0.1:18444
+   ```
+
+   The bridge never runs `tailscale` itself, so it never changes a serve setup you wrote.
+3. Restart the bridge.
+
+Preview URLs use your `*.ts.net` name. The bridge takes it from `RAFIQ_ALLOWED_HOSTS` when that lists exactly one `*.ts.net` name. Otherwise set `RAFIQ_PREVIEW_HOST=box.example.ts.net`. The bridge refuses to start with slots and no name to use, and names the setting that is wrong.
+
+Things to know:
+
+- Only ports that the session's own processes listen on, on loopback or all addresses, become previews. A server started in Docker, or one that detaches from the session, does not show up.
+- A dev server that binds to `0.0.0.0` can already be reached from your local network. Previews do not change that.
+- Anyone on your tailnet who reaches a slot port without the cookie gets 403. A revoked phone's next request gets 403, and its open preview sockets close.
+- If a preview opens to an error page, check that the slot's `tailscale serve` command ran, with `tailscale serve status`.
 
 ## If it does not connect
 

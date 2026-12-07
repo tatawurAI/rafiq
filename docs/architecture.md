@@ -50,7 +50,7 @@ The code is Kotlin on both ends, built by one Gradle build. A shared `:protocol`
 | Phone to bridge | WebSocket, JSON events | Streams tokens and events down. Prompts and approvals go up. |
 | Bridge to agents | ACP over stdio | The bridge launches each agent's ACP adapter (for example `claude-agent-acp` or `codex-acp`) as a local process. |
 | Bridge to phone, app closed | UnifiedPush, through a distributor such as ntfy, encrypted with RFC 8291 (see [ADR 0010](adr/0010-push-transport.md)) | "Agent needs you" pings. Tapping one reopens the socket. |
-| Phone to dev servers | HTTP over Tailscale, `tailscale serve` for HTTPS | Live previews of what the agent builds. |
+| Phone to dev servers | HTTPS through fixed `tailscale serve` slots, then the bridge's gated proxy on loopback | Live previews of what the agent builds. See [Previews](#previews). |
 | Admin fallback | SSH | Out-of-band repair when the bridge is down. |
 
 ### Reconnecting
@@ -131,6 +131,7 @@ The health, session, summary, agent, thread, prompt, cancel, approval, event, fi
 | `GET /files/content?session=&path=` | A file of the session's project as UTF-8 text, at most 1 MiB. See [Files and diffs](#files-and-diffs). |
 | `GET /git/diff?session=&scope=&path=` | What changed in the session's project folder, by git: the changed files, the patch, and the untracked files. See [Files and diffs](#files-and-diffs). |
 | `POST /auth/{id}/callback` | Complete a sign-in relay |
+| `POST /previews/{id}/open` | A single-use ticket into a live preview, as `{"url", "expires_at_ms"}`. The URL works once, for 60 seconds, for the calling device only. An unknown id is 404 `unknown_preview`, an ended one 410 `preview_ended`, and more than 10 calls a minute from one device 429 `too_many_attempts` with `Retry-After`. Exists only with `RAFIQ_PREVIEW_SLOTS`. See [Previews](#previews). |
 
 #### Files and diffs
 
@@ -272,7 +273,15 @@ Agents sometimes need you to sign in to a provider. The bridge handles two kinds
 
 ### Previews
 
-The bridge watches for new listening ports under a session's processes. When one appears, it emits a Preview event with the Tailscale URL.
+A preview lets your phone open a dev server that a session started on your server. The decision and its attack list are in [ADR 0015](adr/0015-sign-in-relay-and-live-previews.md).
+
+- **Slots.** `RAFIQ_PREVIEW_SLOTS` lists `public:local` port pairs, for example `8443:18443,10000:18444`. You publish each one once with `tailscale serve --bg --https=8443 http://127.0.0.1:18443`. The bridge never runs `tailscale`. `RAFIQ_PREVIEW_HOST` is the `*.ts.net` name in preview URLs, and defaults to the only `*.ts.net` name in `RAFIQ_ALLOWED_HOSTS`. Without slots there are no previews, no preview events and no open route. The number of slots is the number of previews open at once. A dev server that finds every slot taken gets no card and waits for one to free.
+- **Detection.** For each session with a live process the bridge lists the ports its process tree listens on, every 2 seconds. A port seen in two polls in a row gets a free slot. The slot's proxy starts on `127.0.0.1:<local>`, then the bridge emits `preview_available` with the URL (no ticket), the port and the label `<command> on port <n>`: printable ASCII only, at most 60 characters. Nothing is ever sent to a detected port to see what it is. A port claimed by one session is not offered by another, and the callback port of an open sign-in is never a preview.
+- **Opening.** The app calls `POST /previews/{id}/open` and loads the URL it gets in the preview browser. The proxy checks the ticket at `/__rafiq/enter`, sets the cookie `__Host-rafiq_pv_<public port>` (`Secure; HttpOnly; SameSite=Strict; Path=/`), and redirects to `/`. A ticket is 128 random bits, a cookie 256. The bridge keeps only their SHA-256, accepts a cookie for 12 hours, and never logs either.
+- **The proxy.** Every request must have `Host` equal to the preview's `<host>:<public port>` (421 otherwise), `Sec-Fetch-Site` of `same-origin` or `none`, no `Origin` but the preview's own, and the preview's cookie from a device that is active right now (403 otherwise). With `RAFIQ_TAILSCALE_LOGIN` set, the `Tailscale-User-Login` header must name it too. Then the proxy checks that the port still belongs to the session, at most once a second, and connects to it on loopback with no DNS and no proxy. It sends `Host: localhost:<port>`, rewrites the preview's own `Origin` to `http://localhost:<port>`, and drops the preview cookies, every `Tailscale-*` header and hop-by-hop headers. Each connection carries one request. Only `websocket` upgrades pass, for hot reload. On the way back it rewrites a `Location` on the dev port of `localhost` to the preview's origin, drops a `Set-Cookie` named `__Host-rafiq_*`, removes `Domain` from other cookies, and never follows a redirect. Limits: 32 upstream connections per preview, 16 KiB of request headers, 60 seconds to an answer, 5 minutes idle on a WebSocket or a streamed body.
+- **Ending.** A preview ends, with `preview_ended`, when its port is gone for two polls, its session has no live process, the proxy finds the port owned by another process (that request gets 502), or the bridge stops. Its listener, sockets, tickets and cookies go with it. At start the bridge ends every preview its log still shows open.
+- **Revoking.** Each proxied connection is registered under its device, so revoking the device closes its preview sockets, and its next request gets 403.
+- **Audit.** Each open and each ticket swapped for a cookie is a `Preview:` audit line with the device, session, preview, port and outcome. Never a ticket, a cookie or a URL.
 
 ### Storage and security
 

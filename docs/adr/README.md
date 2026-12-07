@@ -33,3 +33,4 @@ Each file here records one decision that shapes Rafiq: what prompted it, what we
 | [0012](0012-https-through-tailscale-serve.md) | HTTPS through tailscale serve, with a per-device token | Accepted |
 | [0013](0013-agents-in-tmux.md) | Agents in tmux | Proposed |
 | [0014](0014-a-bridge-config-file-and-first-run-setup.md) | A bridge config file and first-run setup | Accepted |
+| [0015](0015-sign-in-relay-and-live-previews.md) | Sign-in relay and live previews | Proposed |

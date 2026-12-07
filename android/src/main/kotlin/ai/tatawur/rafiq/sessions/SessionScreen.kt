@@ -91,6 +91,8 @@ import kotlinx.coroutines.launch
  * setup through [onOpenHooks].
  *
  * @param approvals the optional biometric check before answering an approval, or null for none.
+ * @param landAtLatest true once, after you unfolded the phone onto this session, until Chat has scrolled to the
+ *   latest event and called [onLandedAtLatest].
  */
 @Composable
 fun SessionRoute(
@@ -101,6 +103,8 @@ fun SessionRoute(
     terminal: TerminalAccess? = null,
     approvals: ApprovalGate? = null,
     onOpenHooks: () -> Unit = {},
+    landAtLatest: Boolean = false,
+    onLandedAtLatest: () -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val dictation = rememberDictation(viewModel::appendDictation)
@@ -129,8 +133,9 @@ fun SessionRoute(
             )
         }
     val hinge = LocalHinge.current
+    val landing = Landing(landAtLatest, onLandedAtLatest)
     if (terminal == null) {
-        SessionScreen(state, actions, dictation, modifier, hinge = hinge)
+        SessionScreen(state, actions, dictation, modifier, hinge = hinge, landing = landing)
         return
     }
     SessionOrTerminal(terminal, state, actions) { viewActions, showTerminal ->
@@ -139,7 +144,7 @@ fun SessionRoute(
                 SessionHeader(state, viewActions, window?.let { windowLabel(it) }, onPick)
             }
         } else {
-            SessionScreen(state, viewActions, dictation, modifier, hinge = hinge)
+            SessionScreen(state, viewActions, dictation, modifier, hinge = hinge, landing = landing)
         }
     }
 }
@@ -192,6 +197,17 @@ private fun SessionOrTerminal(
 }
 
 /**
+ * A one-time request to show a session's latest event.
+ *
+ * @property atLatest true while the request waits. [onLanded] says the timeline took it.
+ */
+@Immutable
+data class Landing(
+    val atLatest: Boolean = false,
+    val onLanded: () -> Unit = {},
+)
+
+/**
  * One session: a header, the thread tabs, the selected thread's timeline, then the pinned approval
  * and the composer.
  *
@@ -206,6 +222,7 @@ private fun SessionOrTerminal(
  * keyboard.
  *
  * @param hinge where the half-folded hinge crosses the window, or null to keep one column.
+ * @param landing a one-time request to show the latest event, after you unfolded the phone onto this session.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -215,9 +232,17 @@ fun SessionScreen(
     dictation: DictationControl?,
     modifier: Modifier = Modifier,
     hinge: Hinge? = null,
+    landing: Landing = Landing(),
 ) {
     // Held above the split: folding moves the timeline between panes, and it keeps its place.
     val scroll = rememberTimelineScroll(state.selectedThread?.id)
+    // The same step as "Jump to latest": the list follows new events from here on.
+    LaunchedEffect(landing.atLatest, scroll) {
+        if (landing.atLatest) {
+            scroll.jumpedToLatest()
+            landing.onLanded()
+        }
+    }
     val screenActions = remember(actions, scroll) { actions.scrollingOnSend(scroll) }
     // The bottom pane drops the pinned approval while you type, so the timeline's card then keeps
     // its own buttons.

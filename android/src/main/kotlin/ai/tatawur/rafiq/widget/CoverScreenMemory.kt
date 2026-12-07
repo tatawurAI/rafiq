@@ -1,5 +1,6 @@
 package ai.tatawur.rafiq.widget
 
+import ai.tatawur.rafiq.ui.fold.mainScreenOffProbe
 import android.content.Context
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
@@ -24,11 +25,18 @@ private val Context.coverScreenStore by preferencesDataStore(
  * the process. Unfolding the phone opens it (issue #20).
  *
  * It holds a session id and a time only, never a title or text, because it is written while the phone may be
- * locked. The widget writes it after each unlocked render (the top card) and when you act on a card (that
- * card, which stays the answer while the cover screen still shows it). See [CoverShown.afterRender].
+ * locked. The widget writes it when an unlocked render changes the top card and when you act on a card (that
+ * card, which stays the answer for a while as the cover screen still shows it). See [CoverShown.afterRender].
+ *
+ * Both are written only while the main screen is off. The widget also redraws while the phone is open, after a
+ * push, an unlock or the app going to the background, and nobody sees the cover screen then. Recording those
+ * would make an unfold hours after you last looked at the cover screen look fresh.
+ *
+ * @param mainScreenOff true while the phone's main screen is off, as when a Z Flip is closed.
  */
 class CoverScreenMemory(
     context: Context,
+    private val mainScreenOff: () -> Boolean = mainScreenOffProbe(context),
 ) {
     private val store = context.applicationContext.coverScreenStore
 
@@ -62,6 +70,7 @@ class CoverScreenMemory(
         writeTimeOnly: Boolean,
         next: (CoverShown?) -> CoverShown?,
     ) {
+        if (!mainScreenOff()) return
         store.edit { prefs ->
             val previous = read(prefs)
             val shown = next(previous)

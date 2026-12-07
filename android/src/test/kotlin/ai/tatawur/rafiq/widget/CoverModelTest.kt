@@ -258,8 +258,24 @@ class CoverModelTest {
         val locked = CoverShown.afterRender(gone, CoverModel.of(items, locked = true, paired = true), 50)
 
         assertEquals(CoverShown("weather-app", 10, tapped = false), rendered)
-        assertEquals(CoverShown("docs-site", 30, tapped = true), again)
+        assertEquals(CoverShown("docs-site", 20, tapped = true), again, "the tap keeps its own time")
         assertEquals(CoverShown("weather-app", 40, tapped = false), gone)
         assertEquals(gone, locked, "a locked cover screen showed no session")
+    }
+
+    @Test
+    fun a_tapped_card_stops_being_the_answer_once_the_tap_is_older_than_the_hold() {
+        val items = listOf(item("weather-app", AgentState.WAITING_ON_YOU, 2), item("docs-site", AgentState.DONE, 1))
+        val view = CoverModel.of(items, locked = false, paired = true)
+        val tapped = CoverShown.afterTap(CoverAction.Voice("docs-site"), nowMs = 1_000)
+        val held = CoverShown.afterRender(tapped, view, nowMs = 1_000 + CoverShown.TAP_HOLDS_FOR_MS)
+
+        // Each redraw returns the tap unchanged, so its age keeps growing however often the widget redraws.
+        val later = (1..100).fold(held) { shown, n -> CoverShown.afterRender(shown, view, nowMs = held!!.atMs + n) }
+        val expired = CoverShown.afterRender(later, view, nowMs = 1_000 + CoverShown.TAP_HOLDS_FOR_MS + 1)
+
+        assertEquals(tapped, held)
+        assertEquals(tapped, later)
+        assertEquals(CoverShown("weather-app", 1_000 + CoverShown.TAP_HOLDS_FOR_MS + 1, tapped = false), expired)
     }
 }

@@ -7,10 +7,14 @@ import ai.tatawur.rafiq.push.OpenSessionIntent
 import ai.tatawur.rafiq.push.PushSettingsRoute
 import ai.tatawur.rafiq.settings.SettingsRoute
 import ai.tatawur.rafiq.terminal.MultiTouchGate
+import ai.tatawur.rafiq.ui.fold.CoverReturn
+import ai.tatawur.rafiq.ui.fold.CoverReturns
+import ai.tatawur.rafiq.ui.fold.CoverSightings
 import ai.tatawur.rafiq.ui.fold.LocalHinge
 import ai.tatawur.rafiq.ui.fold.rememberHinge
 import ai.tatawur.rafiq.ui.navigation.RafiqNavHost
 import ai.tatawur.rafiq.ui.theme.RafiqTheme
+import ai.tatawur.rafiq.widget.CoverScreen
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
@@ -26,13 +30,19 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
 
 /** The app's single activity. It hosts the Compose UI and draws behind the system bars. */
 class MainActivity : ComponentActivity() {
     // A rafiq://pair link from a QR code scanned in another app, or a tapped link (ADR 0014).
     private val pairingLinks by lazy { PairingLinkInbox((application as RafiqApplication).container.pairing) }
+
+    // Unfold continuity (issue #20): each time the activity starts, the session the cover screen showed.
+    private val coverReturns = CoverReturns()
 
     // Terminal takes one finger at a time, so the emulator's pinch zoom never starts.
     override fun dispatchTouchEvent(event: MotionEvent): Boolean =
@@ -52,6 +62,7 @@ class MainActivity : ComponentActivity() {
         OpenSessionIntent.sessionOf(intent)?.let(container.push::open)
         // Only a fresh launch: a recreated activity must not pair again with the link it was first opened with.
         if (savedInstanceState == null) pairingLinks.accept(intent, this)
+        watchCoverReturns()
         setContent {
             // Folding is handled as a configuration change (see the manifest), so the hinge updates
             // in place and the screens keep their scroll position.
@@ -86,10 +97,44 @@ class MainActivity : ComponentActivity() {
                             openRequest = container.push.openRequest,
                             onOpened = container.push::opened,
                             onSessionShown = container.push::sessionShown,
+                            coverReturn = coverReturns.pending,
+                            onCoverReturnHandled = ::coverReturnHandled,
                         )
                     }
                 }
             }
+        }
+    }
+
+    // Started is when the main screen shows the app again, as after unfolding. On a Z Flip the activity stops
+    // when the phone closes, because the main screen turns off. The memory is read after the unlock, and the
+    // widget's redraw on that unlock does not change it, because the main screen is on by then.
+    private fun watchCoverReturns() {
+        val cover = CoverScreen.of(this)
+        val memory = cover.memory
+        val sightings = CoverSightings.of(this)
+        // In the push scope, which lives as long as the process, so it keeps watching while the phone is closed.
+        sightings.start(cover.shown, (application as RafiqApplication).container.push.scope)
+        lifecycle.addObserver(
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_STOP) coverReturns.left(System.currentTimeMillis())
+            },
+        )
+        lifecycleScope.launch {
+            // Cancelled on stop, so a slow read never reports a return after the app left again.
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                coverReturns.returned(memory.current(), sightings.lastAtMs)
+            }
+        }
+    }
+
+    private fun coverReturnHandled(
+        handled: CoverReturn,
+        openedSessionId: String?,
+    ) {
+        coverReturns.handled(handled)
+        if (openedSessionId != null) {
+            lifecycleScope.launch { CoverScreen.of(this@MainActivity).memory.handedOff(openedSessionId) }
         }
     }
 

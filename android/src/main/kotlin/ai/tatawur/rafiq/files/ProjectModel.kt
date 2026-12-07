@@ -121,7 +121,9 @@ class ProjectModel(
                 val result = files.listing(sessionId, path)
                 val listing =
                     if (result is CommandResult.Ok) {
-                        Loadable.Ready(FolderPage(result.value.entries, result.value.nextCursor, result.value.truncated))
+                        Loadable.Ready(
+                            FolderPage(result.value.entries, result.value.nextCursor, result.value.truncated),
+                        )
                     } else {
                         failed(result)
                     }
@@ -134,9 +136,9 @@ class ProjectModel(
     /** Fetches the folder's next page and adds it to the list. Does nothing while one is on its way. */
     fun loadMore() {
         val folder = mutableState.value.folder
-        val page = (folder.listing as? Loadable.Ready)?.value ?: return
-        val cursor = page.nextCursor ?: return
-        if (page.more == MorePage.Loading) return
+        val page = (folder.listing as? Loadable.Ready)?.value
+        val cursor = page?.nextCursor
+        if (cursor == null || page.more == MorePage.Loading) return
         setMore(folder.path, MorePage.Loading)
         folderJob =
             scope.launch {
@@ -150,7 +152,8 @@ class ProjectModel(
                     if (state.folder.path != folder.path || current == null) return@update state
                     val next =
                         current.copy(
-                            entries = current.entries + result.value.entries,
+                            // The folder can change between pages. An entry seen twice would break the list's keys.
+                            entries = (current.entries + result.value.entries).distinctBy { it.name },
                             nextCursor = result.value.nextCursor,
                             truncated = result.value.truncated,
                             more = MorePage.Idle,
@@ -213,10 +216,12 @@ class ProjectModel(
                 }
             }
 
-            is Viewer.File -> openFile(viewer.path)
-            null -> {
-                Unit
+            is Viewer.File -> {
+                openFile(viewer.path)
             }
+
+            // Nothing is open, so there is nothing to ask for.
+            null -> {}
         }
     }
 

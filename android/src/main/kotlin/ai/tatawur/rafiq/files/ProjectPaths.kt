@@ -3,28 +3,6 @@ package ai.tatawur.rafiq.files
 import ai.tatawur.rafiq.protocol.ToolCallKind
 import ai.tatawur.rafiq.protocol.api.DiffFile
 
-/**
- * One step of the breadcrumb trail above a folder listing.
- *
- * @property name the folder's name, or empty for the project folder, which the screen names itself.
- * @property path the folder, relative to the project folder. Empty for the project folder.
- */
-data class Crumb(
-    val name: String,
-    val path: String,
-)
-
-/** The trail from the project folder down to [path], the project folder first. */
-fun crumbsOf(path: String): List<Crumb> {
-    val parts = path.split('/').filter(String::isNotEmpty)
-    val crumbs = ArrayList<Crumb>(parts.size + 1)
-    crumbs += Crumb("", "")
-    parts.forEachIndexed { index, name ->
-        crumbs += Crumb(name, parts.subList(0, index + 1).joinToString("/"))
-    }
-    return crumbs
-}
-
 /** The path of [name] inside the folder at [folder]. */
 fun childPath(
     folder: String,
@@ -49,13 +27,12 @@ fun nameOf(path: String): String = path.substringAfterLast('/')
 fun matchChangedFile(
     path: String,
     changed: List<DiffFile>,
-): DiffFile? {
-    changed.firstOrNull { it.path == path || it.oldPath == path }?.let { return it }
-    if (!path.startsWith("/")) return null
-    return changed
-        .filter { path.endsWith("/" + it.path) }
-        .maxByOrNull { it.path.length }
-}
+): DiffFile? =
+    changed.firstOrNull { it.path == path || it.oldPath == path }
+        ?: changed
+            .takeIf { path.startsWith("/") }
+            ?.filter { path.endsWith("/" + it.path) }
+            ?.maxByOrNull { it.path.length }
 
 /**
  * The file an edit tool card names, from its one-line summary, or null when the summary names none.

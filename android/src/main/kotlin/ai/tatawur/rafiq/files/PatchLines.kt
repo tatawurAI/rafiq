@@ -58,8 +58,7 @@ fun parsePatch(patch: String): List<PatchLine> {
             }
 
             line.startsWith("@@") -> {
-                val start = HunkCursor.parse(line)
-                hunk = start
+                hunk = HunkCursor.parse(line)
                 out += PatchLine(PatchLineKind.HUNK, line)
             }
 
@@ -115,18 +114,22 @@ private class HunkCursor(
     }
 
     companion object {
+        private const val OLD_START = 1
+        private const val OLD_COUNT = 2
+        private const val NEW_START = 3
+        private const val NEW_COUNT = 4
         private val HEADER = Regex("""^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@""")
 
         /** The cursor for a hunk's `@@` line, or a closed one when the line does not parse. */
         fun parse(line: String): HunkCursor {
             val match = HEADER.find(line) ?: return HunkCursor(0, 0, 0, 0)
-            val (oldStart, oldCount, newStart, newCount) = match.destructured
+            val groups = match.groupValues
             // A count left out means one line.
             return HunkCursor(
-                old = oldStart.toInt(),
-                new = newStart.toInt(),
-                oldLeft = oldCount.ifEmpty { "1" }.toInt(),
-                newLeft = newCount.ifEmpty { "1" }.toInt(),
+                old = groups[OLD_START].toInt(),
+                new = groups[NEW_START].toInt(),
+                oldLeft = groups[OLD_COUNT].ifEmpty { "1" }.toInt(),
+                newLeft = groups[NEW_COUNT].ifEmpty { "1" }.toInt(),
             )
         }
     }

@@ -108,7 +108,8 @@ class ProjectModelTest {
         runTest {
             val files = FakeFiles()
             files.diffs[DiffScope.HEAD to null] = CommandResult.Ok(GitDiff(DiffScope.HEAD, listOf(units)))
-            files.diffs[DiffScope.HEAD to "src/Units.kt"] = CommandResult.Ok(GitDiff(DiffScope.HEAD, patch = unitsPatch))
+            files.diffs[DiffScope.HEAD to "src/Units.kt"] =
+                CommandResult.Ok(GitDiff(DiffScope.HEAD, patch = unitsPatch))
 
             val model = model(files, changedPath = "/srv/weather-app/src/Units.kt")
 
@@ -172,7 +173,8 @@ class ProjectModelTest {
         runTest {
             val files = FakeFiles()
             files.diffs[DiffScope.HEAD to null] = CommandResult.Ok(GitDiff(DiffScope.HEAD, listOf(units)))
-            files.diffs[DiffScope.HEAD to "src/Units.kt"] = CommandResult.Ok(GitDiff(DiffScope.HEAD, patch = unitsPatch))
+            files.diffs[DiffScope.HEAD to "src/Units.kt"] =
+                CommandResult.Ok(GitDiff(DiffScope.HEAD, patch = unitsPatch))
             files.diffs[DiffScope.STAGED to null] = CommandResult.Ok(GitDiff(DiffScope.STAGED))
             val model = model(files)
             model.openChange(units)
@@ -201,6 +203,22 @@ class ProjectModelTest {
             assertEquals(listOf(a, b), page.entries)
             assertNull(page.nextCursor)
             assertEquals(1, files.asked.count { it.endsWith(" c1") })
+        }
+
+    @Test
+    fun an_entry_a_later_page_repeats_is_listed_once() =
+        runTest {
+            val files = FakeFiles()
+            val a = FileEntry("a.kt", FileKind.FILE, 1)
+            val b = FileEntry("b.kt", FileKind.FILE, 1)
+            files.listings["" to null] = CommandResult.Ok(FileListing("", listOf(a), nextCursor = "c1"))
+            files.listings["" to "c1"] = CommandResult.Ok(FileListing("", listOf(a, b)))
+            val model = model(files)
+
+            model.loadMore()
+
+            val page = assertIs<Loadable.Ready<FolderPage>>(model.state.value.folder.listing).value
+            assertEquals(listOf(a, b), page.entries)
         }
 
     @Test

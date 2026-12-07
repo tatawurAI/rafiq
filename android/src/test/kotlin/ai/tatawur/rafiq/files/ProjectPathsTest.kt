@@ -30,7 +30,10 @@ class ProjectPathsTest {
 
     @Test
     fun an_edit_card_names_its_file_and_other_cards_name_none() {
-        assertEquals("/srv/weather-app/src/Units.kt", editTarget(ToolCallKind.EDIT, "Edit: /srv/weather-app/src/Units.kt"))
+        assertEquals(
+            "/srv/weather-app/src/Units.kt",
+            editTarget(ToolCallKind.EDIT, "Edit: /srv/weather-app/src/Units.kt"),
+        )
         assertEquals("src/UnitsTest.kt", editTarget(ToolCallKind.EDIT, "[test-writer] Write: src/UnitsTest.kt"))
         assertEquals("src/forecast/Units.kt", editTarget(ToolCallKind.EDIT, "src/forecast/Units.kt +48"))
         assertEquals("README.md", editTarget(ToolCallKind.EDIT, "Edit `README.md`"))

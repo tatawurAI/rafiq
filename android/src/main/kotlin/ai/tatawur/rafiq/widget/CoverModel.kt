@@ -404,3 +404,50 @@ data class CoverShown(
         ): CoverShown? = action.session?.let { CoverShown(it, nowMs, tapped = true) }
     }
 }
+
+/**
+ * When the widget next checks the lock while it shows cards. A check redraws the widget for the current lock
+ * state, so cards left on a phone that locked while the app was stopped go away. Checks wake the phone, and
+ * Android caps how often an app may do that while idle, so a quiet cover screen is checked less often.
+ */
+sealed interface Recheck {
+    /** Check again in [delayMs]. */
+    data class Arm(
+        val delayMs: Long,
+    ) : Recheck
+
+    /** Leave the check already set as it is. */
+    data object Keep : Recheck
+
+    /** No cards show, so no check is needed. */
+    data object Cancel : Recheck
+
+    companion object {
+        /** After a render that changed what the widget draws. */
+        const val SOON_MS = 20_000L
+
+        /** After a check that found the same cards still showing. */
+        const val CALM_MS = 60_000L
+
+        /**
+         * What to do with the check after a render that drew [next] where [previous] was drawn before.
+         *
+         * @param fromRecheck true when the check itself caused this render.
+         */
+        fun after(
+            previous: CoverView,
+            next: CoverView,
+            fromRecheck: Boolean,
+        ): Recheck =
+            when {
+                next !is CoverView.Cards -> Cancel
+
+                next != previous -> Arm(SOON_MS)
+
+                fromRecheck -> Arm(CALM_MS)
+
+                // An unchanged render from anything else, such as the widget host asking, keeps the check set.
+                else -> Keep
+            }
+    }
+}

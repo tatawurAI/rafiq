@@ -181,6 +181,7 @@ What is expected so far, from the issue and from [architecture.md](../architectu
 | W-3 | On the card of a session waiting on you, tap Approve, then Deny on another. | The answer is sent. With the approval lock on, a fingerprint check comes first. To be confirmed when #18 lands. | [ ] pass [ ] fail [ ] not built |
 | W-4 | Use a quick reply, then a voice reply, from a card. | The reply reaches the agent. | [ ] pass [ ] fail [ ] not built |
 | W-5 | Fold and unfold with the widget showing. | To be written when #18 lands. | [ ] pass [ ] fail [ ] not built |
+| W-6 | Fold the phone so only the cover screen is on, unlock it from the cover screen, and look at the widget. | The cards show. If the widget still says "Unlock to see your sessions" or "An agent needs you", the phone reports its screen as off while only the cover screen is on, and the widget will never show cards there. | [ ] pass [ ] fail [ ] not built |
 
 ## 8. Unfold continuity (issue 20)
 

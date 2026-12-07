@@ -44,8 +44,9 @@ import java.util.concurrent.ConcurrentHashMap
  *   A screen that is off counts as locked, so a push in the delay before the phone locks draws nothing.
  * - While the process lives, screen off redraws the widget locked at once, and unlocking redraws the cards
  *   ([start]).
- * - While cards show, an alarm redraws the widget every [RECHECK_AFTER_MS] for the current lock state. It may
- *   wake the phone, and Android starts the process for it if it stopped meanwhile.
+ * - While cards show, an alarm redraws the widget for the current lock state: 20 seconds after the cards
+ *   change, then every minute while they stay the same (see [Recheck]). It may wake the phone, and Android
+ *   starts the process for it if it stopped meanwhile. A locked render cancels it.
  *
  * What is left is in SECURITY.md: stale cards can show briefly after the phone locks, if Android stopped the
  * process while they showed.
@@ -118,17 +119,24 @@ class CoverScreen private constructor(
      * newest list and redraws again. A slow server never holds up the first redraw. Does nothing when no cover
      * widget is placed.
      */
-    suspend fun refresh(fetch: Boolean) {
+    suspend fun refresh(
+        fetch: Boolean,
+        fromRecheck: Boolean = false,
+    ) {
         if (!hasWidgets(appContext)) return
-        redraw()
+        redraw(fromRecheck)
         if (fetch) {
             fetchLatest()
             redraw()
         }
     }
 
-    /** Works out [shown] from the screen, the lock, the pairing and the sessions. The widget calls it first. */
-    suspend fun recompute() {
+    /**
+     * Works out [shown] from the screen, the lock, the pairing and the sessions. The widget calls it first.
+     *
+     * @param fromRecheck true when the lock check's alarm asked for this render.
+     */
+    suspend fun recompute(fromRecheck: Boolean = false) {
         rendering.withLock {
             val screenOff = power?.isInteractive != true
             val locked = screenOff || keyguard == null || keyguard.isKeyguardLocked || keyguard.isDeviceLocked
@@ -139,8 +147,9 @@ class CoverScreen private constructor(
             notes.values.removeAll { (_, atMs) -> nowMs - atMs > NOTE_FOR_MS }
             val current = notes.mapValues { (_, note) -> note.first }
             val next = CoverModel.of(items(paired), locked = locked, paired = paired, notes = current, ids = ids)
+            val recheck = Recheck.after(view.value, next, fromRecheck)
             view.value = next
-            if (next is CoverView.Cards) scheduleRecheck(appContext)
+            recheck(appContext, recheck)
             bestEffort { memory.rendered(next, nowMs) }
         }
     }
@@ -181,8 +190,8 @@ class CoverScreen private constructor(
         if (note == null) notes.remove(sessionId) else notes[sessionId] = note to System.currentTimeMillis()
     }
 
-    private suspend fun redraw() {
-        recompute()
+    private suspend fun redraw(fromRecheck: Boolean = false) {
+        recompute(fromRecheck)
         bestEffort { CoverWidget().updateAll(appContext) }
     }
 
@@ -202,9 +211,6 @@ class CoverScreen private constructor(
         withContext(Dispatchers.Main) { (appContext as RafiqApplication).container }
 
     companion object {
-        /** How long a render with cards stands before the widget checks the lock again. */
-        const val RECHECK_AFTER_MS = 20_000L
-
         // Long enough to read on the cover screen; after that the card shows what your server says.
         private const val NOTE_FOR_MS = 60_000L
         private const val FETCH_BUDGET_MS = 4_000L
@@ -240,20 +246,35 @@ private fun hasWidgets(context: Context): Boolean =
         .getAppWidgetIds(ComponentName(context, CoverWidgetReceiver::class.java))
         .isNotEmpty()
 
-private fun scheduleRecheck(context: Context) {
+private fun recheck(
+    context: Context,
+    recheck: Recheck,
+) {
     val alarms = context.getSystemService(AlarmManager::class.java) ?: return
-    val recheck =
+    val pending =
         PendingIntent.getBroadcast(
             context,
             0,
             Intent(context, CoverRecheckReceiver::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-    // A wake-up alarm that also runs in Doze, so a phone that locked with cards on the cover screen redraws soon
-    // even asleep. Inexact, so it needs no exact-alarm permission. It is set again only while cards show.
-    alarms.setAndAllowWhileIdle(
-        AlarmManager.RTC_WAKEUP,
-        System.currentTimeMillis() + CoverScreen.RECHECK_AFTER_MS,
-        recheck,
-    )
+    when (recheck) {
+        // A wake-up alarm that also runs in Doze, so a phone that locked with cards on the cover screen redraws
+        // soon even asleep. Inexact, so it needs no exact-alarm permission. Setting it again replaces the last one.
+        is Recheck.Arm -> {
+            alarms.setAndAllowWhileIdle(
+                AlarmManager.RTC_WAKEUP,
+                System.currentTimeMillis() + recheck.delayMs,
+                pending,
+            )
+        }
+
+        Recheck.Cancel -> {
+            alarms.cancel(pending)
+        }
+
+        Recheck.Keep -> {
+            Unit
+        }
+    }
 }

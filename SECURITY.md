@@ -47,6 +47,8 @@ An agent in tmux runs as the same OS user as the bridge. Its hooks reach the bri
 
 The approval lock has a known limit. Someone who knows your phone's PIN can add their own fingerprint, which turns the lock off. The app then says so in the session list and in Settings until you dismiss it. Keep your PIN private.
 
+The sign-in relay and live previews have known limits. Your server decides whether a port belongs to a session by listing listening sockets with `lsof` on macOS or `ss` on Linux. On macOS, `lsof` run as your user cannot see sockets of other users, so a service of another user on the same port can be missed. The agent could reach such a service directly anyway. There is also a short window between that check and the connection, in which a freed port could be taken by another process. While a preview browser is open, dev servers on different preview slots share one cookie jar on your phone, because cookies ignore ports. The jar is wiped when the browser opens and when it closes.
+
 The cover-screen widget has a known limit. It draws session titles and text only while your phone is unlocked, and redraws itself locked when the screen goes off. If Android stopped the app while those cards showed, they can stay on the locked cover screen until the widget checks again. It checks 20 seconds after the cards change and then once a minute while they stay the same, and Android can delay a check while the phone is idle.
 
 M3 and M5 are [milestones](https://github.com/tatawurAI/rafiq/milestones). Agent credentials stay on your server, and the phone never holds them.

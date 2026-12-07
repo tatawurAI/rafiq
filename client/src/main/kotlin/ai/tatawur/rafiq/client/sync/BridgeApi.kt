@@ -5,6 +5,8 @@ import ai.tatawur.rafiq.protocol.Session
 import ai.tatawur.rafiq.protocol.api.AgentInfo
 import ai.tatawur.rafiq.protocol.api.ApiError
 import ai.tatawur.rafiq.protocol.api.ApprovalAnswer
+import ai.tatawur.rafiq.protocol.api.AuthCallbackRequest
+import ai.tatawur.rafiq.protocol.api.AuthCallbackResponse
 import ai.tatawur.rafiq.protocol.api.CreateSessionRequest
 import ai.tatawur.rafiq.protocol.api.DiffScope
 import ai.tatawur.rafiq.protocol.api.FileContent
@@ -12,6 +14,7 @@ import ai.tatawur.rafiq.protocol.api.FileListing
 import ai.tatawur.rafiq.protocol.api.GitDiff
 import ai.tatawur.rafiq.protocol.api.HookSetupPreview
 import ai.tatawur.rafiq.protocol.api.HookSetupRequest
+import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
 import ai.tatawur.rafiq.protocol.api.ProjectFolderListing
 import ai.tatawur.rafiq.protocol.api.ProjectsOverview
 import ai.tatawur.rafiq.protocol.api.PromptRequest
@@ -216,6 +219,31 @@ class BridgeApi(
             "/approvals/${segment(approvalId)}",
             protocolJson.encodeToString(ApprovalAnswer.serializer(), ApprovalAnswer(optionId)),
         )
+
+    /**
+     * `POST /auth/{id}/callback`: hands the final localhost redirect [url] of sign-in [authId] to the bridge, which
+     * sends it to the tool waiting on your server. An unknown sign-in comes back as [CommandResult.NotFound], and the
+     * other refusals as [CommandResult.Failed] with one of the
+     * [ai.tatawur.rafiq.protocol.api.AuthRelayErrorCodes].
+     */
+    suspend fun postAuthCallback(
+        authId: String,
+        url: String,
+    ): CommandResult<AuthCallbackResponse> =
+        call(
+            HttpMethod.POST,
+            "/auth/${segment(authId)}/callback",
+            protocolJson.encodeToString(AuthCallbackRequest.serializer(), AuthCallbackRequest(url)),
+            AuthCallbackResponse.serializer(),
+        )
+
+    /**
+     * `POST /previews/{id}/open`: a one-time address that lets this phone into preview [previewId]. An unknown
+     * preview comes back as [CommandResult.NotFound], and one that ended as [CommandResult.Failed] with
+     * [ai.tatawur.rafiq.protocol.api.PreviewErrorCodes.PREVIEW_ENDED].
+     */
+    suspend fun openPreview(previewId: String): CommandResult<PreviewOpenResponse> =
+        call(HttpMethod.POST, "/previews/${segment(previewId)}/open", "{}", PreviewOpenResponse.serializer())
 
     private suspend fun command(
         path: String,

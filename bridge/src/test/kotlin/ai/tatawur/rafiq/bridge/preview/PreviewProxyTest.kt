@@ -439,6 +439,47 @@ class PreviewProxyTest {
         assertFalse(rig.previews.toString().contains(cookie))
     }
 
+    private fun enterWith(
+        preview: Preview,
+        query: String,
+    ) = send(preview, browserRequest("/__rafiq/enter$query", headers = listOf("Sec-Fetch-Site" to "none"))).status
+
+    private fun refusalAudits() = rig.logs.filter { "Preview:" in it && "outcome=entered" !in it }
+
+    @Test
+    fun a_refused_ticket_is_audited_by_its_reason_and_never_by_its_value() {
+        val preview = rig.openPreview()
+        val spent = rig.ticketPath(preview).substringAfter("ticket=")
+        assertEquals(303, enterWith(preview, "?ticket=$spent"))
+        val late = rig.ticketPath(preview).substringAfter("ticket=")
+
+        assertEquals(403, enterWith(preview, "?ticket=$spent"))
+        rig.nowMs += 61_000
+        assertEquals(403, enterWith(preview, "?ticket=$late"))
+        assertEquals(403, enterWith(preview, ""))
+
+        val lines = refusalAudits()
+        assertEquals(3, lines.size, lines.toString())
+        assertContains(lines[0], "device=unknown")
+        assertContains(lines[0], "outcome=ticket_unknown")
+        assertContains(lines[1], "device=${rig.deviceId}")
+        assertContains(lines[1], "outcome=ticket_expired")
+        assertContains(lines[2], "outcome=ticket_missing")
+        assertTrue(lines.all { "preview=${preview.id}" in it && "port=${preview.port}" in it })
+        assertFalse(rig.everythingWritten().let { spent in it || late in it }, "a ticket reached the logs")
+    }
+
+    @Test
+    fun refused_tickets_are_audited_at_most_thirty_times_a_minute() {
+        val preview = rig.openPreview()
+        repeat(PreviewProxy.MAX_REFUSAL_AUDITS + 10) { assertEquals(403, enterWith(preview, "?ticket=made-up-$it")) }
+        assertEquals(PreviewProxy.MAX_REFUSAL_AUDITS, refusalAudits().size)
+
+        rig.nowMs += 60_000
+        enterWith(preview, "?ticket=made-up")
+        assertEquals(PreviewProxy.MAX_REFUSAL_AUDITS + 1, refusalAudits().size)
+    }
+
     @Test
     fun with_a_tailscale_login_set_the_header_must_name_it() {
         PreviewRig(login = "alex@example.com").use { rig ->

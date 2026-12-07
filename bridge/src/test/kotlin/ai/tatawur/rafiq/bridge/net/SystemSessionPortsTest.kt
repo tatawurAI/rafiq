@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** Polling, the two-poll rule and the "no tool" path, over a process table and a listener list the test controls. */
@@ -22,6 +23,8 @@ class SystemSessionPortsTest {
     private var listeners = mutableListOf<Listener>()
     private var snapshot: () -> ListenerSnapshot = { ListenerSnapshot.Listed(listeners.toList()) }
     private var toolRuns = 0
+    private var psRuns = 0
+    private var listingRuns = 0
     private val roots = mutableMapOf("ses_1" to setOf(500L))
 
     private fun TestScope.ports(reserved: Set<Int> = emptySet()) =
@@ -30,14 +33,52 @@ class SystemSessionPortsTest {
             reserved = { reserved },
             processes = {
                 toolRuns++
+                psRuns++
                 table
             },
             listeners = {
                 toolRuns++
+                listingRuns++
                 snapshot()
             },
             io = StandardTestDispatcher(testScheduler),
+            nanos = { testScheduler.currentTime * 1_000_000 },
         )
+
+    @Test
+    fun many_watched_sessions_share_one_ps_and_one_listing_per_poll() =
+        runTest {
+            val sessions = (1..5).map { "ses_$it" }
+            sessions.forEach { roots[it] = setOf(500L) }
+            listeners += Listener(5173, 520, Binding.LOOPBACK_V4)
+            val ports = ports()
+            val watching = sessions.map { id -> launch { ports.watch(id).collect {} } }
+
+            testScheduler.runCurrent()
+            assertEquals(1 to 1, psRuns to listingRuns)
+            testScheduler.advanceTimeBy(SessionPorts.POLL_INTERVAL.inWholeMilliseconds)
+            testScheduler.runCurrent()
+            assertEquals(2 to 2, psRuns to listingRuns)
+            watching.forEach { it.cancel() }
+        }
+
+    @Test
+    fun a_check_always_takes_a_snapshot_of_its_own() =
+        runTest {
+            val ports = ports()
+            listeners += Listener(5173, 520, Binding.LOOPBACK_V4)
+            val watching = launch { ports.watch("ses_1").collect {} }
+            testScheduler.runCurrent()
+            assertEquals(1 to 1, psRuns to listingRuns)
+
+            // The owner changes after the watch's snapshot, within its shared age.
+            listeners.clear()
+            listeners += Listener(5173, 600, Binding.LOOPBACK_V4)
+
+            assertEquals(PortCheck.NotInSession, ports.check("ses_1", 5173))
+            assertEquals(2 to 2, psRuns to listingRuns)
+            watching.cancel()
+        }
 
     @Test
     fun a_dev_server_appears_after_two_polls_and_ends_after_two_missed_ones() =
@@ -99,8 +140,10 @@ class SystemSessionPortsTest {
             snapshot = { ListenerSnapshot.Unavailable("lsof") }
             listeners += Listener(5173, 520, Binding.LOOPBACK_V4)
             val ports = ports()
+            assertTrue(ports.listable)
 
             assertEquals(emptyList(), ports.watch("ses_1").toList())
+            assertFalse(ports.listable, "a watch that ended for good is not started again")
             assertEquals(PortCheck.Unknown, ports.check("ses_1", 5173))
             assertEquals(emptyList(), ports.ports("ses_1"))
         }
@@ -161,6 +204,7 @@ class SystemSessionPortsTest {
                     processes = { table },
                     listeners = { ListenerSnapshot.Listed(listeners.toList()) },
                     io = StandardTestDispatcher(testScheduler),
+                    nanos = { testScheduler.currentTime * 1_000_000 },
                 )
             assertEquals(listOf(18443), ports.ports("ses_1").map { it.port })
 

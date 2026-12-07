@@ -90,15 +90,15 @@ class AuthFlows(
     private val opensBySession = mutableMapOf<String, ArrayDeque<Long>>()
 
     /**
-     * True when [port] is the callback port of an open redirect flow of [sessionId]. Live previews never offer such a
-     * port (ADR 0015, attack 38).
+     * True when [port] is the callback port of a redirect flow of [sessionId] that is open, or used while its redirect
+     * is being sent. Live previews never offer such a port (ADR 0015, attack 38).
      */
     fun isCallbackPort(
         sessionId: String,
         port: Int,
     ): Boolean =
         synchronized(lock) {
-            flows.values.any { it.status == Status.OPEN && it.sessionId == sessionId && it.callback?.port == port }
+            flows.values.any { it.status != Status.CLOSED && it.sessionId == sessionId && it.callback?.port == port }
         }
 
     /** A flow that opened: its id and the events to log, an older flow's `auth_resolved` first when it replaced one. */

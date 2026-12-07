@@ -2,8 +2,13 @@ package ai.tatawur.rafiq.bridge.net
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.takeWhile
 import java.net.InetAddress
 
 /**
@@ -26,6 +31,19 @@ class FakeSessionPorts(
 
     /** Every session and port [check] was asked about, in order, so a test can prove a gate looked again. */
     val checks = mutableListOf<Pair<String, Int>>()
+
+    /** How many times a watch of each session started. */
+    val watchStarts = mutableMapOf<String, Int>()
+
+    // How many times the watches of each session were ended by [endWatch].
+    private val endings = MutableStateFlow<Map<String, Int>>(emptyMap())
+
+    override var listable: Boolean = true
+
+    /** Every watch of [sessionId] running now ends, as when a listing tool keeps failing. Later watches run. */
+    fun endWatch(sessionId: String) {
+        endings.value = endings.value + (sessionId to (endings.value[sessionId] ?: 0) + 1)
+    }
 
     /** A process of [sessionId] starts listening on [port] on `127.0.0.1`. */
     fun listen(
@@ -72,9 +90,18 @@ class FakeSessionPorts(
     }
 
     override fun watch(sessionId: String): Flow<List<SessionPort>> =
-        owned
-            .map { all -> visible(sessionId, all[sessionId].orEmpty()) }
-            .distinctUntilChanged()
+        flow {
+            watchStarts[sessionId] = (watchStarts[sessionId] ?: 0) + 1
+            val endedBefore = endings.value[sessionId] ?: 0
+            emitAll(
+                combine(owned, endings) { all, ends ->
+                    all[sessionId].orEmpty().takeIf { (ends[sessionId] ?: 0) == endedBefore }
+                }.takeWhile { it != null }
+                    .filterNotNull()
+                    .map { visible(sessionId, it) }
+                    .distinctUntilChanged(),
+            )
+        }
 
     private fun portsOf(sessionId: String): Map<Int, SessionPort> = owned.value[sessionId].orEmpty()
 

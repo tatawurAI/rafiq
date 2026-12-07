@@ -38,6 +38,12 @@ interface SessionPorts {
      */
     fun watch(sessionId: String): Flow<List<SessionPort>>
 
+    /**
+     * False once this machine turned out to have no way to list listeners, which no retry changes. A watch that ends
+     * while this is true is not worth starting again.
+     */
+    val listable: Boolean get() = true
+
     companion object {
         /** Ports below this need privileges and are never a session's. */
         const val MIN_PORT = 1024
@@ -93,4 +99,10 @@ sealed interface PortCheck {
 fun interface SessionRoots {
     /** The root pids of [sessionId] right now. */
     suspend fun of(sessionId: String): Set<Long>
+
+    /**
+     * The root pids of [sessionId] as of at most about a second ago, for polling: one answer may serve every session
+     * and every poller of that second. [of] by default.
+     */
+    suspend fun recent(sessionId: String): Set<Long> = of(sessionId)
 }

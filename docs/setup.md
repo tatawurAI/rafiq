@@ -358,7 +358,7 @@ Previews are off until you set slots. A slot is a port `tailscale serve` publish
    RAFIQ_PREVIEW_SLOTS=8443:18443,10000:18444
    ```
 
-   Each entry is `public:local`. A public port must not be 443, which the bridge itself uses. Local ports must be 1024 or higher and free. No port may appear twice, or be the bridge's own port. The bridge holds every local port from start to stop, and refuses to start when one is in use, naming the port.
+   Each entry is `public:local`. A public port must not be 443, which the bridge itself uses. Local ports must be 1024 or higher and free. No port may appear twice, or be the bridge's own port. The bridge holds every local port from start to stop. When one is in use, the bridge skips that slot and logs a warning that names the port. When none is free, previews stay off.
 2. Publish each slot once. These stay in place across restarts:
 
    ```sh

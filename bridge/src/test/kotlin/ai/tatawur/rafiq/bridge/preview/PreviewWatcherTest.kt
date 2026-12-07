@@ -1,10 +1,13 @@
 package ai.tatawur.rafiq.bridge.preview
 
 import ai.tatawur.rafiq.bridge.net.FakeSessionPorts
+import ai.tatawur.rafiq.bridge.net.SessionRoots
 import ai.tatawur.rafiq.protocol.EventPayload
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -129,16 +132,6 @@ class PreviewWatcherTest {
         }
 
     @Test
-    fun a_slot_whose_port_cannot_be_bound_is_skipped() =
-        runTest {
-            listeners.refused += slotA.localPort
-            started()
-            ports.listen("ses_a", 5173)
-            runCurrent()
-            assertEquals("https://server.example.ts.net:10000/", available().single().second.url)
-        }
-
-    @Test
     fun a_port_the_proxy_finds_taken_over_ends_its_preview() =
         runTest {
             val watcher = started()
@@ -183,19 +176,66 @@ class PreviewWatcherTest {
         assertEquals("process on port 80", PreviewWatcher.label("\u0007‏", 80))
     }
 
-    /** Records which previews were opened and closed, and refuses the local ports in [refused]. */
+    @Test
+    fun a_watch_that_ends_for_a_live_session_starts_again_after_ten_seconds() =
+        runTest {
+            started()
+            ports.listen("ses_a", 5173)
+            runCurrent()
+            val first = available().single().second.id
+
+            ports.endWatch("ses_a")
+            runCurrent()
+            assertEquals(listOf(first), ended())
+            advanceTimeBy(PreviewWatcher.WATCH_RESTART.inWholeMilliseconds - 1)
+            assertEquals(1, ports.watchStarts["ses_a"])
+
+            advanceTimeBy(2)
+            assertEquals(2, ports.watchStarts["ses_a"])
+            assertEquals(listOf(5173, 5173), available().map { it.second.port })
+        }
+
+    @Test
+    fun a_watch_that_ends_because_ports_cannot_be_listed_here_is_not_started_again() =
+        runTest {
+            started()
+            ports.listable = false
+            ports.endWatch("ses_a")
+            advanceTimeBy(PreviewWatcher.WATCH_RESTART.inWholeMilliseconds * 10)
+
+            assertEquals(1, ports.watchStarts["ses_a"])
+            assertEquals(1, ports.watchStarts["ses_b"])
+        }
+
+    @Test
+    fun live_sessions_are_those_with_roots_read_from_the_shared_recent_answer() =
+        runTest {
+            val asked = mutableListOf<String>()
+            val roots =
+                object : SessionRoots {
+                    override suspend fun of(sessionId: String): Set<Long> = error("a poll must not take a fresh look")
+
+                    override suspend fun recent(sessionId: String): Set<Long> {
+                        asked += sessionId
+                        return if (sessionId == "ses_a") setOf(500L) else emptySet()
+                    }
+                }
+
+            val live = Previews.liveSessions({ listOf("ses_a", "ses_b") }, roots).first()
+
+            assertEquals(setOf("ses_a"), live)
+            assertEquals(listOf("ses_a", "ses_b"), asked)
+        }
+
+    /** Records which previews were opened and closed. */
     private class RecordingListeners : SlotListeners {
         val opened = mutableListOf<Preview>()
         val closed = mutableListOf<Preview>()
-        val refused = mutableSetOf<Int>()
 
-        override fun open(preview: Preview): Boolean =
-            (preview.slot.localPort !in refused).also {
-                if (it) {
-                    opened +=
-                        preview
-                }
-            }
+        override fun open(preview: Preview): Boolean {
+            opened += preview
+            return true
+        }
 
         override fun close(preview: Preview) {
             closed += preview

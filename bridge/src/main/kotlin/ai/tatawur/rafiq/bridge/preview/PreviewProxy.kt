@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.slf4j.LoggerFactory
 import java.io.BufferedInputStream
@@ -29,6 +30,7 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -100,11 +102,12 @@ data class ProxyLimits(
  * Every forwarded connection is registered under its device in [connections], so revoking the device closes it.
  * No line this class logs holds a ticket, a cookie, a request target or a header value.
  *
- * @param audit records each ticket swapped for a cookie.
+ * @param audit records each ticket swapped for a cookie, and each refused, by reason.
  * @param deviceActive true when the device exists and is not revoked, asked of the device store on each request.
  * @param identity the Tailscale login check, or null without `RAFIQ_TAILSCALE_LOGIN`.
  * @param onPortLost ends a preview whose port is no longer the session's.
  * @param dispatcher runs the blocking socket work. Virtual threads by default.
+ * @param acceptClient takes the next client from a slot's server socket. Tests make it fail.
  */
 @Suppress("TooManyFunctions", "LongParameterList") // A function per step of a request; each part is replaceable.
 class PreviewProxy(
@@ -122,6 +125,7 @@ class PreviewProxy(
     private val now: () -> Long = System::currentTimeMillis,
     private val nanos: () -> Long = System::nanoTime,
     private val log: (String) -> Unit = { logger.info(it) },
+    private val acceptClient: (ServerSocket) -> Socket = ServerSocket::accept,
 ) : SlotListeners {
     /** A slot's listener, bound for the bridge's lifetime, and the preview it serves right now, if any. */
     private inner class Listener(
@@ -151,13 +155,17 @@ class PreviewProxy(
     private val clients = Semaphore(limits.maxClients)
 
     /**
-     * Binds every slot's local port and starts serving it, when the bridge starts.
+     * Binds every slot's local port and starts serving it, when the bridge starts. A port that cannot be bound, for
+     * example because another program holds it, is skipped with one line to [warn] naming `RAFIQ_PREVIEW_SLOTS` and
+     * the port, so one busy port costs one slot and never the bridge's start (ADR 0015, "Detection").
      *
-     * @throws IllegalArgumentException naming `RAFIQ_PREVIEW_SLOTS` and the port, when one cannot be bound. Every
-     *   port bound before it is closed again.
+     * @return the slots that are bound and served, in the order given.
      */
-    fun bind(slots: List<PreviewSlot>) {
-        for (slot in slots) {
+    fun bind(
+        slots: List<PreviewSlot>,
+        warn: (String) -> Unit = { logger.warn(it) },
+    ): List<PreviewSlot> =
+        slots.filter { slot ->
             val server =
                 try {
                     ServerSocket().apply {
@@ -165,18 +173,18 @@ class PreviewProxy(
                         bind(InetSocketAddress(LOOPBACK, slot.localPort), BACKLOG)
                     }
                 } catch (failure: IOException) {
-                    closeAll()
-                    throw IllegalArgumentException(
+                    warn(
                         "${PreviewSettings.SLOTS} names local port ${slot.localPort}, which cannot be bound on " +
-                            "127.0.0.1 (${failure.javaClass.simpleName}). Is another program using it?",
-                        failure,
+                            "127.0.0.1 (${failure.javaClass.simpleName}). Is another program using it? The slot " +
+                            "${slot.publicPort} is skipped until the bridge restarts.",
                     )
+                    return@filter false
                 }
             val listener = Listener(slot, server)
             listeners[slot] = listener
             scope.launch(dispatcher) { accept(listener) }
+            true
         }
-    }
 
     override fun open(preview: Preview): Boolean {
         val listener = listeners[preview.slot] ?: return false
@@ -202,15 +210,13 @@ class PreviewProxy(
         listeners.clear()
     }
 
+    /** When an accept last failed and was logged, for [acceptFailed]. */
+    private val lastAcceptWarningMs = AtomicLong(Long.MIN_VALUE)
+
     private suspend fun accept(listener: Listener) =
         coroutineScope {
             while (true) {
-                val client =
-                    try {
-                        listener.server.accept()
-                    } catch (_: IOException) {
-                        return@coroutineScope
-                    }
+                val client = nextClient(listener) ?: return@coroutineScope
                 if (!clients.tryAcquire()) {
                     client.closeQuietly()
                     continue
@@ -229,6 +235,56 @@ class PreviewProxy(
                 }
             }
         }
+
+    // The refused ticket swaps audited in the current minute, across every slot.
+    private val refusalAudits = AtomicLong(0)
+    private val refusalWindowMs = AtomicLong(Long.MIN_VALUE)
+
+    /**
+     * Audits a refused ticket swap, by its reason, never the ticket. At most [MAX_REFUSAL_AUDITS] a minute across
+     * every slot, so a client spraying tickets cannot flood the audit log.
+     */
+    private fun auditRefusal(
+        preview: Preview,
+        refused: Redemption.Refused,
+    ) {
+        val nowMs = now()
+        val window = refusalWindowMs.get()
+        if ((window == Long.MIN_VALUE || nowMs - window >= MINUTE_MS) && refusalWindowMs.compareAndSet(window, nowMs)) {
+            refusalAudits.set(0)
+        }
+        if (refusalAudits.incrementAndGet() > MAX_REFUSAL_AUDITS) return
+        audit.preview(refused.deviceId ?: UNKNOWN_DEVICE, preview.sessionId, preview.id, preview.port, refused.reason)
+    }
+
+    /**
+     * The next client of [listener], or null once its server socket is closed by [closeAll]. Any other failure, such
+     * as running out of file descriptors, may pass, so it is logged and tried again after a short pause.
+     */
+    private suspend fun nextClient(listener: Listener): Socket? {
+        while (true) {
+            try {
+                return acceptClient(listener.server)
+            } catch (failure: IOException) {
+                if (listener.server.isClosed) return null
+                acceptFailed(listener.slot, failure)
+                delay(ACCEPT_RETRY)
+            }
+        }
+    }
+
+    /** Logs a failed accept on [slot], at most once a minute across every slot. */
+    private fun acceptFailed(
+        slot: PreviewSlot,
+        failure: IOException,
+    ) {
+        val nowMs = now()
+        val last = lastAcceptWarningMs.get()
+        val due = last == Long.MIN_VALUE || nowMs - last >= ACCEPT_WARNING_INTERVAL_MS
+        if (due && lastAcceptWarningMs.compareAndSet(last, nowMs)) {
+            log("Preview slot ${slot.publicPort} could not accept a connection (${failure.javaClass.simpleName}).")
+        }
+    }
 
     @Suppress("ReturnCount") // A return where the connection ends early: no head, a bad one, or an idle slot.
     private suspend fun serve(
@@ -330,11 +386,15 @@ class PreviewProxy(
                 .singleOrNull()
                 ?.takeIf { head.method == "GET" && it.startsWith("ticket=") }
                 ?.removePrefix("ticket=")
-        val cookie = ticket?.let { tickets.redeem(it, slot.preview.id, deviceActive) }
-        if (cookie == null) {
+        val swapped =
+            ticket?.let { tickets.swap(it, slot.preview.id, deviceActive) }
+                ?: Redemption.Refused(Redemption.MISSING, null)
+        if (swapped is Redemption.Refused) {
+            auditRefusal(slot.preview, swapped)
             refuse(slot.preview.id, output, FORBIDDEN, "ticket refused")
             return
         }
+        val cookie = (swapped as Redemption.Granted).cookie
         HttpMessage.writeHead(
             output,
             "HTTP/1.1 303 See Other",
@@ -715,6 +775,15 @@ class PreviewProxy(
                 "upgrade",
             )
         private const val BACKLOG = 64
+        private val ACCEPT_RETRY = 100.milliseconds
+        private const val ACCEPT_WARNING_INTERVAL_MS = 60_000L
+        private const val MINUTE_MS = 60_000L
+
+        /** Refused ticket swaps audited per minute at most. */
+        const val MAX_REFUSAL_AUDITS = 30
+
+        /** The device in the audit line of a ticket that names none. */
+        private const val UNKNOWN_DEVICE = "unknown"
         private const val PIPE_BUFFER = 16 * 1024
         private const val MAX_RESPONSE_HEAD = 64 * 1024
         private const val BAD_REQUEST = 400

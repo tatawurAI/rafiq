@@ -54,7 +54,7 @@ class WebViewRulesTest {
             kotlinSources.flatMap { file ->
                 DEBUGGING_CALL.findAll(file.readText()).map { file.name to it.groupValues[1].trim() }.toList()
             }
-        assertEquals(listOf("LockedWebView.kt" to "BuildConfig.DEBUG"), calls)
+        assertEquals(listOf("RafiqApplication.kt" to "BuildConfig.DEBUG"), calls)
     }
 
     private companion object {

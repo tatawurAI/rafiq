@@ -1,6 +1,5 @@
 package ai.tatawur.rafiq.web
 
-import ai.tatawur.rafiq.BuildConfig
 import ai.tatawur.rafiq.client.web.WebDecision
 import ai.tatawur.rafiq.client.web.WebRequestKind
 import android.annotation.SuppressLint
@@ -109,11 +108,8 @@ internal object LockedWebView {
         events: WebEvents,
         autofill: Boolean,
         serviceWorkers: Boolean,
-    ): WebView {
-        // chrome://inspect for the phone checklist, which reads Sec-Fetch-Dest and Sec-Fetch-Site there. Off in
-        // release builds: a debugger could read the sign-in page and its cookies.
-        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
-        return WebView(context).also { webView ->
+    ): WebView =
+        WebView(context).also { webView ->
             WebStore.opened(context)
             webView.settings.lockDown()
             CookieManager.getInstance().apply {
@@ -129,7 +125,6 @@ internal object LockedWebView {
             webView.setDownloadListener { _, _, _, _, _ -> }
             ServiceWorkerGuard.install(webView, if (serviceWorkers) policy else null)
         }
-    }
 
     // JavaScript is on because identity providers and dev servers do not work without it. What a page's script
     // can reach is what the policy, the permission denials and the absent JavaScript interface allow.

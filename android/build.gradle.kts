@@ -39,7 +39,7 @@ android {
 
     buildFeatures {
         compose = true
-        // BuildConfig.DEBUG turns on WebView debugging in debug builds only (see LockedWebView).
+        // BuildConfig.DEBUG turns on WebView debugging in debug builds only (see RafiqApplication).
         buildConfig = true
     }
 

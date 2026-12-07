@@ -86,6 +86,7 @@ data class CallbackMatch(
 
     companion object {
         /** Reads the match from [signInUrl]. Null when the URL does not parse or repeats `state`/`redirect_uri`. */
+        @Suppress("ReturnCount") // One early return per part of the sign-in URL that cannot be read.
         fun of(signInUrl: String): CallbackMatch? {
             val url = WebUrl.parse(signInUrl) ?: return null
             val states = url.queryValues("state") ?: return null

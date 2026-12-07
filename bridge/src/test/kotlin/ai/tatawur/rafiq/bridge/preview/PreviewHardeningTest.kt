@@ -137,33 +137,49 @@ class PreviewHardeningTest {
     }
 
     @Test
-    fun a_slot_port_that_cannot_be_bound_fails_the_start_and_names_it() {
+    fun a_slot_port_that_cannot_be_bound_is_skipped_with_one_warning_and_the_other_slot_serves() {
         val devices = DeviceFixture()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val ports = FakeSessionPorts()
+        val warnings = mutableListOf<String>()
         val free = freePort()
         ServerSocket(0, 1, LOOPBACK).use { taken ->
-            val failure =
-                assertFailsWith<IllegalArgumentException> {
-                    Previews(
-                        settings =
-                            PreviewSettings(
-                                listOf(PreviewSlot(8443, free), PreviewSlot(8444, taken.localPort)),
-                                PREVIEW_HOST,
-                            ),
-                        ports = FakeSessionPorts(),
-                        append = { _, _ -> },
-                        deviceActive = { true },
-                        connections = devices.registry,
-                        audit = LoggingAuditLog { },
-                        identity = null,
-                        scope = scope,
-                    )
-                }
-            assertContains(failure.message.orEmpty(), PreviewSettings.SLOTS)
-            assertContains(failure.message.orEmpty(), taken.localPort.toString())
+            val previews =
+                Previews(
+                    settings =
+                        PreviewSettings(
+                            listOf(PreviewSlot(8443, taken.localPort), PreviewSlot(8444, free)),
+                            PREVIEW_HOST,
+                        ),
+                    ports = ports,
+                    append = { _, _ -> },
+                    deviceActive = { true },
+                    connections = devices.registry,
+                    audit = LoggingAuditLog { },
+                    identity = null,
+                    scope = scope,
+                    warn = warnings::add,
+                )
+            try {
+                assertEquals(listOf(PreviewSlot(8444, free)), previews.slots)
+                val warning = warnings.single()
+                assertContains(warning, PreviewSettings.SLOTS)
+                assertContains(warning, taken.localPort.toString())
+
+                ports.listen("ses_a", 5173)
+                runBlocking { previews.watcher.update("ses_a", ports.ports("ses_a")) }
+                assertEquals(
+                    8444,
+                    previews.registry
+                        .all()
+                        .single()
+                        .slot.publicPort,
+                )
+                assertEquals(403, exchange(free, browserRequest("/", 8444)).status)
+            } finally {
+                runBlocking { previews.stop() }
+            }
         }
-        // The slot bound before the failure was let go again.
-        ServerSocket(free, 1, LOOPBACK).close()
         scope.cancel()
         devices.close()
     }

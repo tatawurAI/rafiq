@@ -129,16 +129,6 @@ class PreviewWatcherTest {
         }
 
     @Test
-    fun a_slot_whose_port_cannot_be_bound_is_skipped() =
-        runTest {
-            listeners.refused += slotA.localPort
-            started()
-            ports.listen("ses_a", 5173)
-            runCurrent()
-            assertEquals("https://server.example.ts.net:10000/", available().single().second.url)
-        }
-
-    @Test
     fun a_port_the_proxy_finds_taken_over_ends_its_preview() =
         runTest {
             val watcher = started()
@@ -183,19 +173,15 @@ class PreviewWatcherTest {
         assertEquals("process on port 80", PreviewWatcher.label("\u0007‏", 80))
     }
 
-    /** Records which previews were opened and closed, and refuses the local ports in [refused]. */
+    /** Records which previews were opened and closed. */
     private class RecordingListeners : SlotListeners {
         val opened = mutableListOf<Preview>()
         val closed = mutableListOf<Preview>()
-        val refused = mutableSetOf<Int>()
 
-        override fun open(preview: Preview): Boolean =
-            (preview.slot.localPort !in refused).also {
-                if (it) {
-                    opened +=
-                        preview
-                }
-            }
+        override fun open(preview: Preview): Boolean {
+            opened += preview
+            return true
+        }
 
         override fun close(preview: Preview) {
             closed += preview

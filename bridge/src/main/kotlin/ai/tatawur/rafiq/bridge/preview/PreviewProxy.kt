@@ -151,13 +151,17 @@ class PreviewProxy(
     private val clients = Semaphore(limits.maxClients)
 
     /**
-     * Binds every slot's local port and starts serving it, when the bridge starts.
+     * Binds every slot's local port and starts serving it, when the bridge starts. A port that cannot be bound, for
+     * example because another program holds it, is skipped with one line to [warn] naming `RAFIQ_PREVIEW_SLOTS` and
+     * the port, so one busy port costs one slot and never the bridge's start (ADR 0015, "Detection").
      *
-     * @throws IllegalArgumentException naming `RAFIQ_PREVIEW_SLOTS` and the port, when one cannot be bound. Every
-     *   port bound before it is closed again.
+     * @return the slots that are bound and served, in the order given.
      */
-    fun bind(slots: List<PreviewSlot>) {
-        for (slot in slots) {
+    fun bind(
+        slots: List<PreviewSlot>,
+        warn: (String) -> Unit = { logger.warn(it) },
+    ): List<PreviewSlot> =
+        slots.filter { slot ->
             val server =
                 try {
                     ServerSocket().apply {
@@ -165,18 +169,18 @@ class PreviewProxy(
                         bind(InetSocketAddress(LOOPBACK, slot.localPort), BACKLOG)
                     }
                 } catch (failure: IOException) {
-                    closeAll()
-                    throw IllegalArgumentException(
+                    warn(
                         "${PreviewSettings.SLOTS} names local port ${slot.localPort}, which cannot be bound on " +
-                            "127.0.0.1 (${failure.javaClass.simpleName}). Is another program using it?",
-                        failure,
+                            "127.0.0.1 (${failure.javaClass.simpleName}). Is another program using it? The slot " +
+                            "${slot.publicPort} is skipped until the bridge restarts.",
                     )
+                    return@filter false
                 }
             val listener = Listener(slot, server)
             listeners[slot] = listener
             scope.launch(dispatcher) { accept(listener) }
+            true
         }
-    }
 
     override fun open(preview: Preview): Boolean {
         val listener = listeners[preview.slot] ?: return false

@@ -7,7 +7,13 @@ import ai.tatawur.rafiq.protocol.api.GitDiff
 import ai.tatawur.rafiq.protocol.api.MAX_DIFF_BYTES
 import ai.tatawur.rafiq.protocol.api.MAX_DIFF_FILES
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 import java.nio.file.InvalidPathException
@@ -37,15 +43,23 @@ import kotlin.time.Duration.Companion.seconds
  * @param git the git program, or null when git is not installed. It is checked once, here: one that is older
  *   than 2.31 or ignores the overrides is not run, diffs answer [FileErrorCodes.NOT_A_REPO], and the bridge logs
  *   why. Listing and reading files do not need git.
+ * At most [maxRunning] diffs run at once. One more is refused at once with [FileErrorCodes.READ_TIMED_OUT], the
+ * answer a file read gets when every reader is busy, so your phone says to try again. A request that is dropped
+ * kills its git, with every process git started, so nothing keeps running for nobody.
+ *
  * @param callTimeout how long one git call may run before it is killed.
  * @param ioDispatcher runs git.
+ * @param maxRunning how many diffs may run at once.
  */
 class GitDiffer(
     private val scope: FileScope = FileScope(),
     private val git: Path? = findGit(),
     private val callTimeout: Duration = 10.seconds,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    maxRunning: Int = MAX_RUNNING,
 ) {
+    private val running = Semaphore(maxRunning)
+
     private val program: Path? =
         if (git == null) {
             log.warn(NO_GIT)
@@ -74,27 +88,67 @@ class GitDiffer(
         projectPath: String,
         scope: DiffScope,
         path: String?,
-    ): GitDiff =
-        withContext(ioDispatcher) {
-            val project = this@GitDiffer.scope.folder(projectPath)
-            // A deleted file is not on disk, so the path is checked without following links. git never follows
-            // them either: it reads its index and the working tree by path.
-            val only = path?.let(project::request)
-            if (only != null && SecretNames.isWithheld(only.name)) {
-                throw SessionException.Forbidden(
-                    FileErrorCodes.WITHHELD,
-                    "Rafiq does not show changes to files that usually hold secrets, such as .env.",
-                )
-            }
-            val runnable =
-                program ?: throw notARepo("git on your server is missing or older than 2.31, so Rafiq shows no diffs.")
-            Run(runnable, project.root).diff(scope, only?.relative?.takeIf { it.isNotEmpty() })
+    ): GitDiff {
+        if (!running.tryAcquire()) {
+            throw SessionException.Conflict(
+                FileErrorCodes.READ_TIMED_OUT,
+                "Your server is already working out other diffs. Try again in a moment.",
+            )
         }
+        try {
+            val group = ProcessGroup()
+            return coroutineScope {
+                // Cancelling the request kills git at once. The blocking work below then ends on its own, and the
+                // slot is released only when git is gone.
+                val killer =
+                    launch(start = CoroutineStart.UNDISPATCHED) {
+                        try {
+                            awaitCancellation()
+                        } finally {
+                            group.killAll()
+                        }
+                    }
+                try {
+                    withContext(ioDispatcher) { diffNow(projectPath, scope, path, group) }
+                } catch (failure: SessionException) {
+                    // A git killed because the request was dropped looks like a failed git. It was a cancellation.
+                    ensureActive()
+                    throw failure
+                } finally {
+                    killer.cancel()
+                }
+            }
+        } finally {
+            running.release()
+        }
+    }
+
+    private fun diffNow(
+        projectPath: String,
+        scope: DiffScope,
+        path: String?,
+        group: ProcessGroup,
+    ): GitDiff {
+        val project = this@GitDiffer.scope.folder(projectPath)
+        // A deleted file is not on disk, so the path is checked without following links. git never follows
+        // them either: it reads its index and the working tree by path.
+        val only = path?.let(project::request)
+        if (only != null && SecretNames.isWithheld(only.name)) {
+            throw SessionException.Forbidden(
+                FileErrorCodes.WITHHELD,
+                "Rafiq does not show changes to files that usually hold secrets, such as .env.",
+            )
+        }
+        val runnable =
+            program ?: throw notARepo("git on your server is missing or older than 2.31, so Rafiq shows no diffs.")
+        return Run(runnable, project.root, group).diff(scope, only?.relative?.takeIf { it.isNotEmpty() })
+    }
 
     /** One request's git calls, which share the overrides read from the repository's config. */
     private inner class Run(
         private val program: Path,
         private val root: Path,
+        private val group: ProcessGroup,
     ) {
         private var overrides = GitSafety.overrides(emptyList())
 
@@ -195,6 +249,7 @@ class GitDiffer(
                         directory = root,
                         maxOutBytes = maxOutBytes,
                         timeout = callTimeout,
+                        group = group,
                         environment = { GitSafety.applyTo(it, overrides) },
                     )
             ) {
@@ -221,6 +276,9 @@ class GitDiffer(
         val log = LoggerFactory.getLogger(GitDiffer::class.java)
 
         const val NO_GIT = "git was not found in PATH, so the bridge shows no diffs."
+
+        /** Diffs that may run at once. */
+        const val MAX_RUNNING = 3
 
         /** `--show-toplevel`, `--git-dir` and `--git-common-dir`. */
         const val REV_PARSE_LINES = 3

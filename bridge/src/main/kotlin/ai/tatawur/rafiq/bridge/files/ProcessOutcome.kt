@@ -31,6 +31,39 @@ internal sealed interface ProcessOutcome {
     data object NotStarted : ProcessOutcome
 }
 
+/**
+ * The processes one caller started with [runCapped], so that the caller can kill them all when it gives up, for
+ * example when the request they serve was dropped. A process started after [killAll] is killed at once.
+ */
+internal class ProcessGroup {
+    private val running = mutableSetOf<Process>()
+    private var killed = false
+
+    /** Adds [process], or kills it with its children when the group is already killed. */
+    fun add(process: Process) {
+        val keep = synchronized(this) { !killed && running.add(process) }
+        if (!keep) process.killTree()
+    }
+
+    /** Forgets [process], which has ended. */
+    fun remove(process: Process) = synchronized(this) { running.remove(process) }
+
+    /** Kills every process of the group with its children, and every one added later. */
+    fun killAll() {
+        val now =
+            synchronized(this) {
+                killed = true
+                running.toList().also { running.clear() }
+            }
+        now.forEach { it.killTree() }
+    }
+}
+
+private fun Process.killTree() {
+    descendants().forEach { it.destroyForcibly() }
+    destroyForcibly()
+}
+
 private val watchdog =
     Executors.newSingleThreadScheduledExecutor { task ->
         Thread(task, "files-process-watchdog").apply { isDaemon = true }
@@ -44,21 +77,21 @@ private val watchdog =
  * at the same time, so neither pipe can fill while the other is waited for, and only its start is kept.
  *
  * @param environment edits the environment the process gets, which starts as the bridge's own.
+ * @param group where the process is kept while it runs, so its caller can kill it early.
  */
 internal fun runCapped(
     command: List<String>,
     directory: Path,
     maxOutBytes: Int,
     timeout: Duration,
+    group: ProcessGroup? = null,
     environment: (MutableMap<String, String>) -> Unit,
 ): ProcessOutcome {
     val process = start(command, directory, environment) ?: return ProcessOutcome.NotStarted
+    group?.add(process)
     process.outputStream.close()
     val timedOut = AtomicBoolean(false)
-    val kill = {
-        process.descendants().forEach { it.destroyForcibly() }
-        process.destroyForcibly()
-    }
+    val kill = { process.killTree() }
     val timer =
         watchdog.schedule(
             {
@@ -84,6 +117,7 @@ internal fun runCapped(
         }
     } finally {
         timer.cancel(false)
+        group?.remove(process)
     }
 }
 

@@ -1,12 +1,8 @@
 package ai.tatawur.rafiq.ui.fold
 
 import ai.tatawur.rafiq.ui.fold.UnfoldLanding.Companion.FRESH_FOR_MS
+import ai.tatawur.rafiq.widget.CoverMemoryWrite
 import ai.tatawur.rafiq.widget.CoverShown
-import ai.tatawur.rafiq.widget.CoverView
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -23,9 +19,9 @@ class UnfoldLandingTest {
         onScreen: OnScreen = OnScreen.SessionList,
         now: Long = nowMs,
         awaySinceMs: Long? = closedAtMs,
-        coverSeenAtMs: Long? = null,
         openPending: Boolean = false,
-    ) = UnfoldLanding.decide(CoverReturn(shown, awaySinceMs, coverSeenAtMs), now, onScreen, openPending)
+        explicitOpen: Boolean = false,
+    ) = UnfoldLanding.decide(CoverReturn(shown, awaySinceMs, explicitOpen), now, onScreen, openPending)
 
     @Test
     fun unfolding_from_the_session_list_opens_the_session_the_cover_screen_showed() {
@@ -47,6 +43,12 @@ class UnfoldLandingTest {
     }
 
     @Test
+    fun the_fresh_window_is_two_and_a_half_refresh_periods_of_the_cover_memory() {
+        assertEquals(CoverMemoryWrite.REFRESH_EVERY_MS * 5 / 2, FRESH_FOR_MS)
+        assertEquals(150_000L, FRESH_FOR_MS)
+    }
+
+    @Test
     fun an_unfold_just_inside_the_fresh_window_still_opens_and_just_after_it_does_not() {
         assertEquals(UnfoldLanding.Open("weather-app"), decide(now = coverAtMs + FRESH_FOR_MS))
         assertEquals(UnfoldLanding.Stay(StayReason.STALE), decide(now = coverAtMs + FRESH_FOR_MS + 1))
@@ -55,20 +57,6 @@ class UnfoldLandingTest {
     @Test
     fun an_entry_dated_after_now_counts_as_stale() {
         assertEquals(UnfoldLanding.Stay(StayReason.STALE), decide(now = coverAtMs - 1))
-    }
-
-    @Test
-    fun the_same_top_card_seen_on_the_cover_just_now_opens_although_it_first_showed_an_hour_ago() {
-        val hourOld = glanced.copy(atMs = closedAtMs - 60 * 60 * 1000L)
-
-        assertEquals(UnfoldLanding.Open("weather-app"), decide(shown = hourOld, coverSeenAtMs = coverAtMs))
-    }
-
-    @Test
-    fun an_old_entry_with_no_sighting_since_you_left_does_not_open() {
-        val hourOld = glanced.copy(atMs = closedAtMs - 60 * 60 * 1000L)
-
-        assertEquals(UnfoldLanding.Stay(StayReason.STALE), decide(shown = hourOld, now = closedAtMs + 1_000))
     }
 
     @Test
@@ -112,31 +100,15 @@ class UnfoldLandingTest {
     }
 
     @Test
-    fun a_tap_older_than_the_fresh_window_is_only_a_glance_even_with_a_new_sighting() {
-        val oldTap = tapped.copy(atMs = coverAtMs - FRESH_FOR_MS - 1)
-        val landing =
-            decide(
-                shown = oldTap,
-                onScreen = OnScreen.Session("docs-site", hasDraft = false),
-                awaySinceMs = null,
-                coverSeenAtMs = coverAtMs,
-                now = coverAtMs,
-            )
-
-        assertEquals(UnfoldLanding.Stay(StayReason.CHOSEN_SCREEN), landing)
-    }
-
-    @Test
-    fun a_tap_from_before_you_last_left_the_app_is_only_a_glance() {
+    fun a_tap_from_before_you_last_left_the_app_opens_nothing() {
         val earlierTap = tapped.copy(atMs = closedAtMs - 1)
         val landing =
             decide(
                 shown = earlierTap,
                 onScreen = OnScreen.Session("docs-site", hasDraft = false),
-                coverSeenAtMs = coverAtMs,
             )
 
-        assertEquals(UnfoldLanding.Stay(StayReason.CHOSEN_SCREEN), landing)
+        assertEquals(UnfoldLanding.Stay(StayReason.SHOWN_BEFORE_YOU_LEFT), landing)
     }
 
     @Test
@@ -161,9 +133,9 @@ class UnfoldLandingTest {
     fun a_return_not_handled_before_the_app_leaves_again_is_dropped() {
         val returns = CoverReturns()
         returns.left(closedAtMs)
-        returns.returned(glanced, coverSeenAtMs = coverAtMs)
+        returns.returned(glanced)
 
-        assertEquals(CoverReturn(glanced, closedAtMs, coverAtMs), returns.pending.value)
+        assertEquals(CoverReturn(glanced, closedAtMs), returns.pending.value)
         returns.left(nowMs)
         assertNull(returns.pending.value)
     }
@@ -181,25 +153,70 @@ class UnfoldLandingTest {
         assertEquals(CoverReturn(tapped, closedAtMs), returns.pending.value)
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun only_cards_drawn_while_the_main_screen_is_off_count_as_a_sighting() =
-        runTest(UnconfinedTestDispatcher()) {
-            var mainOff = false
-            var clockMs = 100L
-            val views = MutableStateFlow<CoverView>(CoverView.Locked(needsYou = false))
-            val sightings = CoverSightings({ mainOff }, { clockMs })
-            sightings.start(views, backgroundScope)
+    fun an_open_request_handled_before_the_cover_memory_was_read_still_wins_over_a_fresh_tap() {
+        val returns = CoverReturns()
+        returns.left(closedAtMs)
+        // The notification's request is opened and consumed, then the slow cover read arrives.
+        returns.explicitOpen()
+        returns.returned(tapped)
+        val back = returns.pending.value ?: error("no return")
 
-            views.value = CoverView.Cards(emptyList(), more = 0)
-            assertNull(sightings.lastAtMs, "cards drawn while the phone is open")
+        val landing = UnfoldLanding.decide(back, nowMs, OnScreen.Session("docs-site", false), openPending = false)
 
-            mainOff = true
-            views.value = CoverView.Locked(needsYou = true)
-            assertNull(sightings.lastAtMs, "a locked cover screen shows no session")
+        assertEquals(UnfoldLanding.Stay(StayReason.EXPLICIT_OPEN), landing)
+    }
 
-            clockMs = 200L
-            views.value = CoverView.Cards(emptyList(), more = 1)
-            assertEquals(200L, sightings.lastAtMs)
+    @Test
+    fun an_open_request_after_the_cover_read_marks_the_waiting_return() {
+        val returns = CoverReturns()
+        returns.returned(tapped)
+        returns.explicitOpen()
+
+        assertEquals(true, returns.pending.value?.explicitOpen)
+    }
+
+    @Test
+    fun leaving_the_main_screen_ends_an_open_request() {
+        val returns = CoverReturns()
+        returns.explicitOpen()
+        returns.left(closedAtMs)
+        returns.returned(tapped)
+
+        assertEquals(false, returns.pending.value?.explicitOpen)
+    }
+
+    @Test
+    fun a_new_process_takes_the_leaving_time_from_disk_so_an_entry_from_before_you_left_stays() {
+        val afterProcessDeath = CoverReturns()
+        afterProcessDeath.returned(glanced, storedLeftAtMs = coverAtMs + 1)
+        val back = afterProcessDeath.pending.value ?: error("no return")
+
+        assertEquals(coverAtMs + 1, back.awaySinceMs)
+        assertEquals(
+            UnfoldLanding.Stay(StayReason.SHOWN_BEFORE_YOU_LEFT),
+            UnfoldLanding.decide(back, nowMs, OnScreen.SessionList, openPending = false),
+        )
+    }
+
+    @Test
+    fun the_leaving_time_this_process_saw_wins_over_the_one_on_disk() {
+        val returns = CoverReturns()
+        returns.left(closedAtMs)
+        returns.returned(glanced, storedLeftAtMs = closedAtMs - 5_000)
+
+        assertEquals(closedAtMs, returns.pending.value?.awaySinceMs)
+    }
+
+    @Test
+    fun every_decision_about_a_remembered_session_forgets_it_except_when_nothing_was_shown() {
+        val back = CoverReturn(glanced, closedAtMs)
+
+        assertEquals("weather-app", UnfoldLanding.Open("weather-app").forgets(back))
+        assertEquals("weather-app", UnfoldLanding.Latest("weather-app").forgets(back))
+        StayReason.entries.filter { it != StayReason.NOTHING_SHOWN }.forEach { reason ->
+            assertEquals("weather-app", UnfoldLanding.Stay(reason).forgets(back), "$reason")
         }
+        assertNull(UnfoldLanding.Stay(StayReason.NOTHING_SHOWN).forgets(CoverReturn(null, closedAtMs)))
+    }
 }

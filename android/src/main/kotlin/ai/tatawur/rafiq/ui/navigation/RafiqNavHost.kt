@@ -16,6 +16,7 @@ import ai.tatawur.rafiq.terminal.TerminalAccess
 import ai.tatawur.rafiq.ui.fold.CoverReturn
 import ai.tatawur.rafiq.ui.fold.OnScreen
 import ai.tatawur.rafiq.ui.fold.UnfoldLanding
+import ai.tatawur.rafiq.ui.fold.forgets
 import ai.tatawur.rafiq.ui.theme.RafiqTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -33,6 +35,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavBackStackEntry
@@ -64,7 +68,7 @@ import kotlinx.coroutines.flow.StateFlow
  * @param openRequest a session a notification asked to open, or null. [onOpened] says it was opened.
  * @param onSessionShown the session now on screen, or null when none is, so push does not notify twice.
  * @param coverReturn the app came back to the main screen, as after unfolding, and has not acted on it yet.
- *   [onCoverReturnHandled] says it did, with the session it opened or scrolled to the latest event, if any.
+ *   [onCoverReturnHandled] says it did, with the session the cover memory must forget, if any.
  * @param nowMs the phone's clock in milliseconds since the Unix epoch.
  */
 @Suppress("LongMethod") // One destination per screen; splitting them would hide the graph.
@@ -82,7 +86,7 @@ fun RafiqNavHost(
     onOpened: (String) -> Unit = {},
     onSessionShown: (String?) -> Unit = {},
     coverReturn: StateFlow<CoverReturn?> = MutableStateFlow(null),
-    onCoverReturnHandled: (CoverReturn, openedSessionId: String?) -> Unit = { _, _ -> },
+    onCoverReturnHandled: (CoverReturn, forgetSessionId: String?) -> Unit = { _, _ -> },
     nowMs: () -> Long = System::currentTimeMillis,
 ) {
     val connection by sessions.connection.collectAsStateWithLifecycle()
@@ -107,16 +111,20 @@ fun RafiqNavHost(
     }
 
     // Unfold continuity: open the session the cover screen showed, unless that would cost you something.
+    // Unsent text per back stack entry, so two screens of one session never share a flag. An entry's flag goes
+    // when the entry is popped and destroyed.
     val drafts = remember { HashMap<String, Boolean>() }
     var landAtLatest by remember { mutableStateOf<String?>(null) }
     UnfoldLandingEffect(coverReturn, current, drafts, openPending = pendingOpen != null, nowMs) { back, landing ->
         when (landing) {
-            is UnfoldLanding.Open -> navController.openSession(landing.sessionId)
+            // A new entry, not launchSingleTop, which would replace the session on top: Back returns to it.
+            is UnfoldLanding.Open -> navController.navigate(Routes.session(landing.sessionId))
+
             is UnfoldLanding.Latest -> landAtLatest = landing.sessionId
+
             is UnfoldLanding.Stay -> Unit
         }
-        val opened = (landing as? UnfoldLanding.Open)?.sessionId ?: (landing as? UnfoldLanding.Latest)?.sessionId
-        onCoverReturnHandled(back, opened)
+        onCoverReturnHandled(back, landing.forgets(back))
     }
     LaunchedEffect(current) {
         val entry = current
@@ -172,7 +180,13 @@ fun RafiqNavHost(
                     .collectAsStateWithLifecycle()
                     .value.draft
                     .isNotBlank()
-            SideEffect { drafts[sessionId] = hasDraft }
+            SideEffect {
+                val first = !drafts.containsKey(entry.id)
+                drafts[entry.id] = hasDraft
+                if (first) entry.forgetOnDestroy(drafts)
+            }
+            // A landing this screen did not take, as when it left first, must not fire on a later visit.
+            DisposableEffect(entry.id) { onDispose { if (landAtLatest == sessionId) landAtLatest = null } }
             SessionRoute(
                 viewModel = viewModel,
                 landAtLatest = landAtLatest == sessionId,
@@ -195,7 +209,7 @@ fun RafiqNavHost(
     }
 }
 
-// Opens one session over the current screen, as a notification tap does. Back returns to that screen.
+// Opens one session as a notification tap does. With launchSingleTop it replaces a session already on top.
 private fun NavHostController.openSession(id: String) {
     navigate(Routes.session(id)) { launchSingleTop = true }
 }
@@ -240,11 +254,18 @@ private fun onScreen(
         }
 
         entry.destination.route == Routes.SESSION && sessionId != null -> {
-            OnScreen.Session(sessionId, hasDraft = drafts[sessionId] == true)
+            OnScreen.Session(sessionId, hasDraft = drafts[entry.id] == true)
         }
 
         else -> {
             OnScreen.Elsewhere
         }
     }
+}
+
+// Removes this entry's draft flag once the entry is popped. Added once per entry, when its flag is first set.
+private fun NavBackStackEntry.forgetOnDestroy(drafts: MutableMap<String, Boolean>) {
+    lifecycle.addObserver(
+        LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_DESTROY) drafts.remove(id) },
+    )
 }

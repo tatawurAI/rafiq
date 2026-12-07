@@ -70,6 +70,45 @@
   <string name="notice_unknown_event">An event this version cannot show: %1$s</string>
   <string name="unknown_content_untyped">Content this version cannot show</string>
 
+  <!-- Sign-in and preview cards in the session, and their in-app browsers (ADR 0015) -->
+  <string name="sign_in_card_title">Sign in to %1$s</string>
+  <string name="sign_in_card_provider">Provider: %1$s. The agent on your server asked for this sign-in.</string>
+  <string name="sign_in_card_open">Open sign-in page</string>
+  <string name="sign_in_card_no_host">Sign-in needed for %1$s, but its address cannot be opened here.</string>
+  <string name="preview_card_title">Preview: %1$s</string>
+  <string name="preview_card_port">Port %1$d on your server</string>
+  <string name="preview_card_open">Open preview</string>
+  <string name="preview_card_ended">This preview ended.</string>
+  <string name="web_close">Close</string>
+  <string name="web_secure">Secure connection</string>
+  <string name="web_loading">Loading</string>
+  <string name="web_back_to_session">Back to the session</string>
+  <string name="web_not_paired">This phone is not paired with your server, so nothing opens here.</string>
+  <string name="sign_in_loading">Opening the sign-in page</string>
+  <string name="sign_in_for_provider">Sign-in for %1$s, asked by your server</string>
+  <string name="sign_in_code_label">Sign-in code</string>
+  <string name="sign_in_copy_code">Copy the code</string>
+  <string name="sign_in_sending">Handing the sign-in to your server</string>
+  <string name="sign_in_delivered">Sent to your server. The tool there answered with status %1$d. The agent says next whether you are signed in.</string>
+  <string name="sign_in_delivered_no_status">Sent to your server. The agent says next whether you are signed in.</string>
+  <string name="sign_in_over">This sign-in is over. It finished, expired, or a newer one took its place.</string>
+  <string name="sign_in_unsafe_url">This sign-in address is not one Rafiq opens. Nothing was loaded.</string>
+  <string name="sign_in_already_used">This sign-in was already handed to your server once.</string>
+  <string name="sign_in_unreachable">The tool on your server did not answer. Ask the agent to start the sign-in again.</string>
+  <string name="sign_in_refused">Your server refused this sign-in.</string>
+  <string name="sign_in_too_many">Too many attempts. Wait a minute and try again.</string>
+  <string name="sign_in_offline">Your server cannot be reached. Nothing was sent.</string>
+  <string name="sign_in_page_failed">The sign-in page did not load. Its certificate or the network failed.</string>
+  <string name="preview_loading">Opening the preview</string>
+  <string name="preview_ended">This preview ended.</string>
+  <string name="preview_unsafe_url">Your server answered with an address that is not this preview. Nothing was loaded.</string>
+  <string name="preview_too_many">Too many attempts. Wait a minute and try again.</string>
+  <string name="preview_offline">Your server cannot be reached.</string>
+  <string name="preview_failed">The preview did not load.</string>
+  <string name="preview_outside_title">Open in your browser?</string>
+  <string name="preview_outside_open">Open</string>
+  <string name="preview_outside_stay">Stay here</string>
+
   <!-- Tool cards -->
   <string name="tool_edit">Edit</string>
   <string name="tool_command">Command</string>

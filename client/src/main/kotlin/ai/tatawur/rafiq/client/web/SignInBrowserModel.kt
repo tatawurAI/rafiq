@@ -73,6 +73,9 @@ enum class SignInFailure {
 
     /** Your server could not be reached. Nothing was sent. */
     OFFLINE,
+
+    /** The sign-in page did not load: a certificate error, a network error, or a page known to be unsafe. */
+    PAGE_FAILED,
 }
 
 /**
@@ -165,7 +168,7 @@ class SignInBrowserModel(
     /** The page could not load or its renderer died. The browser closes. */
     fun onBrowserFailed() {
         current.update { state ->
-            if (state is SignInState.Browsing) SignInState.Failed(SignInFailure.UNREACHABLE) else state
+            if (state is SignInState.Browsing) SignInState.Failed(SignInFailure.PAGE_FAILED) else state
         }
     }
 

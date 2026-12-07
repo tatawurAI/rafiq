@@ -56,6 +56,7 @@ import kotlinx.coroutines.flow.StateFlow
  * @param approvals the optional biometric check before answering an approval, or null for none.
  * @param openRequest a session a notification asked to open, or null. [onOpened] says it was opened.
  * @param onSessionShown the session now on screen, or null when none is, so push does not notify twice.
+ * @param bridgeUrl the paired server's URL, which the sign-in and preview browsers block. They open nothing without it.
  */
 @Suppress("LongMethod") // One destination per screen; splitting them would hide the graph.
 @Composable
@@ -71,6 +72,7 @@ fun RafiqNavHost(
     openRequest: StateFlow<String?> = MutableStateFlow(null),
     onOpened: (String) -> Unit = {},
     onSessionShown: (String?) -> Unit = {},
+    bridgeUrl: () -> String? = { null },
 ) {
     val connection by sessions.connection.collectAsStateWithLifecycle()
     val start = remember { if (connection == ConnectionState.NotPaired) Routes.PAIRING else Routes.SESSIONS }
@@ -141,14 +143,16 @@ fun RafiqNavHost(
         ) { entry ->
             val sessionId = entry.arguments?.getString(Routes.SESSION_ID) ?: return@composable
             val viewModel = viewModel(key = sessionId) { SessionViewModel(sessions, sessionId) }
-            SessionRoute(
-                viewModel = viewModel,
-                onBack = { navController.popBackStack() },
-                onPairAgain = onPairAgain,
-                terminal = terminal,
-                approvals = approvals,
-                onOpenHooks = { navController.navigate(Routes.hooks(sessionId)) },
-            )
+            WithWebBrowsers(navController, sessionId) {
+                SessionRoute(
+                    viewModel = viewModel,
+                    onBack = { navController.popBackStack() },
+                    onPairAgain = onPairAgain,
+                    terminal = terminal,
+                    approvals = approvals,
+                    onOpenHooks = { navController.navigate(Routes.hooks(sessionId)) },
+                )
+            }
         }
         composable(
             route = Routes.HOOKS,
@@ -158,5 +162,6 @@ fun RafiqNavHost(
             val viewModel = viewModel(key = "hooks:$sessionId") { HookSetupViewModel(sessions, sessionId) }
             HookSetupRoute(viewModel = viewModel, onBack = { navController.popBackStack() })
         }
+        webBrowsers(sessions, navController, bridgeUrl)
     }
 }

@@ -30,62 +30,66 @@ data class WebUrl(
 
     companion object {
         /** Reads [raw], or returns null when it is not a URL this parser is sure about. */
-        @Suppress("ReturnCount") // One early return per rule reads better than a nested chain.
         fun parse(raw: String): WebUrl? {
-            if (raw.isEmpty() || raw.length > MAX_URL_LENGTH) return null
-            // A canonical URL from the WebView has neither. Their presence means someone is playing games.
-            if (raw.any { it <= ' ' || it == DEL || it == '\\' }) return null
             val colon = raw.indexOf(':')
-            if (colon <= 0) return null
-            val scheme = raw.substring(0, colon).lowercase()
-            if (!SCHEME.matches(scheme)) return null
+            val scheme = if (isPlausible(raw) && colon > 0) raw.substring(0, colon).lowercase() else null
+            if (scheme == null || !SCHEME.matches(scheme)) return null
             val rest = raw.substring(colon + 1)
-            if (!rest.startsWith("//")) return WebUrl(scheme, host = null, port = null, hasUserInfo = false)
-            val authorityEnd =
-                rest.indexOfAny(charArrayOf('/', '?', '#'), startIndex = 2).let {
-                    if (it <
-                        0
-                    ) {
-                        rest.length
-                    } else {
-                        it
-                    }
-                }
-            val authority = rest.substring(2, authorityEnd)
+            // No authority: `about:blank`, `javascript:...`, `mailto:...`. The scheme alone decides.
+            return if (rest.startsWith("//")) withAuthority(scheme, rest) else WebUrl(scheme, null, null, false)
+        }
+
+        // A canonical URL from the WebView has no space, control character or backslash. Their presence means
+        // someone is playing games with a parser, so the URL is refused rather than read one way or another.
+        private fun isPlausible(raw: String): Boolean =
+            raw.isNotEmpty() && raw.length <= MAX_URL_LENGTH && raw.none { it <= ' ' || it == DEL || it == '\\' }
+
+        private fun withAuthority(
+            scheme: String,
+            rest: String,
+        ): WebUrl? {
+            val end = rest.indexOfAny(charArrayOf('/', '?', '#'), startIndex = 2).takeIf { it >= 0 } ?: rest.length
+            val authority = rest.substring(2, end)
             val at = authority.lastIndexOf('@')
-            val hostAndPort = if (at >= 0) authority.substring(at + 1) else authority
-            val (host, port) = splitHostAndPort(hostAndPort) ?: return null
-            if ('%' in host || '@' in host) return null
+            val split = splitHostAndPort(if (at >= 0) authority.substring(at + 1) else authority)
+            val host = split?.first?.takeUnless { '%' in it } ?: return null
             // `file:///etc/passwd` has an empty host. It reads as no host, and the scheme decides.
-            return WebUrl(scheme, host.lowercase().ifEmpty { null }, port, hasUserInfo = at >= 0)
+            return WebUrl(scheme, host.lowercase().ifEmpty { null }, split.second, hasUserInfo = at >= 0)
         }
 
         private fun splitHostAndPort(hostAndPort: String): Pair<String, Int?>? {
-            val portText: String?
-            val host: String
-            if (hostAndPort.startsWith("[")) {
-                val close = hostAndPort.indexOf(']')
-                if (close < 0) return null
-                host = hostAndPort.substring(0, close + 1)
-                val after = hostAndPort.substring(close + 1)
-                portText =
-                    when {
-                        after.isEmpty() -> null
-                        after.startsWith(":") -> after.substring(1)
-                        else -> return null
+            val bracketed = hostAndPort.startsWith("[")
+            val hostEnd =
+                if (bracketed) {
+                    hostAndPort.indexOf(']') + 1
+                } else {
+                    hostAndPort.indexOf(':').let {
+                        if (it <
+                            0
+                        ) {
+                            hostAndPort.length
+                        } else {
+                            it
+                        }
                     }
-            } else {
-                val colon = hostAndPort.indexOf(':')
-                if (colon >= 0 && hostAndPort.indexOf(':', colon + 1) >= 0) return null
-                host = if (colon < 0) hostAndPort else hostAndPort.substring(0, colon)
-                portText = if (colon < 0) null else hostAndPort.substring(colon + 1)
-            }
-            // "host:" with nothing after the colon means the default port, as browsers read it.
-            if (portText.isNullOrEmpty()) return host to null
-            if (portText.length > MAX_PORT_DIGITS || portText.any { it !in '0'..'9' }) return null
-            val port = portText.toInt()
-            return if (port in 0..MAX_PORT) host to port else null
+                }
+            val host = hostAndPort.substring(0, hostEnd)
+            val after = hostAndPort.substring(hostEnd)
+            val valid = (!bracketed || hostEnd > 0) && (after.isEmpty() || after.startsWith(":"))
+            return if (valid) parsePort(after.removePrefix(":"))?.let { host to it.value } else null
         }
+
+        /** The port in [text], wrapped so that "no port" and "not a port" differ. "host:" means the default. */
+        private fun parsePort(text: String): Port? =
+            when {
+                text.isEmpty() -> Port(null)
+                text.length > MAX_PORT_DIGITS || text.any { it !in '0'..'9' } -> null
+                else -> text.toInt().takeIf { it in 0..MAX_PORT }?.let { Port(it) }
+            }
+
+        private class Port(
+            val value: Int?,
+        )
 
         private fun defaultPort(scheme: String): Int? =
             when (scheme) {
@@ -118,10 +122,20 @@ data class WebOrigin(
  */
 internal fun isLoopbackHost(host: String): Boolean {
     val name = host.lowercase().trimEnd('.')
-    if (name == "localhost" || name.endsWith(".localhost")) return true
-    if (name.startsWith("[")) return isLoopbackIpv6(name.removePrefix("[").removeSuffix("]"))
-    val ipv4 = parseIpv4Number(name) ?: return false
-    return ipv4 ushr IPV4_FIRST_OCTET_SHIFT == LOOPBACK_FIRST_OCTET || ipv4 == 0L
+    return when {
+        name == "localhost" || name.endsWith(".localhost") -> {
+            true
+        }
+
+        name.startsWith("[") -> {
+            isLoopbackIpv6(name.removePrefix("[").removeSuffix("]"))
+        }
+
+        else -> {
+            parseIpv4Number(name)?.let { it ushr IPV4_FIRST_OCTET_SHIFT == LOOPBACK_FIRST_OCTET || it == 0L }
+                ?: false
+        }
+    }
 }
 
 /** The hosts a sign-in callback may name, exactly as ADR 0015 lists them. */
@@ -129,17 +143,26 @@ internal val CALLBACK_HOSTS = setOf("localhost", "127.0.0.1", "[::1]")
 
 private fun isLoopbackIpv6(address: String): Boolean {
     val compact = address.lowercase()
-    if (compact == "::1" || compact == "::" || compact == "0:0:0:0:0:0:0:1" || compact == "0:0:0:0:0:0:0:0") {
-        return true
+    // IPv4-mapped forms of a loopback address, in dotted or hex spelling.
+    val mapped = MAPPED_PREFIXES.firstOrNull { compact.startsWith(it) }?.let { compact.removePrefix(it) }
+    return when {
+        compact in IPV6_LOOPBACK -> {
+            true
+        }
+
+        mapped == null -> {
+            false
+        }
+
+        else -> {
+            parseIpv4Number(mapped)?.let { it ushr IPV4_FIRST_OCTET_SHIFT == LOOPBACK_FIRST_OCTET }
+                ?: mapped.startsWith("7f")
+        }
     }
-    // IPv4-mapped and IPv4-compatible forms of a loopback address, in dotted or hex spelling.
-    val mapped = compact.removePrefix("::ffff:").removePrefix("0:0:0:0:0:ffff:")
-    if (mapped != compact) {
-        parseIpv4Number(mapped)?.let { return it ushr IPV4_FIRST_OCTET_SHIFT == LOOPBACK_FIRST_OCTET }
-        return mapped.startsWith("7f")
-    }
-    return false
 }
+
+private val IPV6_LOOPBACK = setOf("::1", "::", "0:0:0:0:0:0:0:1", "0:0:0:0:0:0:0:0")
+private val MAPPED_PREFIXES = listOf("::ffff:", "0:0:0:0:0:ffff:")
 
 /**
  * Reads an IPv4 address the way browsers do, so `2130706433`, `0x7f.1`, `127.1` and `017700000001` are all

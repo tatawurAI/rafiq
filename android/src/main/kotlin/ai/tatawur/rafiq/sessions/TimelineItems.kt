@@ -1,6 +1,7 @@
 package ai.tatawur.rafiq.sessions
 
 import ai.tatawur.rafiq.R
+import ai.tatawur.rafiq.client.NoticeDetail
 import ai.tatawur.rafiq.client.NoticeKind
 import ai.tatawur.rafiq.client.TimelineItem
 import ai.tatawur.rafiq.protocol.ContentBlock
@@ -10,6 +11,7 @@ import ai.tatawur.rafiq.protocol.ToolCallStatus
 import ai.tatawur.rafiq.ui.components.MarkdownText
 import ai.tatawur.rafiq.ui.theme.RafiqTheme
 import ai.tatawur.rafiq.ui.theme.plexMono
+import ai.tatawur.rafiq.web.LocalWebBrowsers
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.animateContentSize
@@ -181,6 +183,37 @@ fun NoticeLine(
     modifier: Modifier = Modifier,
     onOpenTerminal: (() -> Unit)? = null,
 ) {
+    val browsers = LocalWebBrowsers.current
+    when (val detail = notice.detail) {
+        is NoticeDetail.SignIn -> {
+            // Opens only in the sign-in browser, and only when the address names a host the card can show.
+            val open = browsers?.takeIf { notice.url != null && detail.host != null }
+            SignInCard(detail, onOpen = open?.let { { it.openSignIn(detail.authId) } }, modifier = modifier)
+        }
+
+        is NoticeDetail.Preview -> {
+            // An ended preview has no URL and stays as a line that opens nothing.
+            val open = browsers?.takeIf { notice.url != null }
+            PreviewCard(
+                detail,
+                ended = notice.url == null,
+                onOpen = open?.let { { it.openPreview(detail.previewId) } },
+                modifier = modifier,
+            )
+        }
+
+        null -> {
+            PlainNotice(notice, modifier, onOpenTerminal)
+        }
+    }
+}
+
+@Composable
+private fun PlainNotice(
+    notice: TimelineItem.Notice,
+    modifier: Modifier,
+    onOpenTerminal: (() -> Unit)?,
+) {
     val color =
         when (notice.kind) {
             NoticeKind.AUTH_REQUIRED, NoticeKind.ASK_AT_DESK, NoticeKind.CHAT_INCOMPLETE -> RafiqTheme.colors.needsYou
@@ -191,7 +224,8 @@ fun NoticeLine(
     // "Chat may be incomplete" opens Terminal, the ground truth, when this screen has it.
     val onTap: (() -> Unit)? =
         when {
-            url != null -> {
+            // Sign-ins and previews open only in their own browsers, from their cards. Never this way.
+            url != null && notice.kind != NoticeKind.AUTH_REQUIRED && notice.kind != NoticeKind.PREVIEW -> {
                 { uriHandler.openUri(url) }
             }
 

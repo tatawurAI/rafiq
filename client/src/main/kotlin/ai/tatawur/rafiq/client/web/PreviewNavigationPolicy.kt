@@ -53,9 +53,9 @@ class PreviewNavigationPolicy(
             ticketUrl: String,
             bridgeOrigin: WebOrigin?,
         ): PreviewNavigationPolicy? {
-            val announced = WebOrigin.of(announcedUrl) ?: return null
-            val ticket = WebOrigin.of(ticketUrl) ?: return null
-            val usable = ticket.scheme == HTTPS && ticket == announced && ticket != bridgeOrigin
+            val announced = WebOrigin.of(announcedUrl)
+            val ticket = WebOrigin.of(ticketUrl)
+            val usable = ticket != null && ticket.scheme == HTTPS && ticket == announced && ticket != bridgeOrigin
             return if (usable) PreviewNavigationPolicy(ticket, bridgeOrigin) else null
         }
     }

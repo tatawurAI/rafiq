@@ -7,6 +7,9 @@ import ai.tatawur.rafiq.bridge.hook.HookChannel
 import ai.tatawur.rafiq.bridge.hook.HookSettings
 import ai.tatawur.rafiq.bridge.hook.HookSetup
 import ai.tatawur.rafiq.bridge.hook.NoopHookSink
+import ai.tatawur.rafiq.bridge.net.BridgeSessionRoots
+import ai.tatawur.rafiq.bridge.net.SystemSessionPorts
+import ai.tatawur.rafiq.bridge.preview.Previews
 import ai.tatawur.rafiq.bridge.projects.FolderCatalog
 import ai.tatawur.rafiq.bridge.push.HttpPushSender
 import ai.tatawur.rafiq.bridge.push.PushNotifier
@@ -16,6 +19,8 @@ import ai.tatawur.rafiq.bridge.server.BridgeSecurity
 import ai.tatawur.rafiq.bridge.server.DeviceAdminServer
 import ai.tatawur.rafiq.bridge.server.DeviceService
 import ai.tatawur.rafiq.bridge.server.InMemoryConnectionRegistry
+import ai.tatawur.rafiq.bridge.server.LoggingAuditLog
+import ai.tatawur.rafiq.bridge.server.TailscaleIdentityCheck
 import ai.tatawur.rafiq.bridge.server.installIdentityCheck
 import ai.tatawur.rafiq.bridge.sessions.SessionManager
 import ai.tatawur.rafiq.bridge.sessions.isTmuxSessionId
@@ -95,6 +100,7 @@ fun main(args: Array<String>) {
     }
     // After recovery, so the events recovery writes about the past are never pushed.
     val push = startPush(config, deviceStore, eventLog, sessions, scope)
+    val previews = startPreviews(config, eventLog, sessions, terminal, devices, connections, scope)
     terminal?.source?.start(scope)
     terminal?.let { warnAboutInheritedSecrets(it) }
     val hookChannel = hookDir?.let { dir -> HookChannel(dir, claude ?: NoopHookSink, scope).start() }
@@ -115,11 +121,14 @@ fun main(args: Array<String>) {
                 push = push,
                 files = ProjectFileBrowser(fileScope),
                 diffs = GitDiffer(fileScope),
+                previews = previews,
             )
             // After the token check, so a request with no token still gets 401 first.
             installIdentityCheck(config.tailscaleLogin)
         }.start(wait = true)
     } finally {
+        // Before the log closes, so each open preview gets its preview_ended.
+        runBlocking { previews?.stop() }
         hookChannel?.close()
         runBlocking { claude?.close() }
         adminServer?.close()
@@ -153,6 +162,39 @@ internal fun startPush(
         )
     runBlocking { notifier.start() }
     return StorePushRegistry(deviceStore)
+}
+
+/**
+ * Live previews (ADR 0015): the proxies and the watcher, started, or null with no `RAFIQ_PREVIEW_SLOTS`, which leaves
+ * the open route out and emits no preview event. Either way, previews a restart left open in the log are ended first.
+ */
+@Suppress("LongParameterList") // Start-up pieces previews need, each built in main.
+private fun startPreviews(
+    config: BridgeConfig,
+    eventLog: EventLog,
+    sessions: SessionManager,
+    terminal: TerminalService?,
+    devices: DeviceService,
+    connections: InMemoryConnectionRegistry,
+    scope: CoroutineScope,
+): Previews? {
+    runBlocking { Previews.endLeftovers(eventLog::openPreviews, { id, payload -> eventLog.append(id, payload) }, null) }
+    if (!config.previews.enabled) return null
+    val roots = BridgeSessionRoots(sessions::agentProcessId, terminal?.gate)
+    val ports = SystemSessionPorts(roots, reserved = { config.previews.reservedPorts + config.port })
+    val previews =
+        Previews(
+            settings = config.previews,
+            ports = ports,
+            append = { id, payload -> eventLog.append(id, payload) },
+            deviceActive = { id -> devices.devices().any { it.id == id && it.revokedAtMs == null } },
+            connections = connections,
+            audit = LoggingAuditLog(),
+            identity = config.tailscaleLogin?.let(::TailscaleIdentityCheck),
+            scope = scope,
+        )
+    previews.start(scope, Previews.liveSessions({ sessions.sessions().map { it.id } }, roots))
+    return previews
 }
 
 /** With tmux sessions off none of this exists, so no tmux command runs and no tmux session is listed. */

@@ -1,6 +1,7 @@
 package ai.tatawur.rafiq.bridge.preview
 
 import ai.tatawur.rafiq.bridge.net.SessionPorts
+import ai.tatawur.rafiq.bridge.net.SessionRoots
 import ai.tatawur.rafiq.bridge.server.AuditLog
 import ai.tatawur.rafiq.bridge.server.ConnectionRegistry
 import ai.tatawur.rafiq.bridge.server.TailscaleIdentityCheck
@@ -10,9 +11,13 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flow
 import org.slf4j.LoggerFactory
 import java.util.concurrent.Executors
+import kotlin.time.Duration
 
 /** What [Previews.open] did. */
 sealed interface OpenResult {
@@ -117,6 +122,22 @@ class Previews(
 
     companion object {
         private val logger = LoggerFactory.getLogger(Previews::class.java)
+
+        /**
+         * The sessions that have a live process right now, looked at every [every]: those of [sessionIds] whose
+         * [roots] are not empty. A session without one is not watched, so no tool runs for it.
+         */
+        fun liveSessions(
+            sessionIds: suspend () -> List<String>,
+            roots: SessionRoots,
+            every: Duration = SessionPorts.POLL_INTERVAL,
+        ): Flow<Set<String>> =
+            flow {
+                while (true) {
+                    emit(sessionIds().filter { roots.of(it).isNotEmpty() }.toSet())
+                    delay(every)
+                }
+            }.distinctUntilChanged()
 
         /**
          * Appends `preview_ended` for every preview [openInLog] lists, at start-up: the proxies that served them did

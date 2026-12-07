@@ -126,15 +126,16 @@ class PreviewTickets(
         deviceActive: suspend (String) -> Boolean,
     ): Redemption {
         // Removed before any check, so two requests with the same ticket cannot both pass.
-        val grant = tickets.remove(Digest.of(ticket)) ?: return Redemption.Refused(Redemption.UNKNOWN, null)
+        val grant = tickets.remove(Digest.of(ticket))
         val refusal =
             when {
+                grant == null -> Redemption.UNKNOWN
                 grant.previewId != previewId -> Redemption.OTHER_PREVIEW
                 grant.expiresAtMs <= now() -> Redemption.EXPIRED
                 !deviceActive(grant.deviceId) -> Redemption.DEVICE_NOT_ACTIVE
                 else -> null
             }
-        if (refusal != null) return Redemption.Refused(refusal, grant.deviceId)
+        if (grant == null || refusal != null) return Redemption.Refused(refusal ?: Redemption.UNKNOWN, grant?.deviceId)
         val value = randomValue(COOKIE_BYTES)
         cookies[Digest.of(value)] = Grant(previewId, grant.deviceId, now() + cookieLifetime.inWholeMilliseconds)
         return Redemption.Granted(IssuedCookie(value, grant.deviceId))

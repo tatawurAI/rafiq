@@ -37,13 +37,17 @@ class BridgeSessionRoots(
     ): Set<Long> {
         if (!isTmuxSessionId(sessionId)) return setOfNotNull(agentProcessId(sessionId))
         val name = sessionId.removePrefix(TMUX_SESSION_PREFIX)
-        if (tmux?.settings?.allows(name) != true) return emptySet()
+        val allowed = tmux?.settings?.allows(name) == true
         // The exact name, never a prefix: tmux would match `=name` the same way.
-        return panes
-            .get(fresh)
-            .filter { it.sessionName == name }
-            .map { it.panePid.toLong() }
-            .toSet()
+        return if (!allowed) {
+            emptySet()
+        } else {
+            panes
+                .get(fresh)
+                .filter { it.sessionName == name }
+                .map { it.panePid.toLong() }
+                .toSet()
+        }
     }
 
     private suspend fun listPanes(): List<PaneInfo> =

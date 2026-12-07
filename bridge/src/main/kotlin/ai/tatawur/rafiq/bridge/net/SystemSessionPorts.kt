@@ -119,9 +119,10 @@ internal class SystemSessionPorts(
         val rootPids = if (fresh) roots.of(sessionId) else roots.recent(sessionId)
         if (rootPids.isEmpty()) return Look.NoProcess
         val snapshot = snapshots.get(fresh)
-        val table = snapshot.table ?: return Look.Failed
-        val tree = ProcessTree.descendants(rootPids, table)
+        val table = snapshot.table
+        val tree = table?.let { ProcessTree.descendants(rootPids, it) }
         return when {
+            table == null || tree == null -> Look.Failed
             tree.isEmpty() -> Look.NoProcess
             else -> seen(tree, table, snapshot.listing ?: ListenerSnapshot.Failed)
         }

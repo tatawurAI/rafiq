@@ -216,17 +216,7 @@ class PreviewProxy(
     private suspend fun accept(listener: Listener) =
         coroutineScope {
             while (true) {
-                val client =
-                    try {
-                        acceptClient(listener.server)
-                    } catch (failure: IOException) {
-                        // Closed by closeAll: the slot is done. Anything else, such as running out of file
-                        // descriptors, may pass, so the slot keeps serving after a short pause.
-                        if (listener.server.isClosed) return@coroutineScope
-                        acceptFailed(listener.slot, failure)
-                        delay(ACCEPT_RETRY)
-                        continue
-                    }
+                val client = nextClient(listener) ?: return@coroutineScope
                 if (!clients.tryAcquire()) {
                     client.closeQuietly()
                     continue
@@ -265,6 +255,22 @@ class PreviewProxy(
         }
         if (refusalAudits.incrementAndGet() > MAX_REFUSAL_AUDITS) return
         audit.preview(refused.deviceId ?: UNKNOWN_DEVICE, preview.sessionId, preview.id, preview.port, refused.reason)
+    }
+
+    /**
+     * The next client of [listener], or null once its server socket is closed by [closeAll]. Any other failure, such
+     * as running out of file descriptors, may pass, so it is logged and tried again after a short pause.
+     */
+    private suspend fun nextClient(listener: Listener): Socket? {
+        while (true) {
+            try {
+                return acceptClient(listener.server)
+            } catch (failure: IOException) {
+                if (listener.server.isClosed) return null
+                acceptFailed(listener.slot, failure)
+                delay(ACCEPT_RETRY)
+            }
+        }
     }
 
     /** Logs a failed accept on [slot], at most once a minute across every slot. */

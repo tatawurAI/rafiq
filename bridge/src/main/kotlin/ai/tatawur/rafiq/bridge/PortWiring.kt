@@ -87,14 +87,13 @@ internal suspend fun startPreviews(
             )
         }
     Previews.endLeftovers(log.openPreviews, log.append, previews?.registry)
-    if (previews == null) return null
-    if (previews.slots.isEmpty()) {
+    val serving = previews?.takeIf { it.slots.isNotEmpty() }
+    if (previews != null && serving == null) {
         LoggerFactory
             .getLogger("ai.tatawur.rafiq.bridge")
             .warn("No slot of ${PreviewSettings.SLOTS} could be bound, so previews are off until the bridge restarts.")
         previews.stop()
-        return null
     }
-    previews.start(scope, Previews.liveSessions(sessionIds, roots))
-    return previews
+    serving?.start(scope, Previews.liveSessions(sessionIds, roots))
+    return serving
 }

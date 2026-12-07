@@ -239,6 +239,13 @@ class DeviceCodeDetectorTest {
     }
 
     @Test
+    fun a_code_longer_than_sixteen_characters_is_not_a_sign_in() {
+        assertNull(
+            DeviceCodeDetector.detect("Open https://github.com/login/device and enter the code KLMNP-QRSTV-WXYZ2\n"),
+        )
+    }
+
+    @Test
     fun an_unknown_page_you_are_not_told_to_visit_is_not_a_sign_in() {
         val output = "GET https://api.example.com/v1/forecast returned status code KLMN-PQRS\n"
 

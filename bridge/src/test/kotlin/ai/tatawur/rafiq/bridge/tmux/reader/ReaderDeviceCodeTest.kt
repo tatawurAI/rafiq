@@ -140,6 +140,17 @@ class ReaderDeviceCodeTest {
         }
 
     @Test
+    fun a_session_that_is_not_on_the_allow_list_is_never_read() =
+        runTest {
+            val reader = reader(log, io, FakeStatuses(AgentStatus.BUSY), allows = { false })
+            signInRunning(reader)
+            settle(30_000)
+
+            assertEquals(0, io.captures)
+            assertTrue(log.events.isEmpty())
+        }
+
+    @Test
     fun a_pane_that_cannot_be_read_puts_up_nothing_and_the_polls_go_on() =
         runTest {
             val statuses = FakeStatuses(AgentStatus.BUSY)
@@ -160,7 +171,8 @@ class ReaderDeviceCodeTest {
             signInRunning(reader)
 
             assertEquals(1, log.all<EventPayload.AuthRequired>().size)
-            for (line in listOf("I will sign in to GitHub first", "First copy your one-time code", "Running")) {
+            val rest = listOf("I will sign in to GitHub first", "First copy your one-time code", "Running", "GH_TOKEN")
+            for (line in rest) {
                 assertTrue(log.events.none { line in it.toString() }, "pane text in the log: $line")
             }
         }
@@ -187,6 +199,7 @@ class ReaderDeviceCodeTest {
             ⏺ Bash(gh auth login --web)
               ⎿  ! First copy your one-time code: WDJB-MJHT
                  Open this URL to continue in your web browser: https://github.com/login/device
+                 GH_TOKEN=replace-with-a-long-random-value
                  Running…
             ────────────────────────────────────────
             ❯

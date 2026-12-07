@@ -81,7 +81,10 @@ internal class SignInPage(
 /** True for text that can be a real device code, not a placeholder such as `XXXX-XXXX` or `ABCD-1234`. */
 internal fun isPlausibleCode(code: String): Boolean {
     val symbols = code.replace("-", "")
-    return symbols.length in CODE_LENGTH && symbols.toSet().size > 1 && symbols !in PLACEHOLDER_CODES
+    return code.length <= MAX_CODE_CHARS &&
+        symbols.length >= MIN_CODE_SYMBOLS &&
+        symbols.toSet().size > 1 &&
+        symbols !in PLACEHOLDER_CODES
 }
 
 /** A provider's device page: the host, path and fragment that name it. */
@@ -107,8 +110,11 @@ private val PAGES =
         DevicePage("AWS", Regex("""[a-z0-9-]+\.awsapps\.com"""), fragment = Regex(".*device.*")),
     )
 
-/** Letters and digits in a code, without dashes. Real codes have 8 or 9. */
-private val CODE_LENGTH = 6..16
+/** The longest code, dashes included (ADR 0015). */
+private const val MAX_CODE_CHARS = 16
+
+/** The fewest letters and digits in a code. Real codes have 8 or 9, and shorter tokens are too often words. */
+private const val MIN_CODE_SYMBOLS = 6
 
 private val PLACEHOLDER_CODES = setOf("ABCD1234", "ABCDEFGH", "12345678", "1234ABCD", "ABCDEF", "123456")
 

@@ -8,7 +8,8 @@ import kotlin.test.assertTrue
 /**
  * ADR 0015 rules about the app's WebViews that no JVM test can see at runtime, checked in the source instead:
  * no JavaScript interface anywhere, one place that builds a WebView, no cleartext exception, a sign-in page
- * that screenshots cannot capture, and a wipe at app start for a browser the system killed.
+ * that screenshots cannot capture, a wipe at app start for a browser the system killed, and WebView debugging
+ * in debug builds only.
  * Gradle runs unit tests from the module folder, so paths are relative to `android/`.
  */
 class WebViewRulesTest {
@@ -47,7 +48,19 @@ class WebViewRulesTest {
         assertTrue("WebStore.wipeLeftOver(this)" in application.substringAfter("override fun onCreate()"))
     }
 
+    @Test
+    fun web_view_debugging_follows_the_debug_build_and_is_never_forced_on() {
+        val calls =
+            kotlinSources.flatMap { file ->
+                DEBUGGING_CALL.findAll(file.readText()).map { file.name to it.groupValues[1].trim() }.toList()
+            }
+        assertEquals(listOf("RafiqApplication.kt" to "BuildConfig.DEBUG"), calls)
+    }
+
     private companion object {
+        // Every call, whatever it is passed: anything but BuildConfig.DEBUG fails the test.
+        val DEBUGGING_CALL = Regex("""setWebContentsDebuggingEnabled\(([^)]*)\)""")
+
         // `WebView(context)`, qualified or not. Not `LockedWebView(`, and not a type in a signature.
         val WEB_VIEW_CONSTRUCTOR = Regex("""(?<![A-Za-z0-9_])WebView\(""")
     }

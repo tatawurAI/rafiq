@@ -16,6 +16,8 @@ import java.net.BindException
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -182,6 +184,42 @@ class PreviewHardeningTest {
         }
         scope.cancel()
         devices.close()
+    }
+
+    @Test
+    fun a_failed_accept_that_is_not_a_close_is_logged_once_and_the_slot_keeps_serving() {
+        val devices = DeviceFixture()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val logs = CopyOnWriteArrayList<String>()
+        val failures = AtomicInteger(3)
+        val proxy =
+            PreviewProxy(
+                tickets = PreviewTickets(),
+                ports = FakeSessionPorts(),
+                deviceActive = { true },
+                connections = devices.registry,
+                audit = LoggingAuditLog { },
+                identity = null,
+                onPortLost = {},
+                scope = scope,
+                host = PREVIEW_HOST,
+                log = logs::add,
+                acceptClient = { server ->
+                    if (failures.getAndDecrement() > 0) throw IOException("Too many open files")
+                    server.accept()
+                },
+            )
+        val slot = PreviewSlot(8443, freePort())
+        try {
+            assertEquals(listOf(slot), proxy.bind(listOf(slot)))
+
+            assertEquals(503, exchange(slot.localPort, browserRequest("/")).status)
+            assertEquals(1, logs.count { "could not accept" in it }, logs.toString())
+        } finally {
+            proxy.closeAll()
+            scope.cancel()
+            devices.close()
+        }
     }
 
     @Test

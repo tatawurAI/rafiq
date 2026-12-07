@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.slf4j.LoggerFactory
 import java.io.BufferedInputStream
@@ -29,6 +30,7 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -105,6 +107,7 @@ data class ProxyLimits(
  * @param identity the Tailscale login check, or null without `RAFIQ_TAILSCALE_LOGIN`.
  * @param onPortLost ends a preview whose port is no longer the session's.
  * @param dispatcher runs the blocking socket work. Virtual threads by default.
+ * @param acceptClient takes the next client from a slot's server socket. Tests make it fail.
  */
 @Suppress("TooManyFunctions", "LongParameterList") // A function per step of a request; each part is replaceable.
 class PreviewProxy(
@@ -122,6 +125,7 @@ class PreviewProxy(
     private val now: () -> Long = System::currentTimeMillis,
     private val nanos: () -> Long = System::nanoTime,
     private val log: (String) -> Unit = { logger.info(it) },
+    private val acceptClient: (ServerSocket) -> Socket = ServerSocket::accept,
 ) : SlotListeners {
     /** A slot's listener, bound for the bridge's lifetime, and the preview it serves right now, if any. */
     private inner class Listener(
@@ -206,14 +210,22 @@ class PreviewProxy(
         listeners.clear()
     }
 
+    /** When an accept last failed and was logged, for [acceptFailed]. */
+    private val lastAcceptWarningMs = AtomicLong(Long.MIN_VALUE)
+
     private suspend fun accept(listener: Listener) =
         coroutineScope {
             while (true) {
                 val client =
                     try {
-                        listener.server.accept()
-                    } catch (_: IOException) {
-                        return@coroutineScope
+                        acceptClient(listener.server)
+                    } catch (failure: IOException) {
+                        // Closed by closeAll: the slot is done. Anything else, such as running out of file
+                        // descriptors, may pass, so the slot keeps serving after a short pause.
+                        if (listener.server.isClosed) return@coroutineScope
+                        acceptFailed(listener.slot, failure)
+                        delay(ACCEPT_RETRY)
+                        continue
                     }
                 if (!clients.tryAcquire()) {
                     client.closeQuietly()
@@ -233,6 +245,19 @@ class PreviewProxy(
                 }
             }
         }
+
+    /** Logs a failed accept on [slot], at most once a minute across every slot. */
+    private fun acceptFailed(
+        slot: PreviewSlot,
+        failure: IOException,
+    ) {
+        val nowMs = now()
+        val last = lastAcceptWarningMs.get()
+        val due = last == Long.MIN_VALUE || nowMs - last >= ACCEPT_WARNING_INTERVAL_MS
+        if (due && lastAcceptWarningMs.compareAndSet(last, nowMs)) {
+            log("Preview slot ${slot.publicPort} could not accept a connection (${failure.javaClass.simpleName}).")
+        }
+    }
 
     @Suppress("ReturnCount") // A return where the connection ends early: no head, a bad one, or an idle slot.
     private suspend fun serve(
@@ -719,6 +744,8 @@ class PreviewProxy(
                 "upgrade",
             )
         private const val BACKLOG = 64
+        private val ACCEPT_RETRY = 100.milliseconds
+        private const val ACCEPT_WARNING_INTERVAL_MS = 60_000L
         private const val PIPE_BUFFER = 16 * 1024
         private const val MAX_RESPONSE_HEAD = 64 * 1024
         private const val BAD_REQUEST = 400

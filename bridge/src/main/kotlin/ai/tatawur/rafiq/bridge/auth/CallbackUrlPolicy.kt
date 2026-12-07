@@ -142,13 +142,14 @@ object CallbackUrlPolicy {
         }
     }
 
-    /** The query's `name=value` pairs, raw, or null for a malformed percent escape. Names are not decoded. */
-    private fun queryParams(query: String): List<Pair<String, String>>? =
-        if (BAD_ESCAPE.containsMatchIn(query)) {
-            null
-        } else {
+    /** The query's raw `name=value` pairs, or null for a malformed escape or an escaped name. */
+    private fun queryParams(query: String): List<Pair<String, String>>? {
+        val params =
             query.split('&').filter(String::isNotEmpty).map { it.substringBefore('=') to it.substringAfter('=', "") }
-        }
+        // An escaped name such as `st%61te` would be a second `state` to the tool that decodes it, yet not to the
+        // single-state rule here. No real callback escapes a name, so any `%` in one refuses the whole URL.
+        return if (BAD_ESCAPE.containsMatchIn(query) || params.any { '%' in it.first }) null else params
+    }
 
     /** Decodes `%XX` escapes. `+` stays as it is. Null for a malformed escape or a decoded control character. */
     private fun percentDecode(text: String): String? {

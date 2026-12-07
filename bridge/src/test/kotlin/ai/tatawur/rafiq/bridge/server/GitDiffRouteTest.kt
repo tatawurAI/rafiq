@@ -1,6 +1,7 @@
 package ai.tatawur.rafiq.bridge.server
 
 import ai.tatawur.rafiq.bridge.BridgeFixture
+import ai.tatawur.rafiq.bridge.files.FileScope
 import ai.tatawur.rafiq.bridge.files.GitDiffer
 import ai.tatawur.rafiq.protocol.FileChangeKind
 import ai.tatawur.rafiq.protocol.api.DiffFile
@@ -217,8 +218,8 @@ class GitDiffRouteTest {
         testApplication {
             val hang = write(dir, "bin/slow-git", "#!/bin/sh\nexec sleep 60\n")
             Files.setPosixFilePermissions(hang, PosixFilePermissions.fromString("rwx------"))
-            val differ = GitDiffer(home = home, git = listOf(hang.toString()), callTimeout = 1.seconds)
-            val http = startFileBridge(dir.resolve("data"), project, home, opened, differ)
+            val differ = GitDiffer(FileScope(home), git = hang, callTimeout = 1.seconds)
+            val http = startFileBridge(dir.resolve("data"), project, home, opened, differ = differ)
 
             val answer = http.diff()
 

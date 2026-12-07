@@ -97,6 +97,14 @@ class LoopbackRelayTest {
     }
 
     @Test
+    fun an_interim_1xx_status_is_no_answer() {
+        // A 100 Continue says nothing about whether the tool took the code, so it must not read as delivered.
+        tool.answer("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\n\r\n")
+
+        assertEquals(LoopbackRelay.Result.NoAnswer, runBlocking { relay.send(target()) })
+    }
+
+    @Test
     fun a_port_with_no_listener_is_not_connected() {
         val closed = ServerSocket(0, 1, loopback).use { it.localPort }
 

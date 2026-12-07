@@ -53,15 +53,21 @@ class ProjectModel(
 
     fun selectTab(tab: ProjectTab) = mutableState.update { it.copy(tab = tab) }
 
-    /** Shows the changes in [scope]. A change open in the viewer is shown again in the new scope. */
+    /**
+     * Shows the changes in [scope]. A change open in the viewer is shown again in the new scope, and its patch
+     * from the old scope, if still on its way, is dropped. An open file stays as it is.
+     */
     fun setScope(scope: DiffScope) {
         if (scope == mutableState.value.changes.scope) return
         val open = mutableState.value.viewer as? Viewer.Change
-        if (open != null) pending = open.path
+        if (open != null) {
+            viewerJob?.cancel()
+            pending = open.path
+        }
         mutableState.update {
             it.copy(
                 changes = it.changes.copy(scope = scope),
-                viewer = open?.copy(body = Loadable.Loading),
+                viewer = open?.copy(body = Loadable.Loading) ?: it.viewer,
             )
         }
         reloadChanges()
@@ -95,6 +101,7 @@ class ProjectModel(
                 else -> null
             }
         viewerJob?.cancel()
+        pending = null
         mutableState.update { it.copy(viewer = Viewer.Change(file.path, file, body ?: Loadable.Loading)) }
         if (body != null) return
         val scopeNow = mutableState.value.changes.scope
@@ -103,8 +110,8 @@ class ProjectModel(
                 val result = files.diff(sessionId, scopeNow, file.path)
                 val loaded =
                     if (result is CommandResult.Ok) {
-                        val lines = withContext(background) { parsePatch(result.value.patch) }
-                        Loadable.Ready(ChangeBody.Patch(lines, result.value.truncated))
+                        val code = withContext(background) { CodeText.ofPatch(parsePatch(result.value.patch)) }
+                        Loadable.Ready(ChangeBody.Patch(code, result.value.truncated))
                     } else {
                         failed(result)
                     }
@@ -144,7 +151,7 @@ class ProjectModel(
             scope.launch {
                 val result = files.listing(sessionId, folder.path, cursor)
                 if (result !is CommandResult.Ok) {
-                    setMore(folder.path, MorePage.Failed(result.fileProblem()))
+                    setMore(folder.path, MorePage.Failed(failed(result)))
                     return@launch
                 }
                 mutableState.update { state ->
@@ -174,8 +181,15 @@ class ProjectModel(
         }
     }
 
-    /** Opens the file at [path], relative to the project folder, in the viewer. */
+    /**
+     * Opens the file at [path], relative to the project folder, in the viewer. A path that is not
+     * project-relative is refused here and never sent to your server.
+     */
     fun openFile(path: String) {
+        if (!isProjectRelative(path)) {
+            showFile(path, Loadable.Failed(FileProblem.INVALID_PATH))
+            return
+        }
         showFile(path, Loadable.Loading)
         viewerJob =
             scope.launch {
@@ -187,8 +201,9 @@ class ProjectModel(
                         }
 
                         result is CommandResult.Ok -> {
-                            val lines = withContext(background) { fileLines(result.value.text.orEmpty()) }
-                            Loadable.Ready(FileBody.Text(lines, result.value.sizeBytes, result.value.truncated))
+                            val code =
+                                withContext(background) { CodeText.ofFile(fileLines(result.value.text.orEmpty())) }
+                            Loadable.Ready(FileBody.Text(code, result.value.sizeBytes, result.value.truncated))
                         }
 
                         result.fileProblem() == FileProblem.WITHHELD -> {
@@ -287,7 +302,7 @@ class ProjectModel(
                     openChange(file)
                 } else {
                     viewerJob?.cancel()
-                    val unchanged = ChangeBody.Unchanged(canOpen = !path.startsWith("/"))
+                    val unchanged = ChangeBody.Unchanged(canOpen = isProjectRelative(path))
                     mutableState.update { it.copy(viewer = Viewer.Change(path, null, Loadable.Ready(unchanged))) }
                 }
             }
@@ -295,19 +310,19 @@ class ProjectModel(
             result.fileProblem() == FileProblem.NOT_A_REPO -> {
                 pending = null
                 mutableState.update { it.copy(viewer = null) }
-                if (!path.startsWith("/")) openFile(path)
+                if (isProjectRelative(path)) openFile(path)
             }
 
             else -> {
                 // Shown in the viewer only when it waits for this path. Retrying there asks again.
-                val problem = result.fileProblem()
                 mutableState.update { state ->
                     val open = state.viewer as? Viewer.Change
-                    if (open?.path == path) state.copy(viewer = open.copy(body = Loadable.Failed(problem))) else state
+                    if (open?.path == path) state.copy(viewer = open.copy(body = failed(result))) else state
                 }
             }
         }
     }
 
-    private fun failed(result: CommandResult<*>): Loadable.Failed = Loadable.Failed(result.fileProblem())
+    private fun failed(result: CommandResult<*>): Loadable.Failed =
+        Loadable.Failed(result.fileProblem(), (result as? CommandResult.RateLimited)?.retryAfterMs)
 }

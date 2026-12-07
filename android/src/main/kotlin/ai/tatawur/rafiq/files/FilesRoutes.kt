@@ -2,9 +2,6 @@ package ai.tatawur.rafiq.files
 
 import ai.tatawur.rafiq.ui.fold.LocalHinge
 import android.net.Uri
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.remember
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
@@ -34,6 +31,7 @@ internal object FilesRoutes {
     fun NavGraphBuilder.projectScreen(
         files: ProjectFiles,
         navController: NavHostController,
+        onPairAgain: () -> Unit,
     ) {
         composable(
             route = PROJECT,
@@ -53,36 +51,19 @@ internal object FilesRoutes {
                 viewModel(key = "files:$sessionId:${changed.orEmpty()}") {
                     ProjectViewModel(files, sessionId, changed)
                 }
-            ProjectRoute(viewModel, onBack = { navController.popBackStack() }, hinge = LocalHinge.current)
-        }
-    }
-}
-
-/**
- * Offers the project screen of session [sessionId] to [content], the session view, through
- * [LocalProjectLinks]: its header's Files button and its edit cards' file names. With [enabled] false the
- * session view offers neither.
- */
-@Composable
-fun ProvideProjectLinks(
-    sessionId: String,
-    navController: NavHostController,
-    enabled: Boolean,
-    content: @Composable () -> Unit,
-) {
-    val links =
-        remember(sessionId, navController, enabled) {
-            if (!enabled) return@remember null
-            ProjectLinks(
-                openFiles = { navController.navigate(FilesRoutes.project(sessionId)) },
-                openChange = { path -> navController.navigate(FilesRoutes.project(sessionId, path)) },
+            ProjectRoute(
+                viewModel,
+                onBack = { navController.popBackStack() },
+                onPairAgain = onPairAgain,
+                hinge = LocalHinge.current,
             )
         }
-    CompositionLocalProvider(LocalProjectLinks provides links, content = content)
+    }
 }
 
 /** Adds the project screen to the app's graph. See [FilesRoutes.projectScreen]. */
 fun NavGraphBuilder.filesRoutes(
     files: ProjectFiles,
     navController: NavHostController,
-) = with(FilesRoutes) { projectScreen(files, navController) }
+    onPairAgain: () -> Unit,
+) = with(FilesRoutes) { projectScreen(files, navController, onPairAgain) }

@@ -9,12 +9,12 @@
   <string name="files_project_folder">Project</string>
   <string name="files_close">Close</string>
   <string name="files_try_again">Try again</string>
+  <string name="files_pair_again">Pair again</string>
   <string name="files_pick_below">Pick a change or a file below to read it here.</string>
   <string name="files_wrap_on">Wrap long lines</string>
   <string name="files_wrap_off">Scroll long lines sideways</string>
   <string name="code_line_added">Added line</string>
   <string name="code_line_removed">Removed line</string>
-  <string name="files_long_lines_cut">Very long lines are cut here. Wrap lines to read them whole.</string>
 
   <!-- Changes -->
   <string name="changes_scope_head">Since last commit</string>
@@ -95,4 +95,8 @@
     <item quantity="other">%1$d lines removed</item>
   </plurals>
   <string name="change_counts_description">%1$s, %2$s</string>
+  <plurals name="files_retry_in">
+    <item quantity="one">You can try again in %1$d second.</item>
+    <item quantity="other">You can try again in %1$d seconds.</item>
+  </plurals>
 </resources>

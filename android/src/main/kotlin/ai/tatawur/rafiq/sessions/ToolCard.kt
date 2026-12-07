@@ -3,7 +3,6 @@ package ai.tatawur.rafiq.sessions
 import ai.tatawur.rafiq.R
 import ai.tatawur.rafiq.client.NoticeKind
 import ai.tatawur.rafiq.client.TimelineItem
-import ai.tatawur.rafiq.files.LocalProjectLinks
 import ai.tatawur.rafiq.files.editTarget
 import ai.tatawur.rafiq.files.nameOf
 import ai.tatawur.rafiq.protocol.ContentBlock
@@ -94,6 +93,7 @@ private fun toolStatusLabel(status: ToolCallStatus): Int =
  * @param expanded whether the output shows. The screen keeps it, so it survives recomposition.
  * @param answerBelow shows the approval without its options, because the half-folded bottom pane
  *   already carries them. The same buttons never show twice on one screen.
+ * @param onShowChange opens the change to the file an edit card names, or null to offer no link.
  */
 @Composable
 fun ToolCard(
@@ -104,6 +104,7 @@ fun ToolCard(
     onAnswer: (optionId: String) -> Unit,
     modifier: Modifier = Modifier,
     answerBelow: Boolean = false,
+    onShowChange: ((path: String) -> Unit)? = null,
 ) {
     val spacing = RafiqTheme.spacing
     val colors = RafiqTheme.colors
@@ -118,7 +119,7 @@ fun ToolCard(
             ToolCardHeader(tool, expanded, onToggle)
             if (expanded) {
                 HorizontalDivider(color = colors.border, thickness = spacing.hairline)
-                ShowChangeLink(tool)
+                onShowChange?.let { ShowChangeLink(tool, it) }
                 Text(
                     text = tool.output ?: stringResource(R.string.tool_no_output),
                     modifier = Modifier.padding(horizontal = spacing.smallMedium, vertical = spacing.small),
@@ -150,11 +151,13 @@ fun ToolCard(
 
 /** On an edit card, opens the change to the file it names. Shows nothing when the card names no file. */
 @Composable
-private fun ShowChangeLink(tool: TimelineItem.Tool) {
-    val links = LocalProjectLinks.current ?: return
+private fun ShowChangeLink(
+    tool: TimelineItem.Tool,
+    onShowChange: (path: String) -> Unit,
+) {
     val path = remember(tool.kind, tool.inputSummary) { editTarget(tool.kind, tool.inputSummary) } ?: return
     TextButton(
-        onClick = { links.openChange(path) },
+        onClick = { onShowChange(path) },
         modifier = Modifier.heightIn(min = RafiqTheme.spacing.minTouchTarget),
     ) {
         Text(

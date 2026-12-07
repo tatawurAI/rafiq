@@ -103,6 +103,8 @@ fun SessionRoute(
     terminal: TerminalAccess? = null,
     approvals: ApprovalGate? = null,
     onOpenHooks: () -> Unit = {},
+    onOpenFiles: (() -> Unit)? = null,
+    onShowChange: ((path: String) -> Unit)? = null,
     landAtLatest: Boolean = false,
     onLandedAtLatest: () -> Unit = {},
 ) {
@@ -113,7 +115,7 @@ fun SessionRoute(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.checkHooks() }
     val inTmux = state.inTmux
     val actions =
-        remember(viewModel, onBack, onPairAgain, approve, inTmux, onOpenHooks) {
+        remember(viewModel, onBack, onPairAgain, approve, inTmux, onOpenHooks, onOpenFiles, onShowChange) {
             SessionActions(
                 onBack = onBack,
                 onSelectThread = viewModel::selectThread,
@@ -127,6 +129,8 @@ fun SessionRoute(
                 onDismissFeedback = viewModel::dismissFeedback,
                 onPairAgain = onPairAgain,
                 onOpenHooks = if (inTmux) onOpenHooks else null,
+                onOpenFiles = onOpenFiles,
+                onShowChange = onShowChange,
                 onDismissHooksOffer = viewModel::dismissHooksOffer,
                 onDismissRefusal = viewModel::dismissRefusal,
                 onSetMode = viewModel::setMode,

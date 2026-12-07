@@ -97,6 +97,8 @@ import kotlinx.coroutines.launch
  *
  * @property viewToggle the Chat and Terminal toggle, or null when Terminal is not offered here.
  * @property onOpenHooks opens the hook setup for a session in tmux, or null for any other session.
+ * @property onOpenFiles opens the session's files and changes, or null when the app offers none.
+ * @property onShowChange opens the change to a file an edit card names, or null when the app offers none.
  * @property onSetMode switches the permission mode, to one of the session's available modes.
  */
 @Immutable
@@ -114,6 +116,8 @@ data class SessionActions(
     val onPairAgain: () -> Unit = {},
     val viewToggle: ViewToggle? = null,
     val onOpenHooks: (() -> Unit)? = null,
+    val onOpenFiles: (() -> Unit)? = null,
+    val onShowChange: ((path: String) -> Unit)? = null,
     val onDismissHooksOffer: () -> Unit = {},
     val onDismissRefusal: () -> Unit = {},
     val onSetMode: (modeId: String) -> Unit = {},

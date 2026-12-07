@@ -1,6 +1,5 @@
 package ai.tatawur.rafiq.bridge.auth
 
-import ai.tatawur.rafiq.protocol.AuthKind
 import ai.tatawur.rafiq.protocol.AuthOutcome
 import ai.tatawur.rafiq.protocol.EventPayload
 
@@ -8,15 +7,18 @@ import ai.tatawur.rafiq.protocol.EventPayload
  * The device-code card of one session: at most one at a time, tied to the command that printed it.
  *
  * Each call returns the events to log, often none. The same code seen again is the same card. A different code,
- * from the same command or another, clears the old card as [AuthOutcome.SUPERSEDED] and puts up a new one. The
- * card is cleared when its command finishes ([finished]) or the turn or session ends ([clear]).
+ * from the same command or another, opens a new flow through [AuthFlows.openDeviceCode], which closes the old card
+ * as [AuthOutcome.SUPERSEDED]. The card is cleared when its command finishes ([finished]) or the turn or session
+ * ends ([clear]). A card that already closed some other way, by expiry for one, is not closed twice.
  *
  * Not thread-safe. Its owner calls it from the one coroutine that writes the session's events.
  *
- * @param newId the id of a new card. Ids are opaque to the app.
+ * @param sessionId the session whose output this watches.
+ * @param flows the bridge's sign-ins, which check the URL and assign the card's id.
  */
 class DeviceCodeWatch(
-    private val newId: () -> String,
+    private val sessionId: String,
+    private val flows: AuthFlows,
 ) {
     private class Card(
         val id: String,
@@ -35,21 +37,11 @@ class DeviceCodeWatch(
         source: String,
         sighting: DeviceCodeSighting?,
     ): List<EventPayload> {
-        val current = card
-        return when {
-            sighting == null || current?.sighting == sighting -> {
-                emptyList()
-            }
-
-            else -> {
-                val next = Card(newId(), source, sighting)
-                card = next
-                listOfNotNull(
-                    current?.let { EventPayload.AuthResolved(it.id, AuthOutcome.SUPERSEDED) },
-                    required(next.id, sighting),
-                )
-            }
-        }
+        if (sighting == null || card?.sighting == sighting) return emptyList()
+        val opened =
+            flows.openDeviceCode(sessionId, sighting.provider, sighting.url, sighting.code) ?: return emptyList()
+        card = Card(opened.id, source, sighting)
+        return opened.events
     }
 
     /** The command [source] finished, ending as [outcome]. Its card, if it has one, goes away. */
@@ -62,17 +54,6 @@ class DeviceCodeWatch(
     fun clear(outcome: AuthOutcome): List<EventPayload> {
         val current = card ?: return emptyList()
         card = null
-        return listOf(EventPayload.AuthResolved(current.id, outcome))
+        return listOfNotNull(flows.close(current.id, outcome))
     }
-
-    private fun required(
-        id: String,
-        sighting: DeviceCodeSighting,
-    ) = EventPayload.AuthRequired(
-        id = id,
-        provider = sighting.provider,
-        kind = AuthKind.DEVICE_CODE,
-        url = sighting.url,
-        code = sighting.code,
-    )
 }

@@ -4,8 +4,10 @@
 
 package ai.tatawur.rafiq.bridge.agent.acp
 
+import ai.tatawur.rafiq.bridge.auth.AuthFlows
 import ai.tatawur.rafiq.bridge.auth.DeviceCodeDetector
 import ai.tatawur.rafiq.bridge.auth.DeviceCodeWatch
+import ai.tatawur.rafiq.bridge.auth.RedirectSignInDetector
 import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.ApprovalOption
 import ai.tatawur.rafiq.protocol.AuthOutcome
@@ -50,6 +52,8 @@ import com.agentclientprotocol.model.ContentBlock as AcpContentBlock
  *   [MessageStreams], in case another agent sends cost at other times.
  * - A command's output that holds a device-code sign-in also becomes [EventPayload.AuthRequired], while the
  *   command runs. The card is cleared when the command finishes or the turn or session ends, see [DeviceCodeWatch].
+ * - A running command's output that holds a localhost-redirect sign-in is offered to [AuthFlows.offerRedirect], which
+ *   checks it and logs its card on its own. Each sign-in URL is offered once.
  * - Thoughts, commands, modes, config, session info and other usage are not part of the conversation
  *   the app shows, so they map to nothing.
  * - Anything else, or a known update that fails to decode, becomes a plain system message.
@@ -59,14 +63,18 @@ import com.agentclientprotocol.model.ContentBlock as AcpContentBlock
  */
 @Suppress("TooManyFunctions") // One entry point per thing a session reports, plus the helpers they share.
 internal class AcpEventMapper(
-    rafiqSessionId: String,
+    private val rafiqSessionId: String,
     projectPath: Path,
     private val newId: () -> String,
+    private val flows: AuthFlows = AuthFlows(),
 ) {
     val threads = ThreadRegistry(rafiqSessionId)
     private val tools = ToolCallTracker(projectPath)
     private val messages = MessageStreams(newId)
-    private val signIns = DeviceCodeWatch(newId)
+    private val signIns = DeviceCodeWatch(rafiqSessionId, flows)
+
+    // The redirect sign-in URL last offered, so output that grows does not offer the same one again.
+    private var offeredRedirect: String? = null
 
     /** What a permission request maps to, and the thread it belongs to. */
     data class Approval(
@@ -217,6 +225,7 @@ internal class AcpEventMapper(
         mutableListOf<EventPayload>().also {
             messages.endAll(it)
             it += signIns.clear(AuthOutcome.CANCELLED)
+            it += flows.closeSession(rafiqSessionId, AuthOutcome.CANCELLED)
         }
 
     /** You chose an option, so the thread is working again. */
@@ -290,6 +299,13 @@ internal class AcpEventMapper(
         out: MutableList<EventPayload>,
     ) {
         out += signIns.watchFor(call)
+        val running = call.status == ToolCallStatus.PENDING || call.status == ToolCallStatus.IN_PROGRESS
+        val output = call.output
+        if (call.kind != ToolCallKind.COMMAND || !running || output == null) return
+        val redirect = RedirectSignInDetector.detect(output) ?: return
+        if (redirect.url == offeredRedirect) return
+        offeredRedirect = redirect.url
+        flows.offerRedirect(rafiqSessionId, redirect.provider, redirect.url)
     }
 
     private fun streamChunk(

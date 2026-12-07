@@ -37,8 +37,7 @@ class FileScope(
     /** Your home, when it can be told apart from the system's folders. Null for `/`, `/root` or `/usr`, say. */
     private val ownHome: Path? =
         realPathOrNull(home)?.takeIf { real ->
-            val system = systemFolders.map { realPathOrNull(it) ?: it }
-            real.parent != null && system.none { it.startsWith(real) }
+            real.parent != null && systemPaths().none { it.startsWith(real) }
         }
 
     init {
@@ -97,9 +96,14 @@ class FileScope(
         ownHome: Path,
     ): Boolean {
         if (real.startsWith(ownHome)) return false
-        val system = systemFolders.map { realPathOrNull(it) ?: it }
-        return system.any(real::startsWith) || real.startsWith(ownHome.parent)
+        return systemPaths().any(real::startsWith) || real.startsWith(ownHome.parent)
     }
+
+    /**
+     * The [systemFolders] both as named and with symlinks followed. On a Linux with a merged `/usr`, `/lib` is a
+     * symlink to `/usr/lib`, and either spelling must match.
+     */
+    private fun systemPaths(): List<Path> = systemFolders.flatMap { listOfNotNull(it, realPathOrNull(it)) }.distinct()
 
     private fun existingFolder(projectPath: String): Path? =
         try {

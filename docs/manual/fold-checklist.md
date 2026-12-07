@@ -184,18 +184,22 @@ What is expected so far, from the issue and from [architecture.md](../architectu
 
 ## 8. Unfold continuity (issue 20)
 
-This section is a placeholder. It stays unticked until the feature ships ([issue 20](https://github.com/tatawurAI/rafiq/issues/20)).
+Unfolding opens the session the cover screen showed you, at its latest event. It needs all of these:
 
-What is expected, from the issue and from [architecture.md](../architecture.md#fold-modes): unfolding opens the session or card that was on the cover screen, scrolled to the latest event.
+- Rafiq was the app on the main screen when you closed the phone, so it is the app you come back to.
+- The cover screen showed a card while the phone was closed, unlocked, at most 2 minutes before you unfold.
+- You were on the session list, or on that same session. Settings, a new session, hook setup and any session with unsent text stay as they were. Another session stays too, unless you acted on the card (Deny, Approve, a reply or voice), and then Back returns to it.
 
-Today, folding keeps your place in a screen (see T-1 to T-5), but nothing opens a session for you when you unfold.
+Nothing is ever answered for you. An approval on the card shows in the session, and waits for your tap.
 
 | ID | Do | You should see | Result |
 |---|---|---|---|
-| U-1 | Open a session, or a card, on the cover screen. Unfold the phone. | The main screen opens on that session, scrolled to the latest event. | [ ] pass [ ] fail [ ] not built |
-| U-2 | Do the same with a session that got new events while the phone was closed. | The latest event is in view, after the new ones. | [ ] pass [ ] fail [ ] not built |
-| U-3 | Unfold from the cover screen's session list, with no session open. | The session list. To be confirmed when #20 lands. | [ ] pass [ ] fail [ ] not built |
-| U-4 | Unfold with an approval open on a card. | The same approval, once. To be confirmed when #20 lands. | [ ] pass [ ] fail [ ] not built |
+| U-1 | Open Rafiq on the session list. Close the phone, unlock the cover screen, and look at the widget's top card. Within a minute, unfold and unlock. | Rafiq opens on the top card's session, at its latest event. Back returns to the session list. | [ ] pass [ ] fail |
+| U-2 | Open a session and scroll up. Close the phone. Send a prompt to that session from your server, so new events arrive while it is closed. Look at its card on the cover screen, then unfold within a minute. | The same session, scrolled to the latest event, after the new ones. "Jump to latest" is gone. | [ ] pass [ ] fail |
+| U-3 | Open another session and type a few words without sending. Close the phone, tap Deny or a quick reply on a card, then unfold. | The session with your draft, unchanged. No session opens over it. Repeat with Settings open: Settings stays. | [ ] pass [ ] fail |
+| U-4 | Start from the session list. Close the phone with an approval waiting, and look at its card without answering. Unfold within a minute. | Rafiq opens on that session with the approval visible, once: pinned above the composer, or on its card in the timeline. Nothing is answered until you tap an option. | [ ] pass [ ] fail |
+| U-5 | Look at a card on the cover screen, then leave the phone closed for 5 minutes with the screen off. Unfold and unlock. | Rafiq stays where you left it. No session opens. | [ ] pass [ ] fail |
+| U-6 | Question: on this phone, is the main screen off while the cover screen is in use? Rafiq records the cover screen only then (`adb shell dumpsys display`, look for the default display's state while closed). If U-1 fails, note what you see here. | Note what you see. | [ ] pass [ ] fail |
 
 ## Sign-off
 

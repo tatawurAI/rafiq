@@ -50,7 +50,7 @@ mkdir -p /srv/notes-plain && echo hello > /srv/notes-plain/a.txt        # a fold
 | SET-3 | Add `RAFIQ_PROJECT_ROOTS=/srv` to `bridge.conf` and restart the bridge. | The bridge starts. Its log names no setting as wrong. | [ ] pass [ ] fail |
 | SET-4 | Build the test project from the commands above. | `git status` in `/srv/weather-app` shows a staged `README.md`, an unstaged `app.js`, and untracked `notes.txt`, `.env`, `logo.bin` and `bundle.min.js`. | [ ] pass [ ] fail |
 | SET-5 | In `/srv/weather-app` run `npx vite` (or any dev server that serves a page and hot reloads). Leave it off for now if you want to start it from the agent in section 7. | The dev server listens on a port of your choice, on loopback or all addresses. | [ ] pass [ ] fail |
-| SET-6 | Have two agent CLIs ready on your server. One signs in with a redirect to `http://localhost:<port>`. One prints a page and a code, such as `gh auth login`. Run both once in a plain shell, so you know they work and which one is which. | You can name both CLIs. Write their names in the sign-off. | [ ] pass [ ] fail |
+| SET-6 | Have two agent CLIs ready on your server. One signs in with a redirect to `http://localhost:<port>`. One prints a page and a code, such as `gh auth login`. Run both once in a plain shell, so you know they work and which one is which. The redirect CLI only helps if an ACP agent reports command output while it runs (see SI-1 and SI-2). | You can name both CLIs. Write their names in the sign-off. | [ ] pass [ ] fail |
 | SET-7 | Install ntfy on your phone and allow its notifications. Allow notifications for Rafiq. | Both apps are in Android's notification settings with notifications on. | [ ] pass [ ] fail |
 | SET-8 | Question: do the bridge and the app come from the same commit? Note both. | A mismatch can fail rows that belong to neither. | [ ] pass [ ] fail |
 
@@ -88,7 +88,7 @@ Covers push through ntfy, notification actions, QR pairing, per-device pairing a
 
 | ID | Do | You should see | Result |
 |---|---|---|---|
-| M3-15 | In Settings, under Notifications, tap Set up. Follow ntfy if it asks. | The status says "On, through ntfy." (or the name of your push app). | [ ] pass [ ] fail |
+| M3-15 | In Settings, under Notifications, tap Set up. Follow ntfy if it asks. | The status says "On, through ntfy." (the name of your push app replaces ntfy). | [ ] pass [ ] fail |
 | M3-16 | Question: with ntfy set to unrestricted battery use, how long after the agent asks does the notification arrive? Start an approval with the app closed and count. | Note the delay. [ADR 0010](../adr/0010-push-transport.md) describes the transport. | [ ] pass [ ] fail |
 | M3-17 | Force-stop Rafiq (Settings, Apps, Rafiq, Force stop). Make the agent ask for an approval, for example "run `ls` in the project". | A notification "<session> needs you" arrives, with the command shown and Approve and Deny. | [ ] pass [ ] fail |
 | M3-18 | Lock the phone and make the agent ask again. | The lock screen shows only "An agent needs you". No session name, no command. | [ ] pass [ ] fail |
@@ -133,7 +133,7 @@ Covers push through ntfy, notification actions, QR pairing, per-device pairing a
 | M3-47 | Tap the mode chip. | "Change the mode" with the modes the agent offers, one marked "(current)". | [ ] pass [ ] fail |
 | M3-48 | Switch the mode to one that accepts edits and ask for an edit. Switch back to the default. | The edit goes without asking in the first mode, and asks in the second. The chip shows the change. | [ ] pass [ ] fail |
 | M3-49 | Set `RAFIQ_DEFAULT_MODES=claude-code=nonsense` in `bridge.conf`, restart the bridge, and start a session. Put the setting back afterwards. | The bridge refuses to start the session, rather than start it in a mode that might never ask ([setup.md](../setup.md#project-folders-and-permission-modes)). Question: what does the app show? | [ ] pass [ ] fail |
-| M3-50 | Open a session that has an older mode no agent offers any more (skip if you cannot make one). | It stops on resume with "mode not restored". | [ ] pass [ ] fail |
+| M3-50 | Open a session that has an older mode no agent offers any more (skip if you cannot make one). | The session shows an error and stops. Its status detail says the agent came back in another permission mode and refused it. A prompt you send gets a conflict (409 `mode_not_restored`). | [ ] pass [ ] fail |
 
 ## 3. Milestone 7 Wave 2: chat for tmux sessions
 
@@ -241,7 +241,7 @@ Questions first, because they decide how many rows you can run.
 
 | ID | Do | You should see | Result |
 |---|---|---|---|
-| SI-4 | In a session, ask the agent to run the device-code CLI, for example "run `gh auth login`, and choose the device code option". | A card in the timeline: "Sign in to github.com", "Provider: <name>. The agent on your server asked for this sign-in.", and "Open sign-in page". It shows within a few seconds. | [ ] pass [ ] fail |
+| SI-4 | In the tmux `dev` session (see SI-3), ask the agent to run the device-code CLI, for example "run `gh auth login`, and choose the device code option". ACP sessions with Claude Code show no card, because `claude-agent-acp` reports command output only when the command ends. | A card in the timeline: "Sign in to github.com", "Provider: <name>. The agent on your server asked for this sign-in.", and "Open sign-in page". It shows within a few seconds. | [ ] pass [ ] fail |
 | SI-5 | Read the card before you tap anything. | The host is named in the title, from the bridge. The page has not been opened. | [ ] pass [ ] fail |
 | SI-6 | Tap "Open sign-in page". | A full screen browser opens. The bar shows the host (`github.com`) and a lock, and a Close button. The code shows large under "Sign-in code" with "Copy the code". | [ ] pass [ ] fail |
 | SI-7 | Tap "Copy the code" and paste it into the page's code field. | The code pastes. The page accepts it. | [ ] pass [ ] fail |
@@ -255,7 +255,7 @@ Questions first, because they decide how many rows you can run.
 
 | ID | Do | You should see | Result |
 |---|---|---|---|
-| SI-13 | Ask the agent to run the redirect CLI from SET-6 in an ACP session. | A card "Sign in to <host>" with "Open sign-in page", while the command waits. | [ ] pass [ ] fail |
+| SI-13 | Needs an ACP agent that reports command output while the command runs. If SI-1 and SI-2 found none, mark SI-13 to SI-22 not runnable and say so in the sign-off. Ask that agent to run the redirect CLI from SET-6 in an ACP session. | A card "Sign in to <host>" with "Open sign-in page", while the command waits. | [ ] pass [ ] fail |
 | SI-14 | Open it and sign in. | You land on the provider's page and sign in. The page redirects to `localhost`, and the app does not load it. The screen says "Handing the sign-in to your server". | [ ] pass [ ] fail |
 | SI-15 | Wait for the answer. | "Sent to your server. The tool there answered with status <n>. The agent says next whether you are signed in." The screen closes after a moment. | [ ] pass [ ] fail |
 | SI-16 | Look at the session. | The command finished and the card has resolved. The CLI on your server says it is signed in. | [ ] pass [ ] fail |
@@ -292,7 +292,7 @@ Run the four risk rows first. The whole section depends on them, and they are th
 | PV-1 | Question: does `tailscale serve --https=<non-443>` work on your tailnet? From a second device on your tailnet, open `https://box.example.ts.net:8443/` while a dev server runs and a preview is up (see PV-5), or without one. | Any HTTP answer, even a 403 or a 502, shows the slot is published. A connection error or a certificate error means serve did not publish the port. Note your Tailscale version and what you saw. | [ ] pass [ ] fail |
 | PV-2 | Question: does serve pass the original `Host` header, as `box.example.ts.net:8443`? Open a preview (PV-5). In the bridge log, look for the `Preview:` audit lines with outcomes `opened` and `entered`. | A preview that opens means the proxy saw `Host` equal to `<host>:<public port>`. If serve sends another `Host`, every preview gets 421: the page does not load, and the bridge logs `Preview request refused: ... status=421`. Note which. | [ ] pass [ ] fail |
 | PV-3 | Question: do WebSocket upgrades (hot reload) pass through serve? Open a preview of a vite page (PV-5), edit a file on your server. | The page updates without a reload (PV-9). If the page does not update, check the browser's console for a failed WebSocket. Note what you see. | [ ] pass [ ] fail |
-| PV-4 | Question: does the WebView send `Sec-Fetch-Site` on every request, including the first one and sub-resources? The proxy refuses a request without it (403). Open a preview with images, a stylesheet and a script from the preview's own origin. | The page loads whole, with its styles and script. An unstyled page or a missing image means the header was missing on that request. Note which kind of request failed. To read the headers, inspect the WebView: the app does not turn on WebView debugging, so this needs a build that does. Note if you cannot. | [ ] pass [ ] fail |
+| PV-4 | Question: does the WebView send `Sec-Fetch-Site` on every request, including the first one and sub-resources? The proxy refuses a request without it (403). Open a preview with images, a stylesheet and a script from the preview's own origin. | The page loads whole, with its styles and script. An unstyled page or a missing image means the header was missing on that request. Note which kind of request failed. To read the headers, use a debug build, which turns on WebView debugging: open `chrome://inspect` in Chrome on a computer, with your phone connected by USB debugging, and inspect the preview's WebView. A release build does not allow it. Note if you cannot. | [ ] pass [ ] fail |
 
 ### The test page
 
@@ -385,5 +385,6 @@ self.addEventListener('fetch', function () {});
 | Rows failed, with an issue for each | |
 | Rows answered as a question, with what you saw | |
 | The two CLIs from SET-6 | |
+| Rows SI-13 to SI-22 not runnable, because no ACP agent reports output while a command runs | |
 | Fold checklist done, and its sign-off | |
 | Ready to ship? | [ ] yes [ ] no |

@@ -62,6 +62,7 @@ Rafiq is pre-alpha. The bridge runs Claude Code sessions over ACP and in tmux, a
 - JDK 21, only to build from source. The release download of the bridge brings its own Java runtime; see [docs/install.md](docs/install.md).
 - The Android SDK, to build the app. The app needs Android 12 (API 31) or newer.
 - [Tailscale](https://tailscale.com) on your server and on your phone
+- git 2.31 or newer on your server, for diffs
 - An ACP adapter for your agent, installed on your server. For Claude Code that is `claude-agent-acp`, from npm, and Claude Code itself must be signed in on the server:
 
   ```sh

@@ -51,7 +51,7 @@ The sign-in relay and live previews have known limits. Your server decides wheth
 
 The cover-screen widget has a known limit. It draws session titles and text only while your phone is unlocked, and redraws itself locked when the screen goes off. If Android stopped the app while those cards showed, they can stay on the locked cover screen until the widget checks again. It checks 20 seconds after the cards change and then once a minute while they stay the same, and Android can delay a check while the phone is idle.
 
-M3 and M5 are [milestones](https://github.com/tatawurAI/rafiq/milestones). Agent credentials stay on your server, and the phone never holds them.
+M3 and M5 are [milestones](https://github.com/tatawurAI/rafiq/milestones). The tokens an agent gets from a sign-in stay on your server. During a browser sign-in your phone briefly holds your provider login and a single-use authorization code, as the Auth relay row says.
 
 ### Optional Tailscale login check
 

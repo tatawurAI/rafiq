@@ -226,7 +226,7 @@ export RAFIQ_PROJECT_ROOTS=/srv/projects,/srv/sandbox
 - Without the setting, nothing can be browsed. Recent projects and a typed path still work.
 - The roots are a browsing aid, not a boundary. A typed path to any existing folder on your server still starts a session.
 - The roots do limit the file and diff views. With roots set, your phone can read files and diffs only of a session whose folder is inside one.
-- Setting `RAFIQ_PROJECT_ROOTS` is recommended. Without it, your phone can browse the files of any session folder that is not a system folder or a private folder. The bridge refuses system folders such as `/etc`, `/var`, `/opt` and `/Applications`, private folders such as `~/.ssh`, and the home folders of other users. Folders such as `/srv`, `/tmp`, `/mnt` and `/Volumes` are allowed. Set roots if your projects live in a system folder, for example `/var/www`.
+- Setting `RAFIQ_PROJECT_ROOTS` is recommended. Without it, your phone can browse the files of any session folder that is not a system folder or a private folder. The bridge refuses system folders such as `/etc`, `/var`, `/opt` and `/Applications`, private folders such as `~/.ssh`, and the home folders of other users. Folders such as `/srv`, `/mnt` and `/Volumes` are allowed. On macOS, `/tmp` is a link into `/private`, which is refused, so set `RAFIQ_PROJECT_ROOTS` for projects there. Set roots if your projects live in a system folder, for example `/var/www`.
 - If the bridge's home folder is `/` or a system folder, as it can be for a container or a system service, file access needs `RAFIQ_PROJECT_ROOTS`. Without it, every session's files and diffs are refused, and the bridge logs this once when it starts.
 
 `RAFIQ_DEFAULT_MODES` sets the permission mode a session starts in when you do not pick one, as `agent=mode` pairs separated by commas. Set it so sessions from your phone ask before edits and commands, whatever your server's own agent settings say:
@@ -342,7 +342,8 @@ The bridge writes these lines to its log, which goes to standard output (the sys
 - Terminal open and close, with the device, session, address, duration, bytes each way and number of resizes. Never the keys you type, because people type passwords into panes.
 - Each Chat prompt, with the device, session and a SHA-256 hash of the text. Never the text.
 - Each approval answer, with the device, session, approval and the option you chose.
-- Each preview opened from your phone and each preview entered, with the device, session, preview, port and outcome. Never the ticket, the cookie or the URL.
+- Each preview opened from your phone, each preview entered, and each ticket the proxy refused, with the device, session, preview, port and outcome. Never the ticket, the cookie or the URL.
+- Each sign-in callback your phone hands over, with the device, session, sign-in id, provider, port and outcome. Never the URL or its query.
 
 The log is not the only record. Chat prompts and the agent's replies and tool output are stored in the bridge's event log in `RAFIQ_DATA_DIR`, and cached on your phone, so Chat can show them again.
 

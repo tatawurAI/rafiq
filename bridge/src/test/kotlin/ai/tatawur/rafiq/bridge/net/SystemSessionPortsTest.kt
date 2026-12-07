@@ -147,4 +147,27 @@ class SystemSessionPortsTest {
             assertEquals(0, toolRuns)
             assertEquals(emptyList(), ports.ports("ses_1"))
         }
+
+    @Test
+    fun a_preview_slot_port_joins_the_reserved_ports_and_is_never_offered() =
+        runTest {
+            var slots = emptySet<Int>()
+            listeners += Listener(18443, 520, Binding.LOOPBACK_V4)
+            val ports =
+                SystemSessionPorts(
+                    roots = { roots[it].orEmpty() },
+                    reserved = { setOf(8787) },
+                    reservedExtra = { slots },
+                    processes = { table },
+                    listeners = { ListenerSnapshot.Listed(listeners.toList()) },
+                    io = StandardTestDispatcher(testScheduler),
+                )
+            assertEquals(listOf(18443), ports.ports("ses_1").map { it.port })
+
+            slots = setOf(18443)
+
+            assertEquals(PortCheck.Reserved, ports.check("ses_1", 18443))
+            assertEquals(PortCheck.Reserved, ports.check("ses_1", 8787))
+            assertEquals(emptyList(), ports.ports("ses_1"))
+        }
 }

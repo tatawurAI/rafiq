@@ -18,19 +18,23 @@ import kotlin.time.Duration
  * log line names the missing tool, every check answers [PortCheck.Unknown], and [watch] ends, so the relay and
  * previews stay off instead of failing.
  *
- * @param reserved Rafiq's own ports at the moment of the call: the bridge port, the preview slot ports and the
- *   hook channel's ports.
+ * @param reserved Rafiq's own ports at the moment of the call. Main passes the bridge port. The hook channel and
+ *   the device admin socket are Unix sockets, so they hold no TCP port.
+ * @param reservedExtra more of Rafiq's own ports, joined to [reserved] on every call. This is where the preview slot
+ *   ports go.
  * @param io runs the blocking tools.
  */
 internal class SystemSessionPorts(
     private val roots: SessionRoots,
-    private val reserved: () -> Set<Int>,
+    reserved: () -> Set<Int>,
+    reservedExtra: () -> Set<Int> = { emptySet() },
     private val processes: ProcessSource = PsProcessSource(),
     private val listeners: ListenerSource = ListenerSource.forThisSystem(),
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val interval: Duration = SessionPorts.POLL_INTERVAL,
 ) : SessionPorts {
     private val warned = AtomicBoolean(false)
+    private val reserved: () -> Set<Int> = { reserved() + reservedExtra() }
 
     override suspend fun ports(sessionId: String): List<SessionPort> =
         when (val look = look(sessionId)) {

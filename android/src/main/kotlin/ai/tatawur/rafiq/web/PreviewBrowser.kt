@@ -16,6 +16,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +35,12 @@ fun PreviewBrowserRoute(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val uriHandler = LocalUriHandler.current
+    // A ticket opens the preview once. A browser that comes back, after a fold recreated the activity, needs a
+    // new one, and one that leaves must not keep the spent URL.
+    DisposableEffect(viewModel) {
+        viewModel.resume()
+        onDispose { viewModel.onBrowserLeft() }
+    }
     PreviewBrowserScreen(
         state = state,
         onBrowserFailed = viewModel::onBrowserFailed,
@@ -85,6 +92,7 @@ fun PreviewBrowserScreen(
                     startUrl = state.ticketUrl,
                     policy = state.policy::decide,
                     autofill = false,
+                    serviceWorkers = true,
                     events = events,
                     onLeave = onClose,
                     modifier = Modifier.fillMaxWidth().weight(1f),

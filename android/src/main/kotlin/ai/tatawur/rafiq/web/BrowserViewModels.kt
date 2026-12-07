@@ -46,4 +46,8 @@ class PreviewBrowserViewModel(
     }
 
     fun onBrowserFailed() = model.onBrowserFailed()
+
+    fun onBrowserLeft() = model.onBrowserLeft()
+
+    fun resume() = model.resume()
 }

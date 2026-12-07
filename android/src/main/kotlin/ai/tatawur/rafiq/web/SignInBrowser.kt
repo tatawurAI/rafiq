@@ -9,6 +9,8 @@ import ai.tatawur.rafiq.ui.theme.RafiqTheme
 import ai.tatawur.rafiq.ui.theme.plexMono
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.view.WindowManager
+import androidx.activity.compose.LocalActivity
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -25,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -89,7 +92,9 @@ fun SignInBrowserScreen(
             }
 
             is SignInState.Browsing -> {
+                SecureWindow()
                 SignInHeader(state.signIn)
+                if (state.retry != null) RetryNote()
                 val events =
                     object : WebEvents {
                         override fun onIntercept(url: String) = onIntercept(url)
@@ -107,6 +112,7 @@ fun SignInBrowserScreen(
                     startUrl = state.url,
                     policy = state.policy::decide,
                     autofill = true,
+                    serviceWorkers = false,
                     events = events,
                     onLeave = onClose,
                     modifier = Modifier.fillMaxWidth().weight(1f),
@@ -132,6 +138,35 @@ fun SignInBrowserScreen(
                 Outcome(failureText(state.reason), onClose)
             }
         }
+    }
+}
+
+/** Your server refused the last callback for a reason this version does not know. The page starts over. */
+@Composable
+private fun RetryNote() {
+    val spacing = RafiqTheme.spacing
+    Text(
+        text = stringResource(R.string.sign_in_retry),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.error,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = spacing.medium, vertical = spacing.small)
+                .semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
+
+/**
+ * Blocks screenshots and the recent-apps thumbnail while the sign-in page shows, as Terminal does: the page
+ * shows a provider password field and, for a device-code flow, the code.
+ */
+@Composable
+private fun SecureWindow() {
+    val window = LocalActivity.current?.window
+    DisposableEffect(window) {
+        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
     }
 }
 

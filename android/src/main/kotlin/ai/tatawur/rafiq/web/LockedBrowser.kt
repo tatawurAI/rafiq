@@ -41,6 +41,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
  * [startUrl] loads only when [policy] says [WebDecision.Load] for it as a navigation. `loadUrl` does not pass
  * through `shouldOverrideUrlLoading`, so this is the policy's only chance to see the first page.
  *
+ * @param serviceWorkers see [LockedWebView.create].
  * @param onLeave called when system back has no page left to go back to.
  */
 @Composable
@@ -48,6 +49,7 @@ internal fun LockedBrowser(
     startUrl: String,
     policy: WebPolicy,
     autofill: Boolean,
+    serviceWorkers: Boolean,
     events: WebEvents,
     onLeave: () -> Unit,
     modifier: Modifier = Modifier,
@@ -69,7 +71,7 @@ internal fun LockedBrowser(
                 override fun onRendererGone() = current.onRendererGone()
             }
         }
-    val webView = remember { LockedWebView.create(context, policy, forwarding, autofill) }
+    val webView = remember { LockedWebView.create(context, policy, forwarding, autofill, serviceWorkers) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
 
     // Teardown is in AndroidView's onRelease below, which runs once the view has left the window.

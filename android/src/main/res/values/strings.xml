@@ -89,6 +89,7 @@
   <string name="sign_in_code_label">Sign-in code</string>
   <string name="sign_in_copy_code">Copy the code</string>
   <string name="sign_in_sending">Handing the sign-in to your server</string>
+  <string name="sign_in_retry">Your server did not take that sign-in. Try again from the start.</string>
   <string name="sign_in_delivered">Sent to your server. The tool there answered with status %1$d. The agent says next whether you are signed in.</string>
   <string name="sign_in_delivered_no_status">Sent to your server. The agent says next whether you are signed in.</string>
   <string name="sign_in_over">This sign-in is over. It finished, expired, or a newer one took its place.</string>

@@ -7,7 +7,8 @@ import kotlin.test.assertTrue
 
 /**
  * ADR 0015 rules about the app's WebViews that no JVM test can see at runtime, checked in the source instead:
- * no JavaScript interface anywhere, one place that builds a WebView, and no cleartext exception.
+ * no JavaScript interface anywhere, one place that builds a WebView, no cleartext exception, a sign-in page
+ * that screenshots cannot capture, and a wipe at app start for a browser the system killed.
  * Gradle runs unit tests from the module folder, so paths are relative to `android/`.
  */
 class WebViewRulesTest {
@@ -34,6 +35,16 @@ class WebViewRulesTest {
 
         assertTrue("android:usesCleartextTraffic=\"false\"" in manifest)
         assertTrue("networkSecurityConfig" !in manifest)
+    }
+
+    @Test
+    fun the_sign_in_page_is_kept_out_of_screenshots_and_the_store_is_wiped_after_a_kill() {
+        val signIn = File(main, "kotlin/ai/tatawur/rafiq/web/SignInBrowser.kt").readText()
+        assertTrue("addFlags(WindowManager.LayoutParams.FLAG_SECURE)" in signIn)
+        assertTrue("clearFlags(WindowManager.LayoutParams.FLAG_SECURE)" in signIn)
+
+        val application = File(main, "kotlin/ai/tatawur/rafiq/data/RafiqApplication.kt").readText()
+        assertTrue("WebStore.wipeLeftOver(this)" in application.substringAfter("override fun onCreate()"))
     }
 
     private companion object {

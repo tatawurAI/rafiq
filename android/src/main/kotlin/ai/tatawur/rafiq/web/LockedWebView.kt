@@ -27,7 +27,9 @@ import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.webkit.WebViewDatabase
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.ByteArrayInputStream
+import kotlin.coroutines.resume
 
 /**
  * Decides one URL for an in-app browser. The sign-in and preview browsers pass their `:client` policy here, so
@@ -95,6 +97,8 @@ internal object LockedWebView {
      *
      * @param autofill whether the system autofill service (your password manager) may fill the page. On for
      *   sign-in, where you type a provider password. Off for previews, as ADR 0015 says.
+     * @param serviceWorkers whether a service worker may fetch what [policy] loads. Off for sign-in, where no
+     *   provider needs one and a worker would outlive the page. On for previews, where dev servers use them.
      */
     @SuppressLint("SetJavaScriptEnabled") // See lockDown: identity providers and dev servers need JavaScript.
     fun create(
@@ -102,8 +106,10 @@ internal object LockedWebView {
         policy: WebPolicy,
         events: WebEvents,
         autofill: Boolean,
+        serviceWorkers: Boolean,
     ): WebView =
         WebView(context).also { webView ->
+            WebStore.opened(context)
             webView.settings.lockDown()
             CookieManager.getInstance().apply {
                 setAcceptCookie(true)
@@ -116,7 +122,7 @@ internal object LockedWebView {
             webView.webChromeClient = DenyingChromeClient
             // Downloads go nowhere: no listener would start one, and this one does nothing on purpose.
             webView.setDownloadListener { _, _, _, _, _ -> }
-            ServiceWorkerGuard.install(policy)
+            ServiceWorkerGuard.install(webView, if (serviceWorkers) policy else null)
         }
 
     // JavaScript is on because identity providers and dev servers do not work without it. What a page's script
@@ -156,17 +162,35 @@ internal object LockedWebView {
             ByteArrayInputStream(ByteArray(0)),
         )
 
-    /** Tears down [webView] after [WebStore.wipe]. The WebView is unusable afterwards. */
+    /**
+     * Destroys [webView], then wipes the WebView store (see [closeBrowser] for the order). The WebView is
+     * unusable afterwards.
+     */
     fun destroy(
         context: Context,
         webView: WebView,
     ) {
-        webView.stopLoading()
-        webView.webChromeClient = null
-        webView.setDownloadListener(null)
-        WebStore.wipe(context, webView)
-        ServiceWorkerGuard.uninstall()
-        webView.destroy()
+        ServiceWorkerGuard.uninstall(webView)
+        closeBrowser(
+            object : BrowserTeardown {
+                override fun stopAndClearView() {
+                    webView.stopLoading()
+                    webView.webChromeClient = null
+                    webView.setDownloadListener(null)
+                    WebStore.clearView(webView)
+                }
+
+                override fun destroyView() = webView.destroy()
+
+                override fun removeCookies(done: () -> Unit) {
+                    CookieManager.getInstance().removeAllCookies { done() }
+                }
+
+                override fun flushCookies() = CookieManager.getInstance().flush()
+
+                override fun deleteStorage() = WebStore.deleteStorage(context, closing = true)
+            },
+        )
     }
 
     private const val FORBIDDEN = 403
@@ -183,22 +207,22 @@ private class PolicyClient(
     ): Boolean {
         val url = request.url.toString()
         val kind = if (request.isForMainFrame) WebRequestKind.NAVIGATION else WebRequestKind.FRAME_NAVIGATION
-        return when (policy.decide(url, kind)) {
-            WebDecision.Load -> {
+        return when (navigationAction(policy.decide(url, kind), request.hasGesture())) {
+            NavigationAction.LOAD -> {
                 false
             }
 
-            WebDecision.Intercept -> {
+            NavigationAction.INTERCEPT -> {
                 events.onIntercept(url)
                 true
             }
 
-            WebDecision.OfferOutside -> {
+            NavigationAction.OFFER_OUTSIDE -> {
                 events.onOfferOutside(url)
                 true
             }
 
-            is WebDecision.Block -> {
+            NavigationAction.BLOCK -> {
                 true
             }
         }
@@ -209,7 +233,7 @@ private class PolicyClient(
         view: WebView,
         request: WebResourceRequest,
     ): WebResourceResponse? {
-        val kind = if (request.isForMainFrame) WebRequestKind.PAGE_REQUEST else WebRequestKind.SUB_RESOURCE
+        val kind = requestKind(request.isForMainFrame, request.requestHeaders.orEmpty())
         return if (policy.decide(request.url.toString(), kind) == WebDecision.Load) null else LockedWebView.forbidden()
     }
 
@@ -315,24 +339,23 @@ private object DenyingChromeClient : WebChromeClient() {
 
 /**
  * Service workers fetch outside the page, so `WebViewClient.shouldInterceptRequest` never sees their requests.
- * The controller is one per process, so this keeps the policy of the browser that is open and blocks every
- * service-worker request while none is.
+ * The controller is one per process. [ServiceWorkerGate] keeps the policy of the browser that opened last, and
+ * blocks every service-worker request while none is open.
  */
 private object ServiceWorkerGuard {
-    @Volatile
-    private var policy: WebPolicy? = null
+    private val gate = ServiceWorkerGate()
 
     private val client =
         object : ServiceWorkerClient() {
-            override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
-                val current = policy ?: return LockedWebView.forbidden()
-                val decision = current.decide(request.url.toString(), WebRequestKind.SUB_RESOURCE)
-                return if (decision == WebDecision.Load) null else LockedWebView.forbidden()
-            }
+            override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? =
+                if (gate.allows(request.url.toString())) null else LockedWebView.forbidden()
         }
 
-    fun install(policy: WebPolicy) {
-        this.policy = policy
+    fun install(
+        owner: WebView,
+        policy: WebPolicy?,
+    ) {
+        gate.install(owner, policy)
         ServiceWorkerController.getInstance().apply {
             serviceWorkerWebSettings.allowContentAccess = false
             serviceWorkerWebSettings.allowFileAccess = false
@@ -340,9 +363,7 @@ private object ServiceWorkerGuard {
         }
     }
 
-    fun uninstall() {
-        policy = null
-    }
+    fun uninstall(owner: WebView) = gate.uninstall(owner)
 }
 
 /**
@@ -351,24 +372,65 @@ private object ServiceWorkerGuard {
  *
  * ADR 0015 asks for a WebView profile of its own, deleted on close, and allows this fallback: delete the whole
  * WebView store. The app has no other WebView, so the whole store is only ever the in-app browsers' own. The
- * screens wipe when they open, in case the app was killed before the last close, and again when they close.
+ * screens wipe when they open and when they close. A browser that was open when the app was killed leaves a mark,
+ * and the app wipes at its next start (see [wipeLeftOver]).
+ *
+ * Every call is on the main thread, as the WebView requires.
  */
 internal object WebStore {
-    /** Wipes the WebView store. [webView] is needed for the cache and form data, which have no global call. */
-    fun wipe(
+    private const val PREFS = "web_store"
+    private const val LEFT_OVER = "left_over"
+
+    // Browsers alive now. The left-over mark is cleared only by a wipe that finishes with none alive.
+    private var alive = 0
+
+    /** A browser opened: until it closes and its wipe finishes, the store may hold a page's data. */
+    fun opened(context: Context) {
+        alive++
+        prefs(context).edit().putBoolean(LEFT_OVER, true).apply()
+    }
+
+    /** Wipes [webView]'s view data and the whole store, and returns once the cookies are gone. */
+    suspend fun wipe(
         context: Context,
         webView: WebView,
     ) {
+        clearView(webView)
+        suspendCancellableCoroutine { done ->
+            CookieManager.getInstance().removeAllCookies { done.resume(Unit) }
+        }
+        CookieManager.getInstance().flush()
+        deleteStorage(context, closing = false)
+    }
+
+    /** Wipes the store at app start when a browser was open the last time the app was killed. */
+    fun wipeLeftOver(context: Context) {
+        if (!prefs(context).getBoolean(LEFT_OVER, false)) return
+        CookieManager.getInstance().removeAllCookies {
+            CookieManager.getInstance().flush()
+            deleteStorage(context, closing = false)
+        }
+    }
+
+    /** History, form data and the HTTP cache, which have no global call. */
+    fun clearView(webView: WebView) {
         webView.clearHistory()
         webView.clearFormData()
         // true: the disk cache too, not only memory. It is shared by every WebView in the app.
         webView.clearCache(true)
         webView.clearSslPreferences()
-        CookieManager.getInstance().apply {
-            removeAllCookies(null)
-            flush()
-        }
+    }
+
+    /** Web storage and saved HTTP auth. [closing] is true for the wipe that follows a browser closing. */
+    fun deleteStorage(
+        context: Context,
+        closing: Boolean,
+    ) {
         WebStorage.getInstance().deleteAllData()
         WebViewDatabase.getInstance(context).clearHttpAuthUsernamePassword()
+        if (closing) alive = (alive - 1).coerceAtLeast(0)
+        if (alive == 0) prefs(context).edit().putBoolean(LEFT_OVER, false).apply()
     }
+
+    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }

@@ -64,7 +64,7 @@ All of this lives in one bridge class, `SessionPorts`, with a fake in tests.
 4. If the sign-in URL has a `state` query value, the bridge keeps it.
 5. The flow gets a random id of at least 128 bits, so ids are unique across the bridge and `POST /auth/{id}/callback` needs no session in the path. The flow records the session. The phone never names the session.
 6. Expiry is 10 minutes from now. An adapter may ask for less, never more.
-7. One redirect flow is open per session. A new one for the same session closes the old one with outcome `superseded`. At most 4 are open on the bridge, and more are refused.
+7. One redirect flow is open per session. A new one for the same session closes the old one with outcome `superseded`. At most 4 are open on the bridge, and more are refused. Amended during review: the limit covers device-code and redirect flows together. A flow already being sent is never superseded, so its real outcome is kept, and it does not count toward the limits. A session opens at most 6 flows a minute. A restart closes every flow the log still shows open, with outcome `cancelled`.
 
 The flow is closed, with an `AuthResolved` event, when it completes, expires, is superseded, its session ends, or its callback port stops listening for two polls.
 

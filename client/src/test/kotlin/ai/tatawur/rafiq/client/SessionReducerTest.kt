@@ -6,6 +6,7 @@ import ai.tatawur.rafiq.protocol.ApprovalDetail
 import ai.tatawur.rafiq.protocol.ApprovalOption
 import ai.tatawur.rafiq.protocol.ApprovalOptionKind
 import ai.tatawur.rafiq.protocol.ApprovalOutcome
+import ai.tatawur.rafiq.protocol.AuthKind
 import ai.tatawur.rafiq.protocol.ContentBlock
 import ai.tatawur.rafiq.protocol.Event
 import ai.tatawur.rafiq.protocol.EventPayload
@@ -189,6 +190,24 @@ class SessionReducerTest {
 
         val notice = state.timelines.getValue("main").single()
         assertEquals(TimelineItem.Notice("event:3", 3, NoticeKind.UNKNOWN_EVENT, "terminal_output", null), notice)
+    }
+
+    @Test
+    fun a_sign_in_card_goes_away_when_its_auth_resolved_arrives() {
+        val signIn =
+            EventPayload.AuthRequired(
+                id = "au_1",
+                provider = "GitHub",
+                kind = AuthKind.DEVICE_CODE,
+                url = "https://github.com/login/device",
+                code = "WDJB-MJHT",
+            )
+        val open = fold(opening + signIn)
+        assertEquals(listOf("auth:au_1"), open.timelines.getValue("main").map { it.key })
+
+        val cleared = fold(opening + signIn + agentMessage("msg_1", "Signed in.") + EventPayload.AuthResolved("au_1"))
+
+        assertEquals(listOf("msg_1"), cleared.timelines.getValue("main").map { it.key })
     }
 
     @Test

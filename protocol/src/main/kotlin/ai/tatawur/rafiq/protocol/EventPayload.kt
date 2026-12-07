@@ -156,6 +156,19 @@ sealed interface EventPayload {
         @SerialName("expires_at_ms") val expiresAtMs: Long? = null,
     ) : Known
 
+    /**
+     * A sign-in from an [AuthRequired] is no longer waiting on you. The app removes its card when this
+     * arrives. The bridge sends it when the command that printed a device code finishes, when the turn or
+     * the session ends, or when a different code takes the card's place.
+     *
+     * @property id the [AuthRequired.id] it clears.
+     */
+    @Serializable
+    @SerialName("auth_resolved")
+    data class AuthResolved(
+        @SerialName("id") val id: String,
+    ) : Known
+
     /** A process in the session started listening on a port that your phone can open. */
     @Serializable
     @SerialName("preview_available")

@@ -85,10 +85,10 @@ import kotlinx.coroutines.launch
 
 /**
  * Below the hinge: the thread tabs, the pinned approval at full size, scrolling if it runs long,
- * then the quick replies when nothing waits, then the composer on the bottom edge. The tabs sit
+ * or the quick replies when nothing waits, then the composer on the bottom edge. The tabs sit
  * here rather than above the hinge so that every control is in the half you touch. On a short
- * pane the approval keeps room for its request and first row of buttons: the tabs step aside
- * first, then the quick replies (see [bottomPaneRows]).
+ * pane the approval keeps room for its request and first row of buttons, and the tabs step
+ * aside (see [bottomPaneRows]).
  *
  * While you type it holds only the feedback line and the composer, at their natural height, so
  * [FoldSplit] can give the pane exactly that much above the keyboard.
@@ -117,11 +117,9 @@ internal fun SessionBottomPane(
                                 fixedPx = (spacing.small * 3 + spacing.composerHeight).roundToPx(),
                                 approvalMinPx = approvalMinHeight().roundToPx(),
                                 tabsPx = (TAB_ROW_HEIGHT + spacing.hairline).roundToPx(),
-                                quickRepliesPx = (QUICK_REPLY_ROW_HEIGHT + spacing.small).roundToPx(),
                             ),
                         hasApproval = state.pinned != null,
                         wantsTabs = state.screen.threads.size > 1,
-                        wantsQuickReplies = true,
                     )
                 }
             }
@@ -168,9 +166,8 @@ private fun approvalMinHeight(): Dp {
     return spacing.smallMedium * 2 + spacing.small + spacing.minTouchTarget + spacing.largeTouchTarget
 }
 
-// Material's tab row and its chips both keep a 48dp minimum touch height.
+// Material's tab row keeps a 48dp minimum touch height.
 private val TAB_ROW_HEIGHT = 48.dp
-private val QUICK_REPLY_ROW_HEIGHT = 48.dp
 
 /**
  * The header, tabs, connection banner and timeline, taking whatever height is left.

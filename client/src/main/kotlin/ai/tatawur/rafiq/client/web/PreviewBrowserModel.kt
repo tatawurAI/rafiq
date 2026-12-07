@@ -78,6 +78,9 @@ class PreviewBrowserModel(
 
     private var asked = false
 
+    // The preview as last seen in the session, so a fresh ticket can be asked for without a new event.
+    private var seen: Pair<NoticeDetail.Preview, String>? = null
+
     /** Follows the session, and asks for a ticket the first time the preview is found open. */
     fun start() {
         scope.launch {
@@ -90,6 +93,7 @@ class PreviewBrowserModel(
                         } as? TimelineItem.Notice
                 val preview = notice?.detail as? NoticeDetail.Preview
                 val announced = notice?.url
+                seen = if (preview != null && announced != null) preview to announced else null
                 when {
                     preview == null || announced == null -> close(PreviewClosed.ENDED)
                     !asked -> ask(preview, announced)
@@ -121,6 +125,24 @@ class PreviewBrowserModel(
             // A preview_ended that arrived while the ticket was on its way wins.
             current.update { state -> if (state is PreviewState.Closed) state else next }
         }
+    }
+
+    /**
+     * The browser left the screen, for example when the activity was recreated on a fold. Its ticket was spent
+     * on the first load, so the state goes back to loading and [resume] asks for a new one. Nothing is asked
+     * here, so a screen that is closing for good costs no ticket.
+     */
+    fun onBrowserLeft() {
+        if (current.value is PreviewState.Open) {
+            current.value = PreviewState.Loading
+            asked = false
+        }
+    }
+
+    /** The browser is on screen again. Asks for a new ticket when [onBrowserLeft] spent the last one. */
+    fun resume() {
+        val (preview, announced) = seen ?: return
+        if (!asked && current.value == PreviewState.Loading) ask(preview, announced)
     }
 
     /** The page could not load or its renderer died. */

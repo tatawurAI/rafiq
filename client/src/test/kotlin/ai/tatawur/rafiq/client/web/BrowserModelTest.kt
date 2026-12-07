@@ -30,6 +30,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 /**
  * The sign-in and preview browsers' state holders: the callback goes to your server once and never into state,
@@ -173,6 +174,29 @@ class BrowserModelTest {
             assertEquals(WebOrigin("https", "rafiq-server.example.ts.net", 8443), open.policy.previewOrigin)
             assertEquals(listOf("pv_1"), repository.opened)
             assertFalse("ticket" in open.toString())
+        }
+
+    @Test
+    fun a_browser_that_comes_back_asks_for_a_new_ticket_and_never_reuses_the_spent_one() =
+        runTest {
+            val repository = FakeRelay(preview)
+            val model = PreviewBrowserModel(repository, "ses_1", "pv_1", bridge, backgroundScope)
+            model.start()
+            testScheduler.runCurrent()
+            model.resume()
+            testScheduler.runCurrent()
+            assertEquals(listOf("pv_1"), repository.opened)
+
+            // The activity is recreated on a fold: the browser leaves, then comes back.
+            model.onBrowserLeft()
+            assertEquals(PreviewState.Loading, model.state.value)
+            repository.ticketUrl = "https://rafiq-server.example.ts.net:8443/__rafiq/enter?ticket=t2"
+            model.resume()
+            testScheduler.runCurrent()
+
+            assertEquals(listOf("pv_1", "pv_1"), repository.opened)
+            val open = assertIs<PreviewState.Open>(model.state.value)
+            assertTrue(open.ticketUrl.endsWith("ticket=t2"))
         }
 
     @Test

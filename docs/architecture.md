@@ -323,7 +323,7 @@ The app is native Kotlin and Jetpack Compose, installed directly (no Play Store)
 - **Session list:** status badges, inline approve and deny, filter chips and New session.
 - **Session view:** thread tabs, chat with tool-call cards, a pinned approval, and a composer with voice input and quick replies.
 - **Terminal:** the pane of a tmux session and a key row (see [Terminal](#terminal)).
-- **File and diff viewer.**
+- **Files and changes:** a session's project, read only. Changes lists what git sees since the last commit, staged or not staged, with each file's patch. Files browses the project's folders a page at a time, with a trail back up. One file opens at a time, in monospace with line numbers. Long lines wrap, or scroll sideways if you prefer, and a very long line continues on the next rows. Half folded, the file sits above the hinge and the lists below it. Files named like secrets, binary files and files over 1 MiB say so in plain words. A folder outside git shows Files only. If your server no longer accepts this phone, the screen offers Pair again. Open it from the session header, or from an edit card's "See the changes" link. The app only opens paths inside the session's project folder.
 - **Preview browser.**
 - **Settings:** servers, agents, quick-reply macros and notification rules.
 

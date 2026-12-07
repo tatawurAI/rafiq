@@ -80,6 +80,20 @@ class AuthFlowsTest {
         }
 
     @Test
+    fun a_used_flows_callback_port_is_never_a_preview_while_its_redirect_is_sent() =
+        runTest {
+            ports.listen("ses_a", CALLBACK_PORT)
+            val flows = flows()
+            val opened = assertNotNull(flows.openRedirect("ses_a", "example.com", signInUrl()))
+
+            assertIs<AuthFlows.Lookup.Found>(flows.claim(opened.id))
+
+            assertTrue(flows.isCallbackPort("ses_a", CALLBACK_PORT))
+            flows.finished(opened.id, AuthOutcome.COMPLETED)
+            assertFalse(flows.isCallbackPort("ses_a", CALLBACK_PORT))
+        }
+
+    @Test
     fun ids_do_not_repeat() =
         runTest {
             val flows = flows(maxOpen = 1000)

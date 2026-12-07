@@ -205,7 +205,7 @@ class FileRoutesTest {
             write(project, "notes.md", "notes\n")
             write(project, "docs/guide.md", "guide\n")
             var swap: (Path) -> Unit = {}
-            val browser = ProjectFileBrowser(FileScope(home), beforeOpen = { swap(it) })
+            val browser = ProjectFileBrowser(FileScope(home, listOf(home)), beforeOpen = { swap(it) })
             val http = startFileBridge(dir.resolve("data"), project, home, opened, browser = browser)
 
             // Same name, other file: a hard link to a file outside has no symlink to give it away.
@@ -232,7 +232,7 @@ class FileRoutesTest {
         testApplication {
             write(project, "notes.md", "notes\n")
             val browser =
-                ProjectFileBrowser(FileScope(home), readTimeout = 1.seconds, beforeOpen = { file ->
+                ProjectFileBrowser(FileScope(home, listOf(home)), readTimeout = 1.seconds, beforeOpen = { file ->
                     Files.delete(file)
                     assertEquals(0, ProcessBuilder("mkfifo", file.toString()).start().waitFor())
                 })

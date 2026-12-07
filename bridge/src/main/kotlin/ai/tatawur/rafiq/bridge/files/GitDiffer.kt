@@ -34,7 +34,9 @@ import kotlin.time.Duration.Companion.seconds
  * Every path is relative to the project folder, and only changes inside it are shown (`--relative`).
  *
  * @param scope which session folders may be read.
- * @param git the git program, or null when git is not installed.
+ * @param git the git program, or null when git is not installed. It is checked once, here: one that is older
+ *   than 2.31 or ignores the overrides is not run, diffs answer [FileErrorCodes.NOT_A_REPO], and the bridge logs
+ *   why. Listing and reading files do not need git.
  * @param callTimeout how long one git call may run before it is killed.
  * @param ioDispatcher runs git.
  */
@@ -44,6 +46,26 @@ class GitDiffer(
     private val callTimeout: Duration = 10.seconds,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    private val program: Path? =
+        if (git == null) {
+            log.warn(NO_GIT)
+            null
+        } else {
+            checkedGit(git)
+        }
+
+    /** [candidate] when it passed [gitProblem], else null, with the reason in the log. */
+    private fun checkedGit(candidate: Path): Path? {
+        val problem = gitProblem(candidate, callTimeout) ?: return candidate
+        log.warn(
+            "The bridge shows no diffs: {}. Install git {}.{} or newer.",
+            problem,
+            MIN_GIT_VERSION.first,
+            MIN_GIT_VERSION.second,
+        )
+        return null
+    }
+
     /**
      * The changes in [scope] in the folder at [projectPath]. With [path], relative to it, the patch is limited to
      * that file or folder. The file list always covers the whole scope.
@@ -64,8 +86,9 @@ class GitDiffer(
                     "Rafiq does not show changes to files that usually hold secrets, such as .env.",
                 )
             }
-            val program = git ?: throw notARepo("git is not installed on your server.")
-            Run(program, project.root).diff(scope, only?.relative?.takeIf { it.isNotEmpty() })
+            val runnable =
+                program ?: throw notARepo("git on your server is missing or older than 2.31, so Rafiq shows no diffs.")
+            Run(runnable, project.root).diff(scope, only?.relative?.takeIf { it.isNotEmpty() })
         }
 
     /** One request's git calls, which share the overrides read from the repository's config. */
@@ -119,7 +142,7 @@ class GitDiffer(
                 if (top == null || gitDir == null || common == null) {
                     "git reported a path that is not valid"
                 } else {
-                    GitSafety.refusal(root, top, gitDir, common)
+                    GitSafety.refusal(root, top, gitDir, common, this@GitDiffer.scope::allows)
                 }
             if (refusal != null) refuse(refusal)
         }
@@ -196,6 +219,8 @@ class GitDiffer(
 
     private companion object {
         val log = LoggerFactory.getLogger(GitDiffer::class.java)
+
+        const val NO_GIT = "git was not found in PATH, so the bridge shows no diffs."
 
         /** `--show-toplevel`, `--git-dir` and `--git-common-dir`. */
         const val REV_PARSE_LINES = 3

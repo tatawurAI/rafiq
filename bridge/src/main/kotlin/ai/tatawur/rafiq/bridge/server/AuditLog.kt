@@ -53,4 +53,18 @@ interface AuditLog {
         window: Int?,
         lines: Int,
     )
+
+    /**
+     * A call to `POST /auth/{id}/callback` (ADR 0015). [outcome] is `delivered:<status>` or the error code. The
+     * session, provider and port are null when the call did not get as far as a flow. The URL and its query are
+     * never passed here.
+     */
+    fun authCallback(
+        deviceId: String,
+        sessionId: String?,
+        authId: String,
+        provider: String?,
+        port: Int?,
+        outcome: String,
+    )
 }

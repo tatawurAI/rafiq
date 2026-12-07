@@ -19,6 +19,18 @@ class BridgeConfigTest {
     }
 
     @Test
+    fun the_sign_in_relay_is_on_unless_set_to_0_and_a_bad_value_names_its_variable() {
+        assertTrue(BridgeConfig.fromEnvironment(emptyMap()).authRelay)
+        assertTrue(BridgeConfig.fromEnvironment(mapOf("RAFIQ_AUTH_RELAY" to "1")).authRelay)
+        assertFalse(BridgeConfig.fromEnvironment(mapOf("RAFIQ_AUTH_RELAY" to "0")).authRelay)
+        val failure =
+            assertFailsWith<IllegalArgumentException> {
+                BridgeConfig.fromEnvironment(mapOf("RAFIQ_AUTH_RELAY" to "off"))
+            }
+        assertTrue("RAFIQ_AUTH_RELAY" in failure.message.orEmpty())
+    }
+
+    @Test
     fun a_port_that_is_not_a_number_fails_at_start_up() {
         assertFailsWith<IllegalArgumentException> {
             BridgeConfig.fromEnvironment(mapOf("RAFIQ_PORT" to "87a0"))

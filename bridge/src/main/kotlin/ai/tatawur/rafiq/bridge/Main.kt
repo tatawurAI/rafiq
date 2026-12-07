@@ -1,5 +1,8 @@
 package ai.tatawur.rafiq.bridge
 
+import ai.tatawur.rafiq.bridge.auth.AuthCallbacks
+import ai.tatawur.rafiq.bridge.auth.AuthFlows
+import ai.tatawur.rafiq.bridge.auth.LoopbackRelay
 import ai.tatawur.rafiq.bridge.files.FileScope
 import ai.tatawur.rafiq.bridge.files.GitDiffer
 import ai.tatawur.rafiq.bridge.files.ProjectFileBrowser
@@ -7,6 +10,7 @@ import ai.tatawur.rafiq.bridge.hook.HookChannel
 import ai.tatawur.rafiq.bridge.hook.HookSettings
 import ai.tatawur.rafiq.bridge.hook.HookSetup
 import ai.tatawur.rafiq.bridge.hook.NoopHookSink
+import ai.tatawur.rafiq.bridge.net.SessionPorts
 import ai.tatawur.rafiq.bridge.projects.FolderCatalog
 import ai.tatawur.rafiq.bridge.push.HttpPushSender
 import ai.tatawur.rafiq.bridge.push.PushNotifier
@@ -16,6 +20,7 @@ import ai.tatawur.rafiq.bridge.server.BridgeSecurity
 import ai.tatawur.rafiq.bridge.server.DeviceAdminServer
 import ai.tatawur.rafiq.bridge.server.DeviceService
 import ai.tatawur.rafiq.bridge.server.InMemoryConnectionRegistry
+import ai.tatawur.rafiq.bridge.server.LoggingAuditLog
 import ai.tatawur.rafiq.bridge.server.installIdentityCheck
 import ai.tatawur.rafiq.bridge.sessions.SessionManager
 import ai.tatawur.rafiq.bridge.sessions.isTmuxSessionId
@@ -72,12 +77,15 @@ fun main(args: Array<String>) {
     val hookDir = terminal?.let { config.dataDir }
     val hooks = hookDir?.let { hookSetup(it, deviceStore) }
     // Built before the tmux source starts, so the reader sees the source's first scan.
-    val claude = readerFor(terminal, eventLog, scope, config.dataDir, connections, devices, hooks)
+    // Sign-ins (ADR 0015): one registry for every session, so its rules and limits hold across the bridge.
+    val sessionPorts: SessionPorts? = null
+    val signIns = signInFlowsFor(config, eventLog, scope, sessionPorts)
+    val claude = readerFor(terminal, eventLog, scope, config.dataDir, connections, devices, hooks, signIns)
     reader.set(claude)
     val sessions =
         SessionManager(
             eventLog,
-            config.agents.map(::adapterFor),
+            config.agents.map { adapterFor(it, signIns) },
             scope,
             visibility =
                 terminal?.source?.let { source -> { id: String -> source.isVisible(id) } } ?: { !isTmuxSessionId(it) },
@@ -115,6 +123,7 @@ fun main(args: Array<String>) {
                 push = push,
                 files = ProjectFileBrowser(fileScope),
                 diffs = GitDiffer(fileScope),
+                signIns = signInRelayFor(config, signIns, sessionPorts),
             )
             // After the token check, so a request with no token still gets 401 first.
             installIdentityCheck(config.tailscaleLogin)
@@ -155,6 +164,31 @@ internal fun startPush(
     return StorePushRegistry(deviceStore)
 }
 
+/**
+ * The bridge's sign-ins. Their events go to the session's log. Without [ports] no redirect sign-in opens, since the
+ * bridge could not tell whose port the callback is on. Device-code sign-ins do not need them.
+ */
+internal fun signInFlowsFor(
+    config: BridgeConfig,
+    eventLog: EventLog,
+    scope: CoroutineScope,
+    ports: SessionPorts?,
+): AuthFlows =
+    AuthFlows(
+        ports = ports,
+        redirects = config.authRelay,
+        emit = { sessionId, payload -> eventLog.append(sessionId, payload) },
+        scope = scope,
+    )
+
+/** `POST /auth/{id}/callback`, or null with `RAFIQ_AUTH_RELAY=0` or without [ports], which leaves the route out. */
+internal fun signInRelayFor(
+    config: BridgeConfig,
+    flows: AuthFlows,
+    ports: SessionPorts?,
+): AuthCallbacks? =
+    ports?.takeIf { config.authRelay }?.let { AuthCallbacks(flows, it, LoopbackRelay(), LoggingAuditLog()) }
+
 /** With tmux sessions off none of this exists, so no tmux command runs and no tmux session is listed. */
 private fun terminalServiceFor(
     config: BridgeConfig,
@@ -175,6 +209,7 @@ private fun readerFor(
     connections: InMemoryConnectionRegistry,
     devices: DeviceService,
     hooks: HookSetup?,
+    signIns: AuthFlows,
 ): ClaudeReader? =
     claudeReaderFor(
         terminal,
@@ -184,6 +219,7 @@ private fun readerFor(
         connections,
         devices = { devices.devices().filter { it.revokedAtMs == null }.map { it.id } },
         hooksInstalled = hooksInstalledBy(hooks),
+        signIns = signIns,
     )
 
 /** The hook installer, or null with a warning when the hook program is not where an installed bridge has it. */

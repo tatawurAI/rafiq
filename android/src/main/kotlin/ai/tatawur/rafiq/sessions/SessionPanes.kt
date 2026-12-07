@@ -7,6 +7,7 @@ import ai.tatawur.rafiq.client.SessionScreenState
 import ai.tatawur.rafiq.client.ThreadTab
 import ai.tatawur.rafiq.client.TimelineItem
 import ai.tatawur.rafiq.client.terminal.MirroredWindow
+import ai.tatawur.rafiq.files.ProjectFilesButton
 import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.ContentBlock
 import ai.tatawur.rafiq.protocol.MessageRole
@@ -277,6 +278,7 @@ internal fun SessionHeader(
                 )
             }
         }
+        ProjectFilesButton()
         actions.onOpenHooks?.let { SessionMenu(it) }
     }
 }

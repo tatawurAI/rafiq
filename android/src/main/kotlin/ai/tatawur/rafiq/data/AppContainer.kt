@@ -7,6 +7,8 @@ import ai.tatawur.rafiq.client.pairing.DevicePairingApi
 import ai.tatawur.rafiq.client.sync.BridgeApi
 import ai.tatawur.rafiq.client.sync.PairingProbe
 import ai.tatawur.rafiq.client.sync.SyncingSessionRepository
+import ai.tatawur.rafiq.files.BridgeProjectFiles
+import ai.tatawur.rafiq.files.ProjectFiles
 import ai.tatawur.rafiq.pairing.DevicePairing
 import ai.tatawur.rafiq.pairing.OkHttpDeviceRevoker
 import ai.tatawur.rafiq.pairing.StoredPairingRepository
@@ -113,6 +115,9 @@ class AppContainer(
             port = OkHttpTerminalPort(BridgeClients.sockets(restClient), storedPairing.credentials),
             lock = security.terminalLock,
         )
+
+    /** A session's project files and changes, read from the paired bridge (#22). */
+    val files: ProjectFiles = BridgeProjectFiles(BridgeApi(transport) { storedPairing.credentials.value })
 
     /** Sessions from the cache and the paired bridge. */
     val sessions: SessionRepository =

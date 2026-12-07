@@ -86,6 +86,7 @@ class MainActivity : ComponentActivity() {
                             openRequest = container.push.openRequest,
                             onOpened = container.push::opened,
                             onSessionShown = container.push::sessionShown,
+                            files = container.files,
                         )
                     }
                 }

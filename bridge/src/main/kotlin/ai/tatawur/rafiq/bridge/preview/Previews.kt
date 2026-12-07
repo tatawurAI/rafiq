@@ -35,9 +35,11 @@ sealed interface OpenResult {
 }
 
 /**
- * Live previews, put together: the registry of slots, the tickets and cookies, one proxy listener per open
- * preview, and the watcher that opens and ends them (ADR 0015). Built only when `RAFIQ_PREVIEW_SLOTS` is set.
+ * Live previews, put together: the registry of slots, the tickets and cookies, one proxy listener per slot, and the
+ * watcher that opens and ends previews (ADR 0015). Built only when `RAFIQ_PREVIEW_SLOTS` is set. Building it binds
+ * every slot's local port, and they stay bound until [stop].
  *
+ * @throws IllegalArgumentException naming `RAFIQ_PREVIEW_SLOTS` and the port when a slot's port cannot be bound.
  * @param append writes an event to a session's log.
  * @param deviceActive true when the device exists and is not revoked, from the device store, never cached.
  * @param isSignInPort true when a port is the callback port of an open sign-in flow of the session.
@@ -86,6 +88,10 @@ class Previews(
 
     /** Opens and ends previews as ports come and go. */
     val watcher: PreviewWatcher = PreviewWatcher(ports, registry, tickets, proxy, append, isSignInPort, log)
+
+    init {
+        proxy.bind(settings.slots)
+    }
 
     /** Starts watching the sessions in [liveSessions]. */
     fun start(

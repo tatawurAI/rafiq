@@ -181,11 +181,11 @@ class PreviewWatcher(
     }
 }
 
-/** Starts and stops the proxy listener of a slot. [PreviewProxy] is the real one. */
+/** Points a slot's listener at a preview and back at nothing. [PreviewProxy] is the real one. */
 interface SlotListeners {
-    /** Binds the slot's local port for [preview] and serves it. False when the port cannot be bound. */
+    /** Serves [preview] on its slot, whose port is already bound. False when the slot has no listener. */
     fun open(preview: Preview): Boolean
 
-    /** Stops serving [preview]: closes the listener and every socket of it. */
+    /** Stops serving [preview]: closes every socket of it. The slot's port stays bound and answers 503. */
     fun close(preview: Preview)
 }

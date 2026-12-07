@@ -116,7 +116,9 @@ internal object HttpBody {
 
     /**
      * Copies one body delimited by [framing] from [input] to [output], flushing as it goes so streams stream.
-     * For [Framing.Chunked] the chunk lines are checked and copied as they are, trailers included.
+     * For [Framing.Chunked] the chunk lines are checked and copied as they are, trailers included, unless
+     * [plainChunks] is set: then each size goes out as bare hex without extensions, and trailers are read and dropped,
+     * so the dev server sees nothing a lenient parser could read differently from this one.
      *
      * @param onData runs after each piece is written, to note activity.
      * @throws IOException when the body is cut short or a chunk line is malformed.
@@ -125,12 +127,13 @@ internal object HttpBody {
         framing: Framing,
         input: InputStream,
         output: OutputStream,
+        plainChunks: Boolean = false,
         onData: () -> Unit = {},
     ) {
         when (framing) {
             Framing.None -> Unit
             is Framing.Fixed -> copyFixed(input, output, framing.length, onData)
-            Framing.Chunked -> copyChunked(input, output, onData)
+            Framing.Chunked -> copyChunked(input, output, plainChunks, onData)
             Framing.UntilClose -> copyToEnd(input, output, onData)
         }
         output.flush()
@@ -173,6 +176,7 @@ internal object HttpBody {
     private fun copyChunked(
         input: InputStream,
         output: OutputStream,
+        plain: Boolean,
         onData: () -> Unit,
     ) {
         while (true) {
@@ -185,22 +189,27 @@ internal object HttpBody {
                         it.isNotEmpty() && it.length <= MAX_HEX_DIGITS &&
                             it.all { c -> Character.digit(c, HEX) >= 0 }
                     }?.toLong(HEX) ?: throw IOException("malformed chunk size")
-            writeLine(output, sizeLine)
-            if (size == 0L) return copyTrailers(input, output)
+            writeLine(output, if (plain) size.toString(HEX) else sizeLine)
+            if (size == 0L) {
+                copyTrailers(input, if (plain) null else output)
+                // Dropped trailers still leave the empty line that ends the body.
+                if (plain) writeLine(output, "")
+                return
+            }
             copyFixed(input, output, size, onData)
             if (readLine(input).isNotEmpty()) throw IOException("malformed chunk end")
             writeLine(output, "")
         }
     }
 
-    /** Trailers, then the empty line that ends a chunked body. */
+    /** Trailers, then the empty line that ends a chunked body. A null [output] reads them and drops them. */
     private fun copyTrailers(
         input: InputStream,
-        output: OutputStream,
+        output: OutputStream?,
     ) {
         do {
             val trailer = readLine(input)
-            writeLine(output, trailer)
+            output?.let { writeLine(it, trailer) }
         } while (trailer.isNotEmpty())
     }
 

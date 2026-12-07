@@ -1,14 +1,16 @@
 package ai.tatawur.rafiq.bridge.auth
 
 import ai.tatawur.rafiq.protocol.AuthKind
+import ai.tatawur.rafiq.protocol.AuthOutcome
 import ai.tatawur.rafiq.protocol.EventPayload
 
 /**
  * The device-code card of one session: at most one at a time, tied to the command that printed it.
  *
  * Each call returns the events to log, often none. The same code seen again is the same card. A different code
- * from the same command replaces the card in place, and one from another command clears the old card first. The
- * card is cleared when its command finishes ([finished]) or the turn or session ends ([clear]).
+ * from the same command replaces the card in place, and one from another command clears the old card first, as
+ * [AuthOutcome.SUPERSEDED]. The card is cleared when its command finishes ([finished]) or the turn or session
+ * ends ([clear]).
  *
  * Not thread-safe. Its owner calls it from the one coroutine that writes the session's events.
  *
@@ -48,19 +50,25 @@ class DeviceCodeWatch(
             else -> {
                 val next = Card(newId(), source, sighting)
                 card = next
-                listOfNotNull(current?.let { EventPayload.AuthResolved(it.id) }, required(next.id, sighting))
+                listOfNotNull(
+                    current?.let { EventPayload.AuthResolved(it.id, AuthOutcome.SUPERSEDED) },
+                    required(next.id, sighting),
+                )
             }
         }
     }
 
-    /** The command [source] finished. Its card, if it has one, goes away. */
-    fun finished(source: String): List<EventPayload> = if (card?.source == source) clear() else emptyList()
+    /** The command [source] finished, ending as [outcome]. Its card, if it has one, goes away. */
+    fun finished(
+        source: String,
+        outcome: AuthOutcome,
+    ): List<EventPayload> = if (card?.source == source) clear(outcome) else emptyList()
 
     /** Clears the card, whichever command it came from. */
-    fun clear(): List<EventPayload> {
+    fun clear(outcome: AuthOutcome): List<EventPayload> {
         val current = card ?: return emptyList()
         card = null
-        return listOf(EventPayload.AuthResolved(current.id))
+        return listOf(EventPayload.AuthResolved(current.id, outcome))
     }
 
     private fun required(

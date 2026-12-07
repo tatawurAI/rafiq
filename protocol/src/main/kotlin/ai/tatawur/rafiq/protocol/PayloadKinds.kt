@@ -181,6 +181,33 @@ enum class AuthKind {
     UNKNOWN,
 }
 
+/** Why an [EventPayload.AuthResolved] sign-in went away. */
+@Serializable
+enum class AuthOutcome {
+    /** The flow ended normally. For a device code: the command that printed it finished. */
+    @SerialName("completed")
+    COMPLETED,
+
+    /** The flow ended with an error. For a device code: the command that printed it failed. */
+    @SerialName("failed")
+    FAILED,
+
+    /** The sign-in lapsed before anyone finished it. */
+    @SerialName("expired")
+    EXPIRED,
+
+    /** A newer sign-in in the same session took its place. */
+    @SerialName("superseded")
+    SUPERSEDED,
+
+    /** The turn or the session ended, or the step was cancelled, before the flow finished. */
+    @SerialName("cancelled")
+    CANCELLED,
+
+    @SerialName("unknown")
+    UNKNOWN,
+}
+
 /** How a file changed. */
 @Serializable
 enum class FileChangeKind {

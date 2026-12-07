@@ -54,9 +54,17 @@ class EventSerializationTest {
             encode(event(required)),
         )
         assertEquals(
-            """{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"auth_resolved","id":"au-1"}}""",
-            encode(event(EventPayload.AuthResolved(id = "au-1"))),
+            """{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"auth_resolved","id":"au-1",""" +
+                """"outcome":"completed"}}""",
+            encode(event(EventPayload.AuthResolved(id = "au-1", outcome = AuthOutcome.COMPLETED))),
         )
+        // A newer bridge may add outcomes. They read as unknown, and the card still goes away.
+        val newer =
+            decode(
+                """{"session_id":"s-1","seq":8,"ts_ms":0,"payload":{"type":"auth_resolved","id":"au-1",""" +
+                    """"outcome":"relayed"}}""",
+            )
+        assertEquals(EventPayload.AuthResolved("au-1", AuthOutcome.UNKNOWN), newer.payload)
     }
 
     private val session =
@@ -125,7 +133,7 @@ class EventSerializationTest {
                 url = "https://example.com/device",
                 code = "ABCD-1234",
             ),
-            EventPayload.AuthResolved(id = "au-1"),
+            EventPayload.AuthResolved(id = "au-1", outcome = AuthOutcome.SUPERSEDED),
             EventPayload.PreviewAvailable(
                 id = "p-1",
                 url = "https://server.example.ts.net:3000",

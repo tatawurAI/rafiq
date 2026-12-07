@@ -5,6 +5,7 @@ import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.ApprovalOptionKind
 import ai.tatawur.rafiq.protocol.ApprovalOutcome
 import ai.tatawur.rafiq.protocol.AuthKind
+import ai.tatawur.rafiq.protocol.AuthOutcome
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
 import ai.tatawur.rafiq.protocol.ThreadKind
@@ -176,7 +177,7 @@ class AcpAgentAdapterTest {
             assertEquals("https://github.com/login/device", card.url)
             assertEquals("WDJB-MJHT", card.code)
             assertEquals(
-                listOf(EventPayload.AuthResolved(card.id)),
+                listOf(EventPayload.AuthResolved(card.id, AuthOutcome.COMPLETED)),
                 events.filterIsInstance<EventPayload.AuthResolved>(),
             )
 

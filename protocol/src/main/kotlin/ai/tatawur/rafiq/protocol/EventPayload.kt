@@ -158,15 +158,17 @@ sealed interface EventPayload {
 
     /**
      * A sign-in from an [AuthRequired] is no longer waiting on you. The app removes its card when this
-     * arrives. The bridge sends it when the command that printed a device code finishes, when the turn or
+     * arrives. The bridge sends one per [AuthRequired]: when the flow completes or fails, when the turn or
      * the session ends, or when a different code takes the card's place.
      *
      * @property id the [AuthRequired.id] it clears.
+     * @property outcome why the card went away. The app removes the card whatever the outcome.
      */
     @Serializable
     @SerialName("auth_resolved")
     data class AuthResolved(
         @SerialName("id") val id: String,
+        @SerialName("outcome") val outcome: AuthOutcome = AuthOutcome.UNKNOWN,
     ) : Known
 
     /** A process in the session started listening on a port that your phone can open. */

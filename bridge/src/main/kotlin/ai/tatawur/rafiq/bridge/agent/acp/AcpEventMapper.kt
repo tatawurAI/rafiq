@@ -8,6 +8,7 @@ import ai.tatawur.rafiq.bridge.auth.DeviceCodeDetector
 import ai.tatawur.rafiq.bridge.auth.DeviceCodeWatch
 import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.ApprovalOption
+import ai.tatawur.rafiq.protocol.AuthOutcome
 import ai.tatawur.rafiq.protocol.ContentBlock
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
@@ -150,7 +151,8 @@ internal class AcpEventMapper(
     ): List<EventPayload> {
         val out = mutableListOf<EventPayload>()
         messages.endAll(out)
-        out += signIns.clear()
+        // A command still running when its turn ends was cut off with it.
+        out += signIns.clear(AuthOutcome.CANCELLED)
         if (threadId == MAIN_THREAD_ID) threads.finishGroupedAtTurnEnd(out)
         out +=
             if (failure != null) {
@@ -214,7 +216,7 @@ internal class AcpEventMapper(
     fun sessionEnded(): List<EventPayload> =
         mutableListOf<EventPayload>().also {
             messages.endAll(it)
-            it += signIns.clear()
+            it += signIns.clear(AuthOutcome.CANCELLED)
         }
 
     /** You chose an option, so the thread is working again. */
@@ -351,8 +353,16 @@ private fun DeviceCodeWatch.watchFor(call: EventPayload.ToolCall): List<EventPay
             }
         }
 
-        else -> {
-            finished(call.id)
+        ToolCallStatus.COMPLETED -> {
+            finished(call.id, AuthOutcome.COMPLETED)
+        }
+
+        ToolCallStatus.FAILED -> {
+            finished(call.id, AuthOutcome.FAILED)
+        }
+
+        ToolCallStatus.UNKNOWN -> {
+            finished(call.id, AuthOutcome.UNKNOWN)
         }
     }
 

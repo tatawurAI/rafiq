@@ -8,6 +8,7 @@ import ai.tatawur.rafiq.bridge.hook.HookSettings
 import ai.tatawur.rafiq.bridge.hook.HookSetup
 import ai.tatawur.rafiq.bridge.hook.NoopHookSink
 import ai.tatawur.rafiq.bridge.net.BridgeSessionRoots
+import ai.tatawur.rafiq.bridge.net.SessionPorts
 import ai.tatawur.rafiq.bridge.net.SystemSessionPorts
 import ai.tatawur.rafiq.bridge.preview.Previews
 import ai.tatawur.rafiq.bridge.projects.FolderCatalog
@@ -90,6 +91,16 @@ fun main(args: Array<String>) {
             present = terminal?.source?.let { source -> source::present } ?: { it },
             defaultModes = config.defaultModes,
         )
+
+    // Sign-in relay and previews (ADR 0015): the ports a session's own processes listen on. The bridge port is
+    // Rafiq's own. The preview slot ports join through `reservedExtra`.
+    // One instance, so the relay and previews cannot disagree. It runs nothing until one of them asks.
+    @Suppress("UnusedPrivateProperty") // The relay and preview routes that take it are not registered yet.
+    val sessionPorts: SessionPorts =
+        SystemSessionPorts(
+            roots = BridgeSessionRoots(sessions::agentProcessId, terminal?.gate),
+            reserved = { setOf(config.port) },
+        )
     // Project picker (#35): recent folders come from the sessions you can see, browsing from RAFIQ_PROJECT_ROOTS.
     val projects = FolderCatalog(config.projectRoots, recentPaths = { sessions.sessions().map { it.projectPath } })
     // File and diff views (#22): only inside RAFIQ_PROJECT_ROOTS when it is set, and never the data folder.
@@ -100,7 +111,6 @@ fun main(args: Array<String>) {
     }
     // After recovery, so the events recovery writes about the past are never pushed.
     val push = startPush(config, deviceStore, eventLog, sessions, scope)
-    val previews = startPreviews(config, eventLog, sessions, terminal, devices, connections, scope)
     terminal?.source?.start(scope)
     terminal?.let { warnAboutInheritedSecrets(it) }
     val hookChannel = hookDir?.let { dir -> HookChannel(dir, claude ?: NoopHookSink, scope).start() }
@@ -121,14 +131,11 @@ fun main(args: Array<String>) {
                 push = push,
                 files = ProjectFileBrowser(fileScope),
                 diffs = GitDiffer(fileScope),
-                previews = previews,
             )
             // After the token check, so a request with no token still gets 401 first.
             installIdentityCheck(config.tailscaleLogin)
         }.start(wait = true)
     } finally {
-        // Before the log closes, so each open preview gets its preview_ended.
-        runBlocking { previews?.stop() }
         hookChannel?.close()
         runBlocking { claude?.close() }
         adminServer?.close()
@@ -165,27 +172,28 @@ internal fun startPush(
 }
 
 /**
- * Live previews (ADR 0015): the proxies and the watcher, started, or null with no `RAFIQ_PREVIEW_SLOTS`, which leaves
+ * Live previews (ADR 0015), started: the proxies and the watcher, or null without `RAFIQ_PREVIEW_SLOTS`, which leaves
  * the open route out and emits no preview event. Either way, previews a restart left open in the log are ended first.
+ * Call it after [SessionManager.recoverAfterRestart], pass the result to `bridgeModule(previews = ...)`, and call
+ * [Previews.stop] in `finally` before the event log closes. The slot ports must be in [sessionPorts]'s reserved set:
+ * pass `reservedExtra = { config.previews.reservedPorts }`.
  */
 @Suppress("LongParameterList") // Start-up pieces previews need, each built in main.
-private fun startPreviews(
+internal fun startPreviews(
     config: BridgeConfig,
+    sessionPorts: SessionPorts,
     eventLog: EventLog,
     sessions: SessionManager,
-    terminal: TerminalService?,
     devices: DeviceService,
     connections: InMemoryConnectionRegistry,
     scope: CoroutineScope,
 ): Previews? {
     runBlocking { Previews.endLeftovers(eventLog::openPreviews, { id, payload -> eventLog.append(id, payload) }, null) }
     if (!config.previews.enabled) return null
-    val roots = BridgeSessionRoots(sessions::agentProcessId, terminal?.gate)
-    val ports = SystemSessionPorts(roots, reserved = { config.previews.reservedPorts + config.port })
     val previews =
         Previews(
             settings = config.previews,
-            ports = ports,
+            ports = sessionPorts,
             append = { id, payload -> eventLog.append(id, payload) },
             deviceActive = { id -> devices.devices().any { it.id == id && it.revokedAtMs == null } },
             connections = connections,
@@ -193,7 +201,7 @@ private fun startPreviews(
             identity = config.tailscaleLogin?.let(::TailscaleIdentityCheck),
             scope = scope,
         )
-    previews.start(scope, Previews.liveSessions({ sessions.sessions().map { it.id } }, roots))
+    previews.start(scope, Previews.liveSessions { sessions.sessions().map { it.id } })
     return previews
 }
 

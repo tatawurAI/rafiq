@@ -1,7 +1,6 @@
 package ai.tatawur.rafiq.bridge.preview
 
 import ai.tatawur.rafiq.bridge.net.SessionPorts
-import ai.tatawur.rafiq.bridge.net.SessionRoots
 import ai.tatawur.rafiq.bridge.server.AuditLog
 import ai.tatawur.rafiq.bridge.server.ConnectionRegistry
 import ai.tatawur.rafiq.bridge.server.TailscaleIdentityCheck
@@ -124,17 +123,16 @@ class Previews(
         private val logger = LoggerFactory.getLogger(Previews::class.java)
 
         /**
-         * The sessions that have a live process right now, looked at every [every]: those of [sessionIds] whose
-         * [roots] are not empty. A session without one is not watched, so no tool runs for it.
+         * The visible sessions, looked at every [every]. Every one is watched: for a session with no live process
+         * [SessionPorts.watch] runs no tool, so watching it costs only its roots lookup.
          */
         fun liveSessions(
-            sessionIds: suspend () -> List<String>,
-            roots: SessionRoots,
             every: Duration = SessionPorts.POLL_INTERVAL,
+            sessionIds: suspend () -> List<String>,
         ): Flow<Set<String>> =
             flow {
                 while (true) {
-                    emit(sessionIds().filter { roots.of(it).isNotEmpty() }.toSet())
+                    emit(sessionIds().toSet())
                     delay(every)
                 }
             }.distinctUntilChanged()

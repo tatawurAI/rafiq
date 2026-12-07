@@ -200,8 +200,11 @@ object FileErrorCodes {
     /** 409. The project folder is not in a git repository, or git is not installed. */
     const val NOT_A_REPO = "not_a_git_repo"
 
-    /** 409. git failed or took too long. The message says which. */
+    /** 409. git failed or took too long, or the repository is set up so git would read or run something outside it. */
     const val GIT_FAILED = "git_failed"
+
+    /** 409. The file could not be read in time. Try again. */
+    const val READ_TIMED_OUT = "read_timed_out"
 }
 
 /** The most entries one page of `GET /files` holds. */

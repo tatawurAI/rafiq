@@ -4,7 +4,6 @@ import ai.tatawur.rafiq.bridge.projects.PathScope
 import ai.tatawur.rafiq.bridge.projects.realPathOrNull
 import ai.tatawur.rafiq.bridge.sessions.SessionException
 import ai.tatawur.rafiq.protocol.api.FileErrorCodes
-import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 
@@ -14,7 +13,7 @@ import java.nio.file.Path
  *
  * @property root the folder's real path.
  */
-internal class ProjectFolder private constructor(
+internal class ProjectFolder(
     val root: Path,
 ) {
     private val scope = PathScope(listOf(root))
@@ -83,48 +82,16 @@ internal class ProjectFolder private constructor(
         }
 
     /** The real path of [link] when it leads to something inside [root] and outside `.git`, else null. */
-    fun followInside(link: Path): Path? =
-        realPathOrNull(link)?.takeIf { real ->
-            scope.containsReal(real) && !isGitInternals(root.relativize(real))
-        }
+    fun followInside(link: Path): Path? = realPathOrNull(link)?.takeIf(::isServable)
+
+    /** True when [real], a path with every symlink followed, is inside [root] and outside `.git`. */
+    fun isServable(real: Path): Boolean = scope.containsReal(real) && !isGitInternals(root.relativize(real))
 
     private fun isGitInternals(relative: Path): Boolean = relative.any { it.toString() == GIT_FOLDER }
 
     companion object {
         /** The name of git's own folder, which the file routes neither list nor serve. */
         const val GIT_FOLDER = ".git"
-
-        /**
-         * The project folder at [projectPath], a session's folder.
-         *
-         * @param home your home folder. Neither it nor the file system root is ever served, because a session
-         *   that runs there would put every file you own, keys included, on your phone.
-         * @throws SessionException.Conflict when the folder is gone or is one of those two.
-         */
-        fun of(
-            projectPath: String,
-            home: Path,
-        ): ProjectFolder {
-            val real =
-                existingFolder(projectPath) ?: throw SessionException.Conflict(
-                    FileErrorCodes.NO_PROJECT,
-                    "The session's project folder is not a folder on your server.",
-                )
-            if (real.parent == null || real == realPathOrNull(home)) {
-                throw SessionException.Conflict(
-                    FileErrorCodes.NO_PROJECT,
-                    "Rafiq does not show files of a session that runs in $real. Start it in a project folder.",
-                )
-            }
-            return ProjectFolder(real)
-        }
-
-        private fun existingFolder(projectPath: String): Path? =
-            try {
-                Path.of(projectPath)
-            } catch (_: InvalidPathException) {
-                null
-            }?.takeIf { it.isAbsolute }?.let(::realPathOrNull)?.takeIf { Files.isDirectory(it) }
 
         private fun outside() =
             SessionException.Forbidden(FileErrorCodes.OUTSIDE_PROJECT, "That path is outside the project folder.")

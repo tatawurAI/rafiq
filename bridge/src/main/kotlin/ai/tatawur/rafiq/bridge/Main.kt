@@ -1,5 +1,8 @@
 package ai.tatawur.rafiq.bridge
 
+import ai.tatawur.rafiq.bridge.files.FileScope
+import ai.tatawur.rafiq.bridge.files.GitDiffer
+import ai.tatawur.rafiq.bridge.files.ProjectFileBrowser
 import ai.tatawur.rafiq.bridge.hook.HookChannel
 import ai.tatawur.rafiq.bridge.hook.HookSettings
 import ai.tatawur.rafiq.bridge.hook.HookSetup
@@ -84,6 +87,8 @@ fun main(args: Array<String>) {
         )
     // Project picker (#35): recent folders come from the sessions you can see, browsing from RAFIQ_PROJECT_ROOTS.
     val projects = FolderCatalog(config.projectRoots, recentPaths = { sessions.sessions().map { it.projectPath } })
+    // File and diff views (#22): only inside RAFIQ_PROJECT_ROOTS when it is set, and never the data folder.
+    val fileScope = FileScope(projectRoots = config.projectRoots, privateFolders = listOfNotNull(config.dataDir))
     runBlocking {
         sessions.recoverAfterRestart()
         terminal?.prepare()
@@ -108,6 +113,8 @@ fun main(args: Array<String>) {
                 hooks,
                 projects = projects,
                 push = push,
+                files = ProjectFileBrowser(fileScope),
+                diffs = GitDiffer(fileScope),
             )
             // After the token check, so a request with no token still gets 401 first.
             installIdentityCheck(config.tailscaleLogin)

@@ -1,6 +1,8 @@
 package ai.tatawur.rafiq.bridge.server
 
 import ai.tatawur.rafiq.bridge.BridgeFixture
+import ai.tatawur.rafiq.bridge.files.FileScope
+import ai.tatawur.rafiq.bridge.files.ProjectFileBrowser
 import ai.tatawur.rafiq.protocol.api.FileContent
 import ai.tatawur.rafiq.protocol.api.FileEntry
 import ai.tatawur.rafiq.protocol.api.FileErrorCodes
@@ -26,6 +28,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /** `GET /files` and `GET /files/content` over HTTP, against real folders, files and symlinks. */
 @Timeout(60)
@@ -193,6 +196,52 @@ class FileRoutesTest {
             }
             assertEquals(FileErrorCodes.GIT_INTERNALS, http.list(".git").errorCode())
             assertEquals(FileErrorCodes.GIT_INTERNALS, http.list("git-link").errorCode())
+        }
+
+    @Test
+    fun a_file_swapped_after_its_checks_is_not_read() =
+        testApplication {
+            outsideSecret
+            write(project, "notes.md", "notes\n")
+            write(project, "docs/guide.md", "guide\n")
+            var swap: (Path) -> Unit = {}
+            val browser = ProjectFileBrowser(FileScope(home), beforeOpen = { swap(it) })
+            val http = startFileBridge(dir.resolve("data"), project, home, opened, browser = browser)
+
+            // Same name, other file: a hard link to a file outside has no symlink to give it away.
+            swap = { file ->
+                Files.delete(file)
+                Files.createLink(file, outsideSecret)
+            }
+            val hardLink = http.read("notes.md")
+            // A folder on the way moves out of the project and a symlink takes its place: the same file, outside.
+            swap = {
+                val moved = Files.move(project.resolve("docs"), dir.resolve("moved-docs"))
+                Files.createSymbolicLink(project.resolve("docs"), moved)
+            }
+            val folderLink = http.read("docs/guide.md")
+
+            assertEquals(HttpStatusCode.NotFound, hardLink.status)
+            assertFalse("outside-the-project" in hardLink.bodyAsText())
+            assertEquals(HttpStatusCode.NotFound, folderLink.status)
+            assertFalse("guide" in folderLink.bodyAsText())
+        }
+
+    @Test
+    fun a_pipe_swapped_in_after_its_checks_times_out_instead_of_hanging() =
+        testApplication {
+            write(project, "notes.md", "notes\n")
+            val browser =
+                ProjectFileBrowser(FileScope(home), readTimeout = 1.seconds, beforeOpen = { file ->
+                    Files.delete(file)
+                    assertEquals(0, ProcessBuilder("mkfifo", file.toString()).start().waitFor())
+                })
+            val http = startFileBridge(dir.resolve("data"), project, home, opened, browser = browser)
+
+            val answer = http.read("notes.md")
+
+            assertEquals(HttpStatusCode.Conflict, answer.status)
+            assertEquals(FileErrorCodes.READ_TIMED_OUT, answer.errorCode())
         }
 
     @Test

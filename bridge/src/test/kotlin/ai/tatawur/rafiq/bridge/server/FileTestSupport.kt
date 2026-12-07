@@ -3,6 +3,7 @@ package ai.tatawur.rafiq.bridge.server
 import ai.tatawur.rafiq.bridge.BridgeFixture
 import ai.tatawur.rafiq.bridge.TEST_TOKEN
 import ai.tatawur.rafiq.bridge.bridgeModule
+import ai.tatawur.rafiq.bridge.files.FileScope
 import ai.tatawur.rafiq.bridge.files.GitDiffer
 import ai.tatawur.rafiq.bridge.files.ProjectFileBrowser
 import ai.tatawur.rafiq.bridge.testSecurity
@@ -37,7 +38,9 @@ fun ApplicationTestBuilder.startFileBridge(
     project: Path,
     home: Path,
     opened: MutableList<BridgeFixture>,
-    differ: GitDiffer = GitDiffer(home = home),
+    scope: FileScope = FileScope(home),
+    differ: GitDiffer = GitDiffer(scope),
+    browser: ProjectFileBrowser = ProjectFileBrowser(scope),
 ): HttpClient {
     val fixture = BridgeFixture(data, visibility = { true }).also(opened::add)
     runBlocking {
@@ -53,7 +56,7 @@ fun ApplicationTestBuilder.startFileBridge(
             fixture.log,
             fixture.sessions,
             testSecurity(),
-            files = ProjectFileBrowser(home = home),
+            files = browser,
             diffs = differ,
         )
     }

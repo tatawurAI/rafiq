@@ -1,5 +1,6 @@
 package ai.tatawur.rafiq.bridge.files
 
+import ai.tatawur.rafiq.bridge.projects.realPathOrNull
 import ai.tatawur.rafiq.bridge.sessions.SessionException
 import ai.tatawur.rafiq.protocol.api.FileContent
 import ai.tatawur.rafiq.protocol.api.FileEntry
@@ -17,19 +18,28 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * `GET /files` and `GET /files/content`: read-only views of a session's project folder for the app's file browser
  * and whole-file view. Every path goes through [ProjectFolder], so nothing outside the folder or inside `.git`
  * is listed or read, and files named like secrets are listed but never read (see [SecretNames]).
  *
- * @param home your home folder, which is never served as a project folder.
+ * @param scope which session folders may be read.
+ * @param readTimeout how long one file read may take before the request gets [FileErrorCodes.READ_TIMED_OUT].
+ * @param beforeOpen runs after a file passed its checks and before it is opened. Tests use it to change the file
+ *   in between, as a process on your server could.
  * @param ioDispatcher runs the file system calls.
  */
 class ProjectFileBrowser(
-    private val home: Path = Path.of(System.getProperty("user.home")),
+    private val scope: FileScope = FileScope(),
+    readTimeout: Duration = 5.seconds,
+    private val beforeOpen: (Path) -> Unit = {},
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    private val reader = BoundedReader(timeout = readTimeout)
+
     /**
      * One page of the entries in the folder at [path], relative to [projectPath], sorted by name. [after] is the
      * cursor of the page before, or null for the first page.
@@ -40,7 +50,7 @@ class ProjectFileBrowser(
         after: String?,
     ): FileListing =
         withContext(ioDispatcher) {
-            val project = ProjectFolder.of(projectPath, home)
+            val project = scope.folder(projectPath)
             val requested = project.request(path)
             val folder = project.resolve(requested)
             if (!Files.isDirectory(folder)) {
@@ -55,7 +65,7 @@ class ProjectFileBrowser(
         path: String,
     ): FileContent =
         withContext(ioDispatcher) {
-            val project = ProjectFolder.of(projectPath, home)
+            val project = scope.folder(projectPath)
             val requested = project.request(path)
             // The name asked for and the name a link leads to are both checked, so `notes.txt -> .env` is refused.
             if (SecretNames.isWithheld(requested.name)) throw withheld()
@@ -65,7 +75,7 @@ class ProjectFileBrowser(
             if (!Files.isRegularFile(file)) {
                 throw SessionException.Invalid(FileErrorCodes.NOT_A_FILE, "That path is not a file.")
             }
-            readText(file, requested.relative)
+            readText(project, file, requested.relative)
         }
 
     private fun page(
@@ -126,22 +136,60 @@ class ProjectFileBrowser(
         }
 
     private fun readText(
+        project: ProjectFolder,
         file: Path,
         relative: String,
     ): FileContent {
-        val (size, bytes) =
-            try {
-                // NOFOLLOW_LINKS: the path is already real, so a link here was swapped in after the check.
-                Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS).use { input ->
-                    Files.size(file) to input.readNBytes(MAX_FILE_BYTES + 1)
-                }
-            } catch (_: IOException) {
-                throw notFound()
-            }
+        val checked = attributesOrNull(file, LinkOption.NOFOLLOW_LINKS) ?: throw notFound()
+        val bytes = readBytes(project, file, checked)
+        val size = maxOf(checked.size(), bytes.size.toLong())
         if (looksBinary(bytes)) return FileContent(relative, size, binary = true)
         val truncated = bytes.size > MAX_FILE_BYTES
         val kept = if (truncated) bytes.copyOf(cutPoint(bytes, MAX_FILE_BYTES)) else bytes
         return FileContent(relative, size, text = kept.toString(Charsets.UTF_8), truncated = truncated)
+    }
+
+    /** At most [MAX_FILE_BYTES] and one more of [file], which passed its checks as [checked]. */
+    private fun readBytes(
+        project: ProjectFolder,
+        file: Path,
+        checked: BasicFileAttributes,
+    ): ByteArray {
+        val read =
+            reader.read {
+                beforeOpen(file)
+                try {
+                    // NOFOLLOW_LINKS: the path is already real, so a link here was swapped in after the check.
+                    Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS).use { input ->
+                        // Checked again once open: still the same file, still real, still inside the project.
+                        input.takeIf { isUnchanged(project, file, checked) }?.readNBytes(MAX_FILE_BYTES + 1)
+                    }
+                } catch (_: IOException) {
+                    null
+                }
+            }
+        return when (read) {
+            BoundedReader.Outcome.Busy -> {
+                throw SessionException.Conflict(FileErrorCodes.READ_TIMED_OUT, "The file could not be read in time.")
+            }
+
+            is BoundedReader.Outcome.Done -> {
+                read.value ?: throw notFound()
+            }
+        }
+    }
+
+    private fun isUnchanged(
+        project: ProjectFolder,
+        file: Path,
+        checked: BasicFileAttributes,
+    ): Boolean {
+        val now = attributesOrNull(file, LinkOption.NOFOLLOW_LINKS)
+        return now != null &&
+            now.isRegularFile &&
+            now.fileKey() == checked.fileKey() &&
+            realPathOrNull(file) == file &&
+            project.isServable(file)
     }
 
     private fun withheld() =

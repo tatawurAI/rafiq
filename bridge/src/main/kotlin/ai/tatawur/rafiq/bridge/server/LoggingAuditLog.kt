@@ -80,6 +80,17 @@ class LoggingAuditLog(
             "outcome=${clean(outcome)}",
     )
 
+    override fun preview(
+        deviceId: String,
+        sessionId: String?,
+        previewId: String,
+        port: Int?,
+        outcome: String,
+    ) = write(
+        "Preview: device=${clean(deviceId)} session=${sessionId?.let(::clean) ?: "none"} " +
+            "preview=${clean(previewId)} port=${port ?: "none"} outcome=${clean(outcome)}",
+    )
+
     companion object {
         private val logger = LoggerFactory.getLogger("ai.tatawur.rafiq.bridge.Audit")
         private const val MAX_FIELD = 128

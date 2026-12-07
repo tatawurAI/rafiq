@@ -9,6 +9,10 @@ internal const val DATA_DIR = "RAFIQ_DATA_DIR"
 internal const val AGENTS = "RAFIQ_AGENTS"
 internal const val ALLOWED_HOSTS = "RAFIQ_ALLOWED_HOSTS"
 internal const val DEFAULT_MODES = "RAFIQ_DEFAULT_MODES"
+internal const val PREVIEW_SLOTS = "RAFIQ_PREVIEW_SLOTS"
+
+/** Two preview slots: two dev servers open at once, on HTTPS ports 8443 and 10000 of your tailnet name. */
+internal const val DEFAULT_PREVIEW_SLOTS = "8443:18443,10000:18444"
 private const val CLAUDE_CODE = "claude-code"
 
 /**
@@ -29,8 +33,8 @@ internal class ProposedSetting(
 
 /**
  * The settings `setup` offers, given what is already set: a data folder and the Claude Code agent when they are
- * missing, the `default` permission mode for Claude Code when no default mode is set, and this machine's `*.ts.net`
- * name when the allowed hosts lack it.
+ * missing, the `default` permission mode for Claude Code when no default mode is set, this machine's `*.ts.net`
+ * name when the allowed hosts lack it, and preview slots when there are none and a `*.ts.net` name to serve them on.
  *
  * [fileHosts] is the file's own `RAFIQ_ALLOWED_HOSTS`, which the new name is added to, so hosts you listed by hand
  * stay. The mode matters because `claude-agent-acp` otherwise starts sessions in a mode that edits files without
@@ -53,6 +57,8 @@ internal fun proposedSettings(
     val proposeAgent = loaded.values[AGENTS].isNullOrBlank() && agentFound
     val listsClaude =
         hosts(loaded.values[AGENTS]).any { it.substringBefore('=').trim() == CLAUDE_CODE }
+    val proposeHost =
+        dnsName != null && hosts(loaded.values[ALLOWED_HOSTS]).none { it.equals(dnsName, ignoreCase = true) }
     return listOfNotNull(
         ProposedSetting(DATA_DIR, dataDir.toString(), "The bridge keeps its database here.")
             .takeIf { loaded.values[DATA_DIR].isNullOrBlank() && dataDir != null },
@@ -67,7 +73,7 @@ internal fun proposedSettings(
             defaultYes = true,
         ).takeIf { loaded.values[DEFAULT_MODES].isNullOrBlank() && (proposeAgent || listsClaude) },
         dnsName
-            ?.takeIf { name -> hosts(loaded.values[ALLOWED_HOSTS]).none { it.equals(name, ignoreCase = true) } }
+            ?.takeIf { proposeHost }
             ?.let { name ->
                 ProposedSetting(
                     ALLOWED_HOSTS,
@@ -75,6 +81,14 @@ internal fun proposedSettings(
                     "Lets your phone reach the bridge as $name.",
                 )
             },
+        // Previews use the ts.net name in their URLs, so they are offered only along with it.
+        ProposedSetting(
+            PREVIEW_SLOTS,
+            DEFAULT_PREVIEW_SLOTS,
+            "Live previews: your phone can open dev servers your sessions start, two at a time, on HTTPS ports " +
+                "8443 and 10000 of your tailnet name. Each needs a tailscale serve command, printed below.",
+            needs = ALLOWED_HOSTS.takeIf { proposeHost },
+        ).takeIf { dnsName != null && loaded.values[PREVIEW_SLOTS].isNullOrBlank() },
     )
 }
 

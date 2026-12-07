@@ -19,6 +19,7 @@ import org.junit.jupiter.params.provider.ValueSource
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -56,6 +57,23 @@ class AuthFlowsTest {
             assertEquals(CALLBACK_PORT, required.callbackPort)
             assertEquals(10.minutes.inWholeMilliseconds, required.expiresAtMs)
             assertTrue(Regex("auth_[A-Za-z0-9_-]{22}").matches(opened.id), "128 random bits, url-safe")
+        }
+
+    @Test
+    fun an_open_redirect_flows_callback_port_is_never_a_preview_until_it_closes() =
+        runTest {
+            // 38: live previews ask this before offering a port.
+            ports.listen("ses_a", CALLBACK_PORT)
+            val flows = flows()
+            assertFalse(flows.isCallbackPort("ses_a", CALLBACK_PORT))
+
+            val opened = assertNotNull(flows.openRedirect("ses_a", "example.com", signInUrl()))
+
+            assertTrue(flows.isCallbackPort("ses_a", CALLBACK_PORT))
+            assertFalse(flows.isCallbackPort("ses_b", CALLBACK_PORT), "another session's port")
+            assertFalse(flows.isCallbackPort("ses_a", CALLBACK_PORT + 1))
+            flows.close(opened.id, AuthOutcome.CANCELLED)
+            assertFalse(flows.isCallbackPort("ses_a", CALLBACK_PORT))
         }
 
     @Test

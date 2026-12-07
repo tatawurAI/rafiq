@@ -38,7 +38,7 @@ sqlite-jdbc = "3.50.3.0"
 # The Agent Client Protocol (ACP) Kotlin SDK.
 acp = "0.34.0"
 
-junit = "5.14.4"
+junit = "6.1.3"
 # Test only: Tink's Web Push decryptor, to check the bridge's push encryption against the decrypt path the
 # UnifiedPush connector uses on the phone. 1.15.0 is the release built on tink 1.23.0, the connector's version.
 tink-apps-webpush = "1.15.0"

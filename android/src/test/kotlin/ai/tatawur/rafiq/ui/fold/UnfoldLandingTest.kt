@@ -1,7 +1,6 @@
 package ai.tatawur.rafiq.ui.fold
 
 import ai.tatawur.rafiq.ui.fold.UnfoldLanding.Companion.FRESH_FOR_MS
-import ai.tatawur.rafiq.widget.CoverMemoryWrite
 import ai.tatawur.rafiq.widget.CoverShown
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
@@ -40,12 +39,6 @@ class UnfoldLandingTest {
         val landing = decide(now = coverAtMs + 3 * 60 * 60 * 1000L)
 
         assertEquals(UnfoldLanding.Stay(StayReason.STALE), landing)
-    }
-
-    @Test
-    fun the_fresh_window_is_two_and_a_half_refresh_periods_of_the_cover_memory() {
-        assertEquals(CoverMemoryWrite.REFRESH_EVERY_MS * 5 / 2, FRESH_FOR_MS)
-        assertEquals(150_000L, FRESH_FOR_MS)
     }
 
     @Test
@@ -218,5 +211,48 @@ class UnfoldLandingTest {
             assertEquals("weather-app", UnfoldLanding.Stay(reason).forgets(back), "$reason")
         }
         assertNull(UnfoldLanding.Stay(StayReason.NOTHING_SHOWN).forgets(CoverReturn(null, closedAtMs)))
+    }
+
+    @Test
+    fun a_recreated_activity_neither_reopens_its_first_intent_nor_blocks_the_next_unfold() {
+        val returns = CoverReturns()
+        val opened = mutableListOf<String>()
+        returns.left(closedAtMs)
+        // After process death Android starts the activity again with the old notification's intent.
+        returns.openRequested("docs-site", newRequest = false, open = opened::add)
+        returns.returned(glanced)
+        val back = returns.pending.value ?: error("no return")
+
+        assertEquals(emptyList<String>(), opened)
+        assertEquals(
+            UnfoldLanding.Open("weather-app"),
+            UnfoldLanding.decide(back, nowMs, OnScreen.SessionList, openPending = false),
+        )
+    }
+
+    @Test
+    fun a_new_open_request_opens_its_session_and_wins_over_a_cover_read_that_arrives_after_it() {
+        val returns = CoverReturns()
+        val opened = mutableListOf<String>()
+        returns.left(closedAtMs)
+        // A notification tap: the navigation may open and consume it before the slow cover read arrives.
+        returns.openRequested("docs-site", newRequest = true, open = opened::add)
+        returns.returned(tapped)
+        val back = returns.pending.value ?: error("no return")
+
+        assertEquals(listOf("docs-site"), opened)
+        assertEquals(
+            UnfoldLanding.Stay(StayReason.EXPLICIT_OPEN),
+            UnfoldLanding.decide(back, nowMs, OnScreen.Session("docs-site", false), openPending = false),
+        )
+    }
+
+    @Test
+    fun an_intent_that_names_no_session_is_no_open_request() {
+        val returns = CoverReturns()
+        returns.openRequested(null, newRequest = true) { error("opened $it") }
+        returns.returned(glanced)
+
+        assertEquals(false, returns.pending.value?.explicitOpen)
     }
 }

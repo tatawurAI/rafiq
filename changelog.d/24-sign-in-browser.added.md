@@ -1,0 +1,1 @@
+Sign-in cards open the sign-in page in a locked-down browser inside the app, which hands the final redirect to the tool waiting on your server and deletes the sign-in's cookies and storage when it closes.

@@ -173,7 +173,12 @@ private fun TimelineEntry(
         }
 
         is TimelineItem.Notice -> {
-            NoticeLine(item, onOpenTerminal = actions.openTerminal())
+            NoticeLine(
+                item,
+                onOpenTerminal = actions.openTerminal(),
+                onOpenSignIn = actions.onOpenSignIn,
+                onOpenPreview = actions.onOpenPreview,
+            )
         }
     }
 }

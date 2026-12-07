@@ -4,6 +4,7 @@ import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.ApprovalDetail
 import ai.tatawur.rafiq.protocol.ApprovalOption
 import ai.tatawur.rafiq.protocol.ApprovalOptionKind
+import ai.tatawur.rafiq.protocol.AuthKind
 import ai.tatawur.rafiq.protocol.ContentBlock
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
@@ -146,6 +147,7 @@ sealed interface TimelineItem {
      * build does not know, shown as plain text.
      *
      * @property url what tapping the notice opens, when it opens something.
+     * @property detail what a sign-in or preview card needs beyond the line, or null for other notices.
      */
     data class Notice(
         override val key: String,
@@ -153,7 +155,40 @@ sealed interface TimelineItem {
         val kind: NoticeKind,
         val text: String,
         val url: String?,
+        val detail: NoticeDetail? = null,
     ) : TimelineItem
+}
+
+/** The fields of a sign-in or preview event that its card and its in-app browser act on. */
+sealed interface NoticeDetail {
+    /**
+     * From an `auth_required` event.
+     *
+     * @property host the host of the sign-in URL, as the card names it before the browser opens. Null when the
+     *   URL has none the app can read, and the card then offers nothing to open.
+     * @property code the code to enter, for a device-code flow.
+     * @property callbackPort the port the sign-in browser intercepts, for a redirect flow.
+     */
+    data class SignIn(
+        val authId: String,
+        val provider: String,
+        val kind: AuthKind,
+        val host: String?,
+        val code: String?,
+        val callbackPort: Int?,
+    ) : NoticeDetail
+
+    /**
+     * From a `preview_available` event. Whether it can still be opened is [TimelineItem.Notice.url] being set.
+     *
+     * @property label untrusted text from the process name. Shown as plain text only.
+     * @property port the dev server's port on your server.
+     */
+    data class Preview(
+        val previewId: String,
+        val label: String,
+        val port: Int,
+    ) : NoticeDetail
 }
 
 /** What a [TimelineItem.Notice] reports. */

@@ -75,6 +75,7 @@ import kotlinx.coroutines.flow.StateFlow
  *   [onCoverReturnHandled] says it did, with the session the cover memory must forget, if any.
  * @param nowMs the phone's clock in milliseconds since the Unix epoch.
  * @param files a session's project files and changes, or null to offer none.
+ * @param bridgeUrl the paired server's URL, which the sign-in and preview browsers block. They open nothing without it.
  */
 @Suppress("LongMethod") // One destination per screen; splitting them would hide the graph.
 @Composable
@@ -94,6 +95,7 @@ fun RafiqNavHost(
     onCoverReturnHandled: (CoverReturn, forgetSessionId: String?) -> Unit = { _, _ -> },
     nowMs: () -> Long = System::currentTimeMillis,
     files: ProjectFiles? = null,
+    bridgeUrl: () -> String? = { null },
 ) {
     val connection by sessions.connection.collectAsStateWithLifecycle()
     val start = remember { if (connection == ConnectionState.NotPaired) Routes.PAIRING else Routes.SESSIONS }
@@ -204,6 +206,8 @@ fun RafiqNavHost(
                 onOpenHooks = { navController.navigate(Routes.hooks(sessionId)) },
                 onOpenFiles = navController.filesAction(files, sessionId),
                 onShowChange = navController.showChangeAction(files, sessionId),
+                onOpenSignIn = { authId -> navController.openSignIn(sessionId, authId) },
+                onOpenPreview = { previewId -> navController.openPreview(sessionId, previewId) },
             )
         }
         composable(
@@ -215,6 +219,7 @@ fun RafiqNavHost(
             HookSetupRoute(viewModel = viewModel, onBack = { navController.popBackStack() })
         }
         if (files != null) filesRoutes(files, navController, onPairAgain)
+        webBrowsers(sessions, navController, bridgeUrl)
     }
 }
 

@@ -1,6 +1,7 @@
 package ai.tatawur.rafiq.sessions
 
 import ai.tatawur.rafiq.R
+import ai.tatawur.rafiq.client.NoticeDetail
 import ai.tatawur.rafiq.client.NoticeKind
 import ai.tatawur.rafiq.client.TimelineItem
 import ai.tatawur.rafiq.protocol.ContentBlock
@@ -171,15 +172,50 @@ private fun noticeSentence(kind: NoticeKind): Int =
 /**
  * A sign-in request, preview, file change, unknown event, approval sent back to the desk or a turn
  * Chat may be missing, as one plain line. The notice carries only the event's own words, such as a
- * path or a provider, and the line puts them in a sentence for its kind. A notice with a URL, such
- * as a sign-in page, opens it in the browser when tapped, and "Chat may be missing part of this
- * turn" opens Terminal through [onOpenTerminal] when the screen has it.
+ * path or a provider, and the line puts them in a sentence for its kind. "Chat may be missing part of
+ * this turn" opens Terminal through [onOpenTerminal] when the screen has it. A sign-in or a preview
+ * shows as a card instead, which opens only in the app's own browser.
+ *
+ * @param onOpenSignIn opens the sign-in browser for an auth id, or null where none can open.
+ * @param onOpenPreview opens the preview browser for a preview id, or null where none can open.
  */
 @Composable
 fun NoticeLine(
     notice: TimelineItem.Notice,
     modifier: Modifier = Modifier,
     onOpenTerminal: (() -> Unit)? = null,
+    onOpenSignIn: ((authId: String) -> Unit)? = null,
+    onOpenPreview: ((previewId: String) -> Unit)? = null,
+) {
+    when (val detail = notice.detail) {
+        is NoticeDetail.SignIn -> {
+            // Opens only in the sign-in browser, and only when the address names a host the card can show.
+            val open = onOpenSignIn?.takeIf { notice.url != null && detail.host != null }
+            SignInCard(detail, onOpen = open?.let { { it(detail.authId) } }, modifier = modifier)
+        }
+
+        is NoticeDetail.Preview -> {
+            // An ended preview has no URL and stays as a line that opens nothing.
+            val open = onOpenPreview?.takeIf { notice.url != null }
+            PreviewCard(
+                detail,
+                ended = notice.url == null,
+                onOpen = open?.let { { it(detail.previewId) } },
+                modifier = modifier,
+            )
+        }
+
+        null -> {
+            PlainNotice(notice, modifier, onOpenTerminal)
+        }
+    }
+}
+
+@Composable
+private fun PlainNotice(
+    notice: TimelineItem.Notice,
+    modifier: Modifier,
+    onOpenTerminal: (() -> Unit)?,
 ) {
     val color =
         when (notice.kind) {
@@ -191,7 +227,8 @@ fun NoticeLine(
     // "Chat may be incomplete" opens Terminal, the ground truth, when this screen has it.
     val onTap: (() -> Unit)? =
         when {
-            url != null -> {
+            // Sign-ins and previews open only in their own browsers, from their cards. Never this way.
+            url != null && notice.kind != NoticeKind.AUTH_REQUIRED && notice.kind != NoticeKind.PREVIEW -> {
                 { uriHandler.openUri(url) }
             }
 

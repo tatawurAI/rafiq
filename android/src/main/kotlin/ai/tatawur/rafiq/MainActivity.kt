@@ -87,6 +87,10 @@ class MainActivity : ComponentActivity() {
                             onPairAgain = { lifecycleScope.launch { container.pairing.unpair() } },
                             terminal = container.terminal,
                             approvals = container.approvals,
+                            bridgeUrl = {
+                                container.pairing.server.value
+                                    ?.baseUrl
+                            },
                             settings = { onBack ->
                                 // The activity's scope: Settings closes as soon as the phone is unpaired.
                                 SettingsRoute(

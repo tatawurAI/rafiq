@@ -99,6 +99,8 @@ import kotlinx.coroutines.launch
  * @property onOpenHooks opens the hook setup for a session in tmux, or null for any other session.
  * @property onOpenFiles opens the session's files and changes, or null when the app offers none.
  * @property onShowChange opens the change to a file an edit card names, or null when the app offers none.
+ * @property onOpenSignIn opens the sign-in browser for a sign-in card, or null where none can open.
+ * @property onOpenPreview opens the preview browser for a preview card, or null where none can open.
  * @property onSetMode switches the permission mode, to one of the session's available modes.
  */
 @Immutable
@@ -118,6 +120,8 @@ data class SessionActions(
     val onOpenHooks: (() -> Unit)? = null,
     val onOpenFiles: (() -> Unit)? = null,
     val onShowChange: ((path: String) -> Unit)? = null,
+    val onOpenSignIn: ((authId: String) -> Unit)? = null,
+    val onOpenPreview: ((previewId: String) -> Unit)? = null,
     val onDismissHooksOffer: () -> Unit = {},
     val onDismissRefusal: () -> Unit = {},
     val onSetMode: (modeId: String) -> Unit = {},

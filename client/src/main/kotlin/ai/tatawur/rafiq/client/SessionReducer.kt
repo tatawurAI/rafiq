@@ -2,6 +2,7 @@
 
 package ai.tatawur.rafiq.client
 
+import ai.tatawur.rafiq.client.web.WebUrl
 import ai.tatawur.rafiq.protocol.AgentThread
 import ai.tatawur.rafiq.protocol.ApprovalOutcome
 import ai.tatawur.rafiq.protocol.ContentBlock
@@ -149,11 +150,26 @@ private fun noticeFor(
                 NoticeKind.AUTH_REQUIRED,
                 payload.code?.let { "${payload.provider}: $it" } ?: payload.provider,
                 payload.url,
+                NoticeDetail.SignIn(
+                    authId = payload.id,
+                    provider = payload.provider,
+                    kind = payload.kind,
+                    host = WebUrl.parse(payload.url)?.takeIf { !it.hasUserInfo }?.host,
+                    code = payload.code,
+                    callbackPort = payload.callbackPort,
+                ),
             )
         }
 
         is EventPayload.PreviewAvailable -> {
-            TimelineItem.Notice("preview:${payload.id}", seq, NoticeKind.PREVIEW, payload.label, payload.url)
+            TimelineItem.Notice(
+                "preview:${payload.id}",
+                seq,
+                NoticeKind.PREVIEW,
+                payload.label,
+                payload.url,
+                NoticeDetail.Preview(payload.id, payload.label, payload.port),
+            )
         }
 
         is EventPayload.FileChanged -> {

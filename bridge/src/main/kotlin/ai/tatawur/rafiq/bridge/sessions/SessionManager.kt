@@ -243,6 +243,12 @@ class SessionManager(
      */
     fun isVisible(sessionId: String): Boolean = visibility(sessionId)
 
+    /**
+     * The pid of the agent process the bridge runs for [sessionId], while it runs. Null for a session that is not
+     * live here, such as a tmux session or one whose agent exited.
+     */
+    fun agentProcessId(sessionId: String): Long? = live[sessionId]?.agentSession?.processId
+
     /** Every visible session, most recently updated first. */
     suspend fun sessions(): List<Session> = log.sessions().filter { visibility(it.id) }.map(::withPermissionMode)
 

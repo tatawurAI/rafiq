@@ -70,8 +70,9 @@ The event model is the contract between the bridge and the app. It lives in the 
 | Approval request | id, tool call id, description, options (allow once, allow always, deny), expiry | Inline buttons, notification actions, cover-screen card |
 | Approval resolved | approval id, outcome (selected, cancelled, withdrawn), chosen option | Removes the buttons. Sent once for every approval that goes away. A bridge restart or shutdown cancels the ones still open. |
 | Status | session or thread id, state (working, waiting on you, done, error), detail | Badge and colour. Drives notifications. |
-| Auth required | id, provider, kind (device code or redirect), URL, code, expiry | "Sign in" card, in-app browser |
-| Preview | id, URL, label, port | "Open preview" card, in-app browser |
+| Auth required | id, provider, kind (device code or redirect), URL, code, expiry, and for a redirect the callback port | "Sign in" card, in-app browser. The browser hands a redirect to a loopback host on the callback port to the bridge instead of loading it. |
+| Preview | id, URL, label, port | "Open preview" card, in-app browser. The URL opens only through the open route, never directly. |
+| Preview ended | preview id | The card stays as a line and no longer opens. Sent when the port stops listening, the session ends or the bridge restarts. |
 | File change | path, change type, diff reference, git status | File chip that opens the file viewer |
 
 Every event carries an envelope:

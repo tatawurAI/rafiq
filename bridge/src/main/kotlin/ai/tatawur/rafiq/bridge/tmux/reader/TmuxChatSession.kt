@@ -1,12 +1,16 @@
 package ai.tatawur.rafiq.bridge.tmux.reader
 
+import ai.tatawur.rafiq.bridge.auth.DeviceCodeDetector
+import ai.tatawur.rafiq.bridge.auth.DeviceCodeWatch
 import ai.tatawur.rafiq.bridge.hook.HookEnvelope
 import ai.tatawur.rafiq.bridge.hook.HookReply
 import ai.tatawur.rafiq.bridge.server.ConnectionRegistry
 import ai.tatawur.rafiq.bridge.sessions.SessionException
+import ai.tatawur.rafiq.bridge.sessions.TMUX_SESSION_PREFIX
 import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.AgentThread
 import ai.tatawur.rafiq.protocol.ApprovalOutcome
+import ai.tatawur.rafiq.protocol.AuthOutcome
 import ai.tatawur.rafiq.protocol.ContentBlock
 import ai.tatawur.rafiq.protocol.DeliveryState
 import ai.tatawur.rafiq.protocol.EventPayload
@@ -79,6 +83,10 @@ internal class ReaderContext(
     val present: (Session) -> Session = { it },
     /** Your home folder, under which a Claude Code config folder of its own may keep records. Null allows none. */
     val homeDir: Path? = null,
+    /** Where a pane is read while a shell command runs in it, for a device-code sign-in. Null reads none. */
+    val panes: PaneIo? = null,
+    /** The Terminal gate's allow-list, by tmux session name. A pane is read only while its session is on it. */
+    val allows: (tmuxSessionName: String) -> Boolean = { false },
 )
 
 /** A Claude pane the tmux scan found, with what `claude agents --json` said about its process. */
@@ -122,6 +130,11 @@ internal class TmuxChatSession(
     private val homeDir = context.homeDir
     private val warnedOutside = AtomicBoolean(false)
     private val registry = context.registry
+    private val paneIo = context.panes
+    private val allows = context.allows
+
+    /** The session's device-code card, tied to the shell command whose output showed it. See [watchScreens]. */
+    private val signIns = DeviceCodeWatch { "device-code:" + UUID.randomUUID() }
 
     private sealed interface Input {
         class Hook(
@@ -145,6 +158,7 @@ internal class TmuxChatSession(
 
         class Statuses(
             val statuses: Map<Long, AgentStatus>?,
+            val screens: List<CommandScreen> = emptyList(),
         ) : Input
 
         class Found(
@@ -159,6 +173,13 @@ internal class TmuxChatSession(
 
         data object DrainDone : Input
     }
+
+    /** What a pane showed while the shell command [toolUseId] ran in it. */
+    private class CommandScreen(
+        val paneId: String,
+        val toolUseId: String,
+        val text: String,
+    )
 
     /** A prompt the bridge typed and is waiting to see land. */
     private class ExpectedPrompt(
@@ -337,6 +358,7 @@ internal class TmuxChatSession(
             if (input is Input.Permission) input.raised.complete(null)
         }
         for (paneId in panes.keys.toList()) approvals.withdrawForPane(paneId, ApprovalOutcome.ASK_AT_DESK)
+        for (cleared in signIns.clear(AuthOutcome.CANCELLED)) log.append(sessionId, cleared)
         while (true) {
             val next = queue.poll() ?: break
             next.registration?.close()
@@ -346,16 +368,44 @@ internal class TmuxChatSession(
 
     private suspend fun handle(input: Input) {
         when (input) {
-            is Input.Hook -> onHook(input.envelope)
-            is Input.Permission -> raise(input.envelope, input.raised)
-            is Input.FlushCard -> panes[input.paneId]?.let { it.flush(input.toolUseId) }
-            is Input.StopDue -> panes[input.paneId]?.let { pane -> checkStop(pane, input.generation) }
-            is Input.Statuses -> onStatuses(input.statuses)
-            is Input.Found -> onFoundPanes(input.panes)
-            is Input.Refresh -> input.paneId?.let(panes::get)?.let { refreshState(it) }
-            Input.Tick -> onTick()
-            Input.DrainDone -> draining = false
+            is Input.Hook -> {
+                onHook(input.envelope)
+            }
+
+            is Input.Permission -> {
+                raise(input.envelope, input.raised)
+            }
+
+            is Input.FlushCard -> {
+                panes[input.paneId]?.let { it.flush(input.toolUseId) }
+            }
+
+            is Input.StopDue -> {
+                panes[input.paneId]?.let { pane -> checkStop(pane, input.generation) }
+            }
+
+            is Input.Statuses -> {
+                watchScreens(input.screens)
+                onStatuses(input.statuses)
+            }
+
+            is Input.Found -> {
+                onFoundPanes(input.panes)
+            }
+
+            is Input.Refresh -> {
+                input.paneId?.let(panes::get)?.let { refreshState(it) }
+            }
+
+            Input.Tick -> {
+                onTick()
+            }
+
+            Input.DrainDone -> {
+                draining = false
+            }
         }
+        settleSignIn()
         schedulePollIfNeeded()
     }
 
@@ -514,6 +564,8 @@ internal class TmuxChatSession(
         val input = event.obj("tool_input") ?: EMPTY_OBJECT
         val output = PaneConversation.outputOf(name, event, failed)
         pane.onPostTool(id, name, input, event.str("agent_type"), output, failed)
+        val outcome = if (failed) AuthOutcome.FAILED else AuthOutcome.COMPLETED
+        for (payload in signIns.finished(id, outcome)) log.append(sessionId, payload)
         // The tool ran, so whoever answered, the desk did it first if a phone approval is still open.
         approvals.withdrawForTool(pane.paneId, id, name, input)
         refreshState(pane)
@@ -681,7 +733,60 @@ internal class TmuxChatSession(
         tickScheduled = false
         if (polling || !needsPoll()) return
         polling = true
-        scope.launch { inbox.send(Input.Statuses(statuses.statuses())) }
+        // Only while the session is on the allow-list, only for a shell step still open, one read per pane per poll.
+        val commands =
+            if (allows(sessionId.removePrefix(TMUX_SESSION_PREFIX))) {
+                panes.values.mapNotNull { pane -> pane.runningCommand()?.let { pane.paneId to it } }
+            } else {
+                emptyList()
+            }
+        scope.launch {
+            val screens =
+                commands.mapNotNull { (paneId, toolUseId) ->
+                    readPane(paneId)?.let { CommandScreen(paneId, toolUseId, it) }
+                }
+            inbox.send(Input.Statuses(statuses.statuses(), screens))
+        }
+    }
+
+    /**
+     * A shell command's hooks carry its output only once it has finished, and a device code is no use by then. So
+     * while a command runs, the pane is read with each status poll, and a sign-in printed below the command's step
+     * puts up a card. A screen read for a command that has since finished is ignored.
+     *
+     * This is the reader's second use of pane text, next to the send check. The text is matched in memory and
+     * dropped: only the matched URL and code leave [DeviceCodeDetector.detectInPane], and the text itself is never
+     * logged, stored or sent.
+     */
+    private suspend fun watchScreens(screens: List<CommandScreen>) {
+        for (screen in screens) {
+            if (panes[screen.paneId]?.isRunning(screen.toolUseId) != true) continue
+            val found = signIns.seen(screen.toolUseId, DeviceCodeDetector.detectInPane(screen.text))
+            for (payload in found) log.append(sessionId, payload)
+        }
+    }
+
+    /** The pane's text, or null when it cannot be read. A failed read does nothing and the poll goes on. */
+    @Suppress("TooGenericExceptionCaught") // Whatever tmux does, the poll goes on.
+    private suspend fun readPane(paneId: String): String? =
+        try {
+            paneIo?.capture(paneId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            logger.debug("The reader could not read pane {}: {}", paneId, failure.javaClass.simpleName)
+            null
+        }
+
+    /**
+     * The card goes away once the command that showed it is no longer running in any pane. Its own result clears it
+     * in [onPostTool]. Anything else that closes the step, an interrupt, a refusal, the turn's end or an exit, cut it
+     * off.
+     */
+    private suspend fun settleSignIn() {
+        val source = signIns.activeSource ?: return
+        if (panes.values.any { it.isRunning(source) }) return
+        for (payload in signIns.finished(source, AuthOutcome.CANCELLED)) log.append(sessionId, payload)
     }
 
     private fun needsPoll(): Boolean =

@@ -25,11 +25,20 @@ class DeviceCodeWatchTest {
     }
 
     @Test
-    fun a_new_code_from_the_same_command_replaces_the_card_in_place() {
+    fun a_new_code_from_the_same_command_supersedes_its_card_too() {
         watch.seen("call_1", github)
 
         val events = watch.seen("call_1", github.copy(code = "QRST-UVWX"))
 
-        assertEquals(listOf("card-1"), events.map { (it as EventPayload.AuthRequired).id })
+        assertEquals(EventPayload.AuthResolved("card-1", AuthOutcome.SUPERSEDED), events[0])
+        assertEquals("QRST-UVWX", (events[1] as EventPayload.AuthRequired).code)
+    }
+
+    @Test
+    fun the_same_code_seen_again_changes_nothing() {
+        watch.seen("call_1", github)
+
+        assertEquals(emptyList(), watch.seen("call_1", github))
+        assertEquals(emptyList(), watch.seen("call_2", github))
     }
 }

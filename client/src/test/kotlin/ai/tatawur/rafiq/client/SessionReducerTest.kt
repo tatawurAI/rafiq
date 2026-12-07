@@ -7,6 +7,7 @@ import ai.tatawur.rafiq.protocol.ApprovalOption
 import ai.tatawur.rafiq.protocol.ApprovalOptionKind
 import ai.tatawur.rafiq.protocol.ApprovalOutcome
 import ai.tatawur.rafiq.protocol.AuthKind
+import ai.tatawur.rafiq.protocol.AuthOutcome
 import ai.tatawur.rafiq.protocol.ContentBlock
 import ai.tatawur.rafiq.protocol.Event
 import ai.tatawur.rafiq.protocol.EventPayload
@@ -205,7 +206,11 @@ class SessionReducerTest {
         val open = fold(opening + signIn)
         assertEquals(listOf("auth:au_1"), open.timelines.getValue("main").map { it.key })
 
-        val cleared = fold(opening + signIn + agentMessage("msg_1", "Signed in.") + EventPayload.AuthResolved("au_1"))
+        val cleared =
+            fold(
+                opening + signIn + agentMessage("msg_1", "Signed in.") +
+                    EventPayload.AuthResolved("au_1", AuthOutcome.COMPLETED),
+            )
 
         assertEquals(listOf("msg_1"), cleared.timelines.getValue("main").map { it.key })
     }

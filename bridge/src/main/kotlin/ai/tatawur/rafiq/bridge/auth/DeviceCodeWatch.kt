@@ -7,10 +7,9 @@ import ai.tatawur.rafiq.protocol.EventPayload
 /**
  * The device-code card of one session: at most one at a time, tied to the command that printed it.
  *
- * Each call returns the events to log, often none. The same code seen again is the same card. A different code
- * from the same command replaces the card in place, and one from another command clears the old card first, as
- * [AuthOutcome.SUPERSEDED]. The card is cleared when its command finishes ([finished]) or the turn or session
- * ends ([clear]).
+ * Each call returns the events to log, often none. The same code seen again is the same card. A different code,
+ * from the same command or another, clears the old card as [AuthOutcome.SUPERSEDED] and puts up a new one. The
+ * card is cleared when its command finishes ([finished]) or the turn or session ends ([clear]).
  *
  * Not thread-safe. Its owner calls it from the one coroutine that writes the session's events.
  *
@@ -40,11 +39,6 @@ class DeviceCodeWatch(
         return when {
             sighting == null || current?.sighting == sighting -> {
                 emptyList()
-            }
-
-            current != null && current.source == source -> {
-                card = Card(current.id, source, sighting)
-                listOf(required(current.id, sighting))
             }
 
             else -> {

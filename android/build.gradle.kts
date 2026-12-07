@@ -81,6 +81,11 @@ dependencies {
     // Fold posture for the half-folded layout.
     implementation(libs.window)
 
+    // The cover-screen widget, and the previews of its states.
+    implementation(libs.glance.appwidget)
+    implementation(libs.glance.preview)
+    debugImplementation(libs.glance.appwidget.preview)
+
     // The Terminal view's emulator.
     implementation(libs.termlib)
 

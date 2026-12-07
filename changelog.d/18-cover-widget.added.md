@@ -1,0 +1,1 @@
+A cover-screen widget shows one card per session with its status and last line, so you can deny, approve after unlocking, and reply with a quick reply or your voice with your phone closed. A locked phone shows only "An agent needs you".

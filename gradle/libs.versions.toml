@@ -24,6 +24,8 @@ navigation-compose = "2.10.2"
 markdown-renderer = "0.46.0"
 # Fold posture (hinge position and state) for the half-folded layout.
 window = "1.5.0"
+# The cover-screen widget (issue #18). Apache-2.0. Glance draws Compose-style code as RemoteViews.
+glance = "1.2.0"
 # The Terminal view's emulator. Apache-2.0, with libvterm (MIT). Pinned to the newest 0.3 release:
 # it has the parser overflow clamp, the native session close() and the resize crash fix.
 termlib = "0.3.15"
@@ -99,6 +101,9 @@ navigation-compose = { module = "androidx.navigation:navigation-compose", versio
 lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
 lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
 window = { module = "androidx.window:window", version.ref = "window" }
+glance-appwidget = { module = "androidx.glance:glance-appwidget", version.ref = "glance" }
+glance-preview = { module = "androidx.glance:glance-preview", version.ref = "glance" }
+glance-appwidget-preview = { module = "androidx.glance:glance-appwidget-preview", version.ref = "glance" }
 termlib = { module = "org.connectbot:termlib", version.ref = "termlib" }
 markdown-renderer-m3 = { module = "com.mikepenz:multiplatform-markdown-renderer-m3", version.ref = "markdown-renderer" }
 unifiedpush-connector = { module = "org.unifiedpush.android:connector", version.ref = "unifiedpush-connector" }

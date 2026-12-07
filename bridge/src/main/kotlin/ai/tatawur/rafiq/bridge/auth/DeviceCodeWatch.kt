@@ -34,16 +34,23 @@ class DeviceCodeWatch(
         source: String,
         sighting: DeviceCodeSighting?,
     ): List<EventPayload> {
-        if (sighting == null) return emptyList()
         val current = card
-        if (current?.sighting == sighting) return emptyList()
-        if (current != null && current.source == source) {
-            card = Card(current.id, source, sighting)
-            return listOf(required(current.id, sighting))
+        return when {
+            sighting == null || current?.sighting == sighting -> {
+                emptyList()
+            }
+
+            current != null && current.source == source -> {
+                card = Card(current.id, source, sighting)
+                listOf(required(current.id, sighting))
+            }
+
+            else -> {
+                val next = Card(newId(), source, sighting)
+                card = next
+                listOfNotNull(current?.let { EventPayload.AuthResolved(it.id) }, required(next.id, sighting))
+            }
         }
-        val next = Card(newId(), source, sighting)
-        card = next
-        return listOfNotNull(current?.let { EventPayload.AuthResolved(it.id) }, required(next.id, sighting))
     }
 
     /** The command [source] finished. Its card, if it has one, goes away. */

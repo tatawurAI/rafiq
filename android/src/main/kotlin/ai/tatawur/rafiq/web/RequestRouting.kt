@@ -9,8 +9,9 @@ import ai.tatawur.rafiq.client.web.WebRequestKind
  * loads another site's script but never another site's page in a frame. `shouldOverrideUrlLoading` does not see
  * every frame load (an `<iframe src>` set by the page is one), so this is where frames are caught.
  *
- * The frame is recognised by its `Sec-Fetch-Dest` header (`iframe`, `frame`, `embed`, `object`, `fencedframe`), and where the WebView does not pass that header, by
- * an `Accept` that asks for HTML first, as a browser's document requests do.
+ * The frame is recognised by its `Sec-Fetch-Dest` header (`iframe`, `frame`, `embed`, `object`, `fencedframe`).
+ * Where the WebView does not pass that header, an `Accept` that asks for HTML first marks it, as a browser's
+ * document requests do.
  */
 internal fun requestKind(
     isForMainFrame: Boolean,

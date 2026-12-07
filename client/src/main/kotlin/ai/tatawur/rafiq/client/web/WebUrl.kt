@@ -1,20 +1,31 @@
 package ai.tatawur.rafiq.client.web
 
+import java.net.IDN
+import java.net.URLDecoder
+
 /**
- * The parts of a URL the in-app browsers decide on: scheme, host, port and whether it carries user info.
- * Parsing is strict and small on purpose. Anything it cannot read with certainty returns null from [parse],
+ * The parts of a URL the in-app browsers decide on: scheme, host, port, path, query and whether it carries user
+ * info. Parsing is strict and small on purpose. Anything it cannot read with certainty returns null from [parse],
  * and the policies block a URL that does not parse.
  *
  * @property scheme lower case, without the colon.
- * @property host lower case, with brackets kept around an IPv6 literal, or null for a URL with no authority
- *   (`about:blank`, `javascript:...`).
+ * @property host the canonical host (see [canonicalHost]): lower case, no trailing dot, IDN as ASCII, an IPv4
+ *   address in any spelling as a dotted quad, an IPv6 address compressed in brackets. Null for a URL with no
+ *   authority (`about:blank`, `javascript:...`). Origins and every host rule compare this form.
+ * @property rawHost the host as written, lower case only. The sign-in callback must name one of the three
+ *   loopback hosts exactly as written, because your server compares the string it receives.
  * @property port the port written in the URL, or null when none was written.
+ * @property path the path as written, from the first `/` up to `?` or `#`. Empty when there is none.
+ * @property query the query as written, without the `?`, or null when there is none.
  */
 data class WebUrl(
     val scheme: String,
     val host: String?,
     val port: Int?,
     val hasUserInfo: Boolean,
+    val rawHost: String? = host,
+    val path: String = "",
+    val query: String? = null,
 ) {
     /** The port a connection would use: the written one, or the scheme's default. Null for other schemes. */
     val effectivePort: Int?
@@ -27,6 +38,18 @@ data class WebUrl(
             val port = effectivePort ?: return null
             return if (scheme == HTTP || scheme == HTTPS) WebOrigin(scheme, host, port) else null
         }
+
+    /** Every value of query parameter [name], decoded. Null when the query cannot be decoded. */
+    fun queryValues(name: String): List<String>? =
+        runCatching {
+            query
+                .orEmpty()
+                .split('&')
+                .filter { it.isNotEmpty() }
+                .map { it.split('=', limit = 2) }
+                .filter { decode(it[0]) == name }
+                .map { decode(it.getOrElse(1) { "" }) }
+        }.getOrNull()
 
     companion object {
         /** Reads [raw], or returns null when it is not a URL this parser is sure about. */
@@ -52,26 +75,29 @@ data class WebUrl(
             val authority = rest.substring(2, end)
             val at = authority.lastIndexOf('@')
             val split = splitHostAndPort(if (at >= 0) authority.substring(at + 1) else authority)
-            val host = split?.first?.takeUnless { '%' in it } ?: return null
+            val written = split?.first?.takeUnless { '%' in it }?.lowercase() ?: return null
             // `file:///etc/passwd` has an empty host. It reads as no host, and the scheme decides.
-            return WebUrl(scheme, host.lowercase().ifEmpty { null }, split.second, hasUserInfo = at >= 0)
+            val host = if (written.isEmpty()) null else canonicalHost(written) ?: return null
+            val tail = rest.substring(end).substringBefore('#')
+            return WebUrl(
+                scheme = scheme,
+                host = host,
+                port = split.second,
+                hasUserInfo = at >= 0,
+                rawHost = written.ifEmpty { null },
+                path = tail.substringBefore('?'),
+                query = if ('?' in tail) tail.substringAfter('?') else null,
+            )
         }
 
         private fun splitHostAndPort(hostAndPort: String): Pair<String, Int?>? {
             val bracketed = hostAndPort.startsWith("[")
+            val colon = hostAndPort.indexOf(':')
             val hostEnd =
-                if (bracketed) {
-                    hostAndPort.indexOf(']') + 1
-                } else {
-                    hostAndPort.indexOf(':').let {
-                        if (it <
-                            0
-                        ) {
-                            hostAndPort.length
-                        } else {
-                            it
-                        }
-                    }
+                when {
+                    bracketed -> hostAndPort.indexOf(']') + 1
+                    colon < 0 -> hostAndPort.length
+                    else -> colon
                 }
             val host = hostAndPort.substring(0, hostEnd)
             val after = hostAndPort.substring(hostEnd)
@@ -91,6 +117,8 @@ data class WebUrl(
             val value: Int?,
         )
 
+        private fun decode(text: String): String = URLDecoder.decode(text, Charsets.UTF_8)
+
         private fun defaultPort(scheme: String): Int? =
             when (scheme) {
                 HTTPS -> HTTPS_PORT
@@ -98,6 +126,27 @@ data class WebUrl(
                 else -> null
             }
     }
+}
+
+/**
+ * The one spelling of [host] every rule compares, or null when it is not a host at all.
+ *
+ * - Lower case, with every trailing dot removed: `Box.ts.net.` and `box.ts.net..` are `box.ts.net`.
+ * - An internationalised name in its ASCII (punycode) form.
+ * - An IPv4 address in any spelling browsers accept (`2130706433`, `0x7f.1`, `127.1`) as a dotted quad.
+ * - An IPv6 address compressed, in brackets: `[0::1]` and `[::01]` are `[::1]`, `[::127.0.0.1]` is `[::7f00:1]`.
+ */
+fun canonicalHost(host: String): String? {
+    val lower = host.lowercase()
+    if (lower.startsWith("[")) {
+        val inner = lower.removePrefix("[").removeSuffix("]").takeIf { lower.endsWith("]") } ?: return null
+        return parseIpv6(inner)?.let { "[${formatIpv6(it)}]" }
+    }
+    val name = lower.trimEnd('.')
+    if (name.isEmpty()) return null
+    parseIpv4Number(name)?.let { return formatIpv4(it) }
+    val ascii = runCatching { IDN.toASCII(name, IDN.ALLOW_UNASSIGNED) }.getOrNull() ?: return null
+    return ascii.lowercase().trimEnd('.').ifEmpty { null }
 }
 
 /**
@@ -117,52 +166,118 @@ data class WebOrigin(
 
 /**
  * True for any host that reaches the device it runs on: `localhost` and its subdomains, the whole of
- * `127.0.0.0/8` in any IPv4 spelling, `0.0.0.0`, and the IPv6 loopback, unspecified and IPv4-mapped
- * loopback addresses. Used to block requests that would probe services on your phone.
+ * `127.0.0.0/8` in any IPv4 spelling, `0.0.0.0`, and the IPv6 loopback and unspecified addresses, plain or
+ * IPv4-mapped. Used to block requests that would probe services on your phone.
  */
 internal fun isLoopbackHost(host: String): Boolean {
-    val name = host.lowercase().trimEnd('.')
+    val name = canonicalHost(host) ?: return false
+    val ipv4 = ipv4Of(name)
     return when {
-        name == "localhost" || name.endsWith(".localhost") -> {
-            true
-        }
-
-        name.startsWith("[") -> {
-            isLoopbackIpv6(name.removePrefix("[").removeSuffix("]"))
-        }
-
-        else -> {
-            parseIpv4Number(name)?.let { it ushr IPV4_FIRST_OCTET_SHIFT == LOOPBACK_FIRST_OCTET || it == 0L }
-                ?: false
-        }
+        name == "localhost" || name.endsWith(".localhost") -> true
+        ipv4 != null -> ipv4 ushr IPV4_FIRST_OCTET_SHIFT == LOOPBACK_FIRST_OCTET || ipv4 == 0L
+        else -> false
     }
 }
+
+/**
+ * True for a host that is not a public name on the internet: any IP literal, a single-label name, and the
+ * names of local and private networks (`.local`, `.internal`, `.home.arpa`, `.lan`) and of tailnets
+ * (`.ts.net`). The browsers do not let a page reach these, so a sign-in page or a preview cannot probe your
+ * phone's network or your tailnet.
+ */
+internal fun isPrivateNetworkHost(host: String): Boolean {
+    val name = canonicalHost(host) ?: return true
+    return name.startsWith("[") ||
+        // A numeric last label is never a public name. Browsers read it as an IPv4 address or refuse it.
+        parseIpv4Part(name.substringAfterLast('.')) != null ||
+        '.' !in name ||
+        PRIVATE_SUFFIXES.any { name == it.removePrefix(".") || name.endsWith(it) }
+}
+
+private val PRIVATE_SUFFIXES = listOf(".local", ".internal", ".home.arpa", ".lan", ".ts.net")
 
 /** The hosts a sign-in callback may name, exactly as ADR 0015 lists them. */
 internal val CALLBACK_HOSTS = setOf("localhost", "127.0.0.1", "[::1]")
 
-private fun isLoopbackIpv6(address: String): Boolean {
-    val compact = address.lowercase()
-    // IPv4-mapped forms of a loopback address, in dotted or hex spelling.
-    val mapped = MAPPED_PREFIXES.firstOrNull { compact.startsWith(it) }?.let { compact.removePrefix(it) }
+/**
+ * The IPv4 address [canonical] stands for: a dotted quad, or an IPv6 address that maps or embeds one
+ * (`::ffff:a.b.c.d`, `::a.b.c.d`). The IPv6 loopback and unspecified addresses read as 127.0.0.1 and 0.0.0.0,
+ * so one check covers both families. Null for a name.
+ */
+@Suppress("MagicNumber") // Byte positions in an IPv6 address.
+private fun ipv4Of(canonical: String): Long? {
+    if (!canonical.startsWith("[")) return parseIpv4Number(canonical)
+    val bytes = parseIpv6(canonical.removePrefix("[").removeSuffix("]")) ?: return null
+    val head = bytes.copyOfRange(0, 10).all { it == 0.toByte() }
+    val mapped = head && bytes[10] == 0xff.toByte() && bytes[11] == 0xff.toByte()
+    val compatible = head && bytes[10] == 0.toByte() && bytes[11] == 0.toByte()
+    val tail = (12 until 16).fold(0L) { acc, i -> (acc shl 8) or (bytes[i].toLong() and 0xff) }
     return when {
-        compact in IPV6_LOOPBACK -> {
-            true
-        }
-
-        mapped == null -> {
-            false
-        }
-
-        else -> {
-            parseIpv4Number(mapped)?.let { it ushr IPV4_FIRST_OCTET_SHIFT == LOOPBACK_FIRST_OCTET }
-                ?: mapped.startsWith("7f")
-        }
+        compatible && tail == 1L -> LOOPBACK_IPV4
+        mapped || compatible -> tail
+        else -> null
     }
 }
 
-private val IPV6_LOOPBACK = setOf("::1", "::", "0:0:0:0:0:0:0:1", "0:0:0:0:0:0:0:0")
-private val MAPPED_PREFIXES = listOf("::ffff:", "0:0:0:0:0:ffff:")
+/** Reads an IPv6 address without brackets, `::` compression and a dotted IPv4 tail included, as 16 bytes. */
+@Suppress("ReturnCount", "MagicNumber")
+internal fun parseIpv6(text: String): ByteArray? {
+    if (text.isEmpty() || text.count { it == ':' } > 7 + 1 || "%" in text) return null
+    val halves = text.split("::")
+    if (halves.size > 2) return null
+    val head = groupsOf(halves[0]) ?: return null
+    val tail = if (halves.size == 2) groupsOf(halves[1]) ?: return null else emptyList()
+    val missing = 8 - head.size - tail.size
+    if ((halves.size == 2 && missing < 1) || (halves.size == 1 && missing != 0)) return null
+    val groups = head + List(missing) { 0 } + tail
+    return ByteArray(16) { i -> (groups[i / 2] shr (if (i % 2 == 0) 8 else 0) and 0xff).toByte() }
+}
+
+@Suppress("ReturnCount", "MagicNumber")
+private fun groupsOf(part: String): List<Int>? {
+    if (part.isEmpty()) return emptyList()
+    val pieces = part.split(':')
+    val last = pieces.last()
+    val dotted = '.' in last
+    val hex = if (dotted) pieces.dropLast(1) else pieces
+    val groups = hex.map { piece -> piece.takeIf { it.length in 1..4 }?.toIntOrNull(16) ?: return null }
+    if (!dotted) return groups
+    val quad = last.split('.')
+    if (quad.size != 4 || quad.any { it.isEmpty() || it.length > 3 || it.any { c -> c !in '0'..'9' } }) return null
+    val bytes = quad.map { it.toInt() }.takeIf { b -> b.all { it <= 255 } } ?: return null
+    return groups + listOf((bytes[0] shl 8) or bytes[1], (bytes[2] shl 8) or bytes[3])
+}
+
+/** RFC 5952 text: lower-case hex without leading zeros, the longest run of two or more zero groups as `::`. */
+@Suppress("MagicNumber")
+private fun formatIpv6(bytes: ByteArray): String {
+    val groups = (0 until 8).map { ((bytes[2 * it].toInt() and 0xff) shl 8) or (bytes[2 * it + 1].toInt() and 0xff) }
+    var bestStart = -1
+    var bestLength = 1
+    var i = 0
+    while (i < 8) {
+        if (groups[i] == 0) {
+            var j = i
+            while (j < 8 && groups[j] == 0) j++
+            if (j - i > bestLength) {
+                bestStart = i
+                bestLength = j - i
+            }
+            i = j
+        } else {
+            i++
+        }
+    }
+    val text = groups.map { it.toString(16) }
+    if (bestStart < 0) return text.joinToString(":")
+    val before = text.subList(0, bestStart).joinToString(":")
+    val after = text.subList(bestStart + bestLength, 8).joinToString(":")
+    return "$before::$after"
+}
+
+@Suppress("MagicNumber")
+private fun formatIpv4(value: Long): String =
+    (3 downTo 0).joinToString(".") { ((value shr (8 * it)) and 0xff).toString() }
 
 /**
  * Reads an IPv4 address the way browsers do, so `2130706433`, `0x7f.1`, `127.1` and `017700000001` are all
@@ -207,6 +322,7 @@ private const val MAX_PORT_DIGITS = 5
 private const val DEL = '\u007f'
 private const val IPV4_FIRST_OCTET_SHIFT = 24
 private const val LOOPBACK_FIRST_OCTET = 127L
+private const val LOOPBACK_IPV4 = 0x7f000001L
 
 // Long enough for any real sign-in redirect. The bridge refuses callbacks over 4096 characters anyway.
 private const val MAX_URL_LENGTH = 16 * 1024

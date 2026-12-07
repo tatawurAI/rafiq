@@ -9,6 +9,8 @@ import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 /**
  * The sign-in browser's navigation rules from ADR 0015, one row per input. The attack numbers are those of
@@ -34,6 +36,34 @@ class SignInNavigationPolicyTest {
 
         assertEquals(block(BlockReason.LOOPBACK), deviceCode.decide("http://localhost:$CALLBACK/cb", NAVIGATION))
         assertEquals(WebDecision.Load, deviceCode.decide("https://login.example.com/device", NAVIGATION))
+    }
+
+    @Test
+    fun only_a_callback_with_the_sign_in_urls_path_and_state_is_intercepted() {
+        val signInUrl =
+            "https://login.example.com/authorize?client_id=weather-app&state=s1" +
+                "&redirect_uri=http%3A%2F%2Flocalhost%3A$CALLBACK%2Fcallback"
+        val match = assertNotNull(CallbackMatch.of(signInUrl))
+        val strict = SignInNavigationPolicy(CALLBACK, BRIDGE, match)
+
+        assertEquals(
+            WebDecision.Intercept,
+            strict.decide("http://localhost:$CALLBACK/callback?code=c&state=s1", NAVIGATION),
+        )
+        val mismatch = block(BlockReason.CALLBACK_MISMATCH)
+        assertEquals(mismatch, strict.decide("http://localhost:$CALLBACK/callback?code=c&state=s2", NAVIGATION))
+        assertEquals(mismatch, strict.decide("http://localhost:$CALLBACK/callback?code=c", NAVIGATION))
+        assertEquals(mismatch, strict.decide("http://localhost:$CALLBACK/callback?state=s1&state=s2", NAVIGATION))
+        assertEquals(mismatch, strict.decide("http://localhost:$CALLBACK/other?code=c&state=s1", NAVIGATION))
+        assertEquals(mismatch, strict.decide("http://localhost:$CALLBACK/?code=c&state=s1", NAVIGATION))
+
+        // No state in the sign-in URL: the path alone decides.
+        val pathOnly = SignInNavigationPolicy(CALLBACK, BRIDGE, CallbackMatch.of(signInUrl.replace("&state=s1", "")))
+        assertEquals(WebDecision.Intercept, pathOnly.decide("http://localhost:$CALLBACK/callback?code=c", NAVIGATION))
+        assertEquals(mismatch, pathOnly.decide("http://localhost:$CALLBACK/elsewhere?code=c", NAVIGATION))
+
+        // A sign-in URL that repeats state cannot say which one is meant, so it does not open.
+        assertNull(CallbackMatch.of("$signInUrl&state=s2"))
     }
 
     companion object {
@@ -119,7 +149,45 @@ class SignInNavigationPolicyTest {
                 row("https://rafiq-server.example.ts.net/sessions", SUB_RESOURCE, block(BlockReason.BRIDGE_ORIGIN)),
                 row("https://RAFIQ-SERVER.example.ts.net:443/sessions", NAVIGATION, block(BlockReason.BRIDGE_ORIGIN)),
                 row("https://rafiq-server.example.ts.net/", PAGE_REQUEST, block(BlockReason.BRIDGE_ORIGIN)),
-                row("https://rafiq-server.example.ts.net:8443/", SUB_RESOURCE, WebDecision.Load),
+                // M1: your server's host on any port, in any spelling of the host.
+                row("https://rafiq-server.example.ts.net:8443/", SUB_RESOURCE, block(BlockReason.BRIDGE_ORIGIN)),
+                row("https://rafiq-server.example.ts.net./sessions", NAVIGATION, block(BlockReason.BRIDGE_ORIGIN)),
+                row("https://rafiq-server.example.ts.net../sessions", SUB_RESOURCE, block(BlockReason.BRIDGE_ORIGIN)),
+                row("https://RAFIQ-SERVER.example.ts.net./", PAGE_REQUEST, block(BlockReason.BRIDGE_ORIGIN)),
+                row("https://login.example.com.:8443/", NAVIGATION, WebDecision.Load),
+                // M2: no private network host, however it is written. Public names are the neighbours above.
+                row("https://10.0.0.1/", NAVIGATION, block(BlockReason.PRIVATE_NETWORK)),
+                row("https://192.168.1.1/admin", SUB_RESOURCE, block(BlockReason.PRIVATE_NETWORK)),
+                row("https://169.254.169.254/latest/meta-data/", SUB_RESOURCE, block(BlockReason.PRIVATE_NETWORK)),
+                row("https://93.184.215.14/", NAVIGATION, block(BlockReason.PRIVATE_NETWORK)),
+                row("https://[fd00::1]/", SUB_RESOURCE, block(BlockReason.PRIVATE_NETWORK)),
+                row("https://[::ffff:10.0.0.1]/", SUB_RESOURCE, block(BlockReason.PRIVATE_NETWORK)),
+                row("https://router/", NAVIGATION, block(BlockReason.PRIVATE_NETWORK)),
+                row("https://printer.local/", SUB_RESOURCE, block(BlockReason.PRIVATE_NETWORK)),
+                row("https://db.internal/", SUB_RESOURCE, block(BlockReason.PRIVATE_NETWORK)),
+                row("https://nas.home.arpa/", SUB_RESOURCE, block(BlockReason.PRIVATE_NETWORK)),
+                row("https://box.lan./", SUB_RESOURCE, block(BlockReason.PRIVATE_NETWORK)),
+                row("https://other-box.example.ts.net/", NAVIGATION, block(BlockReason.PRIVATE_NETWORK)),
+                row("https://example.com.1/", NAVIGATION, block(BlockReason.PRIVATE_NETWORK)),
+                row("https://ts.net.example.com/", NAVIGATION, WebDecision.Load),
+                row("https://local.example.com/", NAVIGATION, WebDecision.Load),
+                // M2 and L3: IPv4-mapped, compatible and padded IPv6 forms of loopback and of 0.0.0.0.
+                row("https://[::ffff:0:0]/", SUB_RESOURCE, block(BlockReason.LOOPBACK)),
+                row("https://[::ffff:7f00:1]/", SUB_RESOURCE, block(BlockReason.LOOPBACK)),
+                row("https://[0:0:0:0:0:ffff:127.0.0.1]/", SUB_RESOURCE, block(BlockReason.LOOPBACK)),
+                row("https://[0::1]/", SUB_RESOURCE, block(BlockReason.LOOPBACK)),
+                row("https://[::01]/", SUB_RESOURCE, block(BlockReason.LOOPBACK)),
+                row("https://[::127.0.0.1]/", SUB_RESOURCE, block(BlockReason.LOOPBACK)),
+                row("https://[::]/", SUB_RESOURCE, block(BlockReason.LOOPBACK)),
+                // L3: an internationalised spelling of localhost is localhost.
+                row(
+                    "https://\uFF4C\uFF4F\uFF43\uFF41\uFF4C\uFF48\uFF4F\uFF53\uFF54/",
+                    NAVIGATION,
+                    block(BlockReason.LOOPBACK),
+                ),
+                // The callback names the host as written: a padded or numeric spelling is not the callback.
+                row("http://[0::1]:$CALLBACK/cb", NAVIGATION, block(BlockReason.LOOPBACK)),
+                row("http://localhost.:$CALLBACK/cb", NAVIGATION, block(BlockReason.LOOPBACK)),
             )
     }
 }

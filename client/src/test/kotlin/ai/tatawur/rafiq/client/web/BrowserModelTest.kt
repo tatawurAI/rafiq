@@ -132,6 +132,35 @@ class BrowserModelTest {
         }
 
     @Test
+    fun a_forged_callback_is_never_posted_and_a_refusal_lets_you_retry() =
+        runTest {
+            val withState = redirect.copy(url = "$signInUrl&state=s1")
+            val repository =
+                FakeRelay(withState).apply { callbackResult = CommandResult.Failed("some_new_code", "x") }
+            val model = SignInBrowserModel(repository, "ses_1", "au_1", bridge, backgroundScope)
+            model.start()
+            testScheduler.runCurrent()
+
+            // A page that sends the browser to the callback port with a state of its own making.
+            model.onIntercept("http://localhost:49152/cb?code=placeholder-code&state=forged")
+            model.onIntercept("http://localhost:49152/elsewhere?code=placeholder-code&state=s1")
+            testScheduler.runCurrent()
+            assertEquals(emptyList(), repository.posted)
+            assertIs<SignInState.Browsing>(model.state.value)
+
+            model.onIntercept(callback)
+            testScheduler.runCurrent()
+            val again = assertIs<SignInState.Browsing>(model.state.value)
+            assertEquals(SignInFailure.REFUSED, again.retry)
+
+            repository.callbackResult = CommandResult.Ok(AuthCallbackResponse(true, 302))
+            model.onIntercept(callback)
+            testScheduler.runCurrent()
+            assertEquals(2, repository.posted.size)
+            assertIs<SignInState.Delivered>(model.state.value)
+        }
+
+    @Test
     fun a_preview_opens_its_ticketed_url_and_never_the_announced_one() =
         runTest {
             val repository = FakeRelay(preview)

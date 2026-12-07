@@ -66,4 +66,16 @@ enum class BlockReason {
 
     /** A page from another origin where only the preview's own origin may load. */
     OTHER_ORIGIN,
+
+    /**
+     * A host that is not a public name: an IP literal, a single-label name, a local or private network name, or
+     * a tailnet name. Only the preview's own origin may be one.
+     */
+    PRIVATE_NETWORK,
+
+    /**
+     * A navigation to the callback host and port whose path or `state` differs from the sign-in's own
+     * `redirect_uri` and `state`. It is not posted to your server.
+     */
+    CALLBACK_MISMATCH,
 }

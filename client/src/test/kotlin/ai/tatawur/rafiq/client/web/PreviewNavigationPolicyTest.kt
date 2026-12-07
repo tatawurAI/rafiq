@@ -95,6 +95,20 @@ class PreviewNavigationPolicyTest {
                 row("javascript:alert(1)", NAVIGATION, block(BlockReason.SCHEME)),
                 row("https://user@$HOST:8443/", NAVIGATION, block(BlockReason.USER_INFO)),
                 row("https://$HOST:8443/a\\b", NAVIGATION, block(BlockReason.MALFORMED)),
+                // M1: the host with trailing dots is the same host.
+                row("https://$HOST.:8443/", PAGE_REQUEST, WebDecision.Load),
+                row("https://$HOST.:10000/", NAVIGATION, block(BlockReason.OTHER_PREVIEW)),
+                row("https://$HOST..:10000/api", SUB_RESOURCE, block(BlockReason.OTHER_PREVIEW)),
+                row("https://${HOST.uppercase()}.:443/", SUB_RESOURCE, block(BlockReason.BRIDGE_ORIGIN)),
+                // M2: only the preview's own origin may be private. Public https sub-resources still load.
+                row("https://other-box.example.ts.net/api", SUB_RESOURCE, block(BlockReason.PRIVATE_NETWORK)),
+                row("https://other-box.example.ts.net/", NAVIGATION, block(BlockReason.PRIVATE_NETWORK)),
+                row("https://10.0.0.5/", SUB_RESOURCE, block(BlockReason.PRIVATE_NETWORK)),
+                row("https://192.168.1.1/", NAVIGATION, block(BlockReason.PRIVATE_NETWORK)),
+                row("https://printer.local/", SUB_RESOURCE, block(BlockReason.PRIVATE_NETWORK)),
+                row("https://intranet/", SUB_RESOURCE, block(BlockReason.PRIVATE_NETWORK)),
+                row("https://[::ffff:0:0]/", SUB_RESOURCE, block(BlockReason.LOOPBACK)),
+                row("https://cdn.example.net/lib.js", SUB_RESOURCE, WebDecision.Load),
             )
     }
 }

@@ -22,11 +22,14 @@ sealed interface SignInState {
      * The browser is open on [url].
      *
      * @property signIn provider, host and code from your server, never from the page.
+     * @property retry why the last callback did not go through, when your server refused it in a way you can
+     *   retry from the start of the sign-in. Null on the first try.
      */
     data class Browsing(
         val signIn: NoticeDetail.SignIn,
         val url: String,
         val policy: SignInNavigationPolicy,
+        val retry: SignInFailure? = null,
     ) : SignInState
 
     /** The callback was caught and is on its way to your server. The browser is closed. */
@@ -155,24 +158,30 @@ class SignInBrowserModel(
         url: String,
     ): SignInState {
         val callbackPort = if (signIn.kind == AuthKind.REDIRECT) signIn.callbackPort else null
-        val policy = SignInNavigationPolicy(callbackPort, bridgeOrigin)
-        val opens = signIn.host != null && policy.decide(url, WebRequestKind.NAVIGATION) == WebDecision.Load
+        val callback = CallbackMatch.of(url)
+        val policy = SignInNavigationPolicy(callbackPort, bridgeOrigin, callback)
+        val opens =
+            signIn.host != null && callback != null && policy.decide(url, WebRequestKind.NAVIGATION) == WebDecision.Load
         return if (opens) SignInState.Browsing(signIn, url, policy) else SignInState.Failed(SignInFailure.UNSAFE_URL)
     }
 
     /**
      * The browser caught the callback [url]. Posts it to your server once and shows the status that comes back.
-     * Ignored unless the browser is open on a redirect flow.
+     * Ignored unless the browser is open and the policy intercepts [url]. A refusal your server gives for no
+     * reason this version knows opens the browser again at the start, so you can retry.
      */
     fun onIntercept(url: String) {
         val browsing = current.value as? SignInState.Browsing ?: return
-        if (browsing.policy.callbackPort == null) return
+        if (browsing.policy.decide(url, WebRequestKind.NAVIGATION) != WebDecision.Intercept) return
         current.value = SignInState.Sending(browsing.signIn)
         scope.launch {
+            val result = repository.postAuthCallback(authId, url)
+            val failure = if (result is CommandResult.Ok) null else signInFailureFor(result)
             current.value =
-                when (val result = repository.postAuthCallback(authId, url)) {
-                    is CommandResult.Ok -> SignInState.Delivered(browsing.signIn, result.value.upstreamStatus)
-                    else -> SignInState.Failed(signInFailureFor(result))
+                when {
+                    result is CommandResult.Ok -> SignInState.Delivered(browsing.signIn, result.value.upstreamStatus)
+                    failure == SignInFailure.REFUSED -> browsing.copy(retry = failure)
+                    else -> SignInState.Failed(failure ?: SignInFailure.REFUSED)
                 }
         }
     }

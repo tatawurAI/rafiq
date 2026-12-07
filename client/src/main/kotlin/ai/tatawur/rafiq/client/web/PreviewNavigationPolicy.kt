@@ -11,6 +11,8 @@ package ai.tatawur.rafiq.client.web
  * - Sub-resources from other `https` origins load, so an app that pulls a font or a script from a CDN works.
  *   They do not become the page.
  * - Plain `http` and every other scheme are blocked.
+ * - Apart from the preview's own origin, no request reaches a private network host (see
+ *   [isPrivateNetworkHost]): not your tailnet, not your phone's network.
  *
  * @property previewOrigin the origin of the ticketed URL your server returned for this preview.
  * @property bridgeOrigin your server's origin, blocked inside the browser. Null only before pairing.
@@ -35,6 +37,7 @@ class PreviewNavigationPolicy(
         if (origin.host == previewOrigin.host) return WebDecision.Block(BlockReason.OTHER_PREVIEW)
         if (isLoopbackHost(origin.host)) return WebDecision.Block(BlockReason.LOOPBACK)
         if (origin.scheme == HTTP) return WebDecision.Block(BlockReason.CLEARTEXT)
+        if (isPrivateNetworkHost(origin.host)) return WebDecision.Block(BlockReason.PRIVATE_NETWORK)
         return when (kind) {
             WebRequestKind.NAVIGATION -> WebDecision.OfferOutside
             WebRequestKind.FRAME_NAVIGATION, WebRequestKind.PAGE_REQUEST -> WebDecision.Block(BlockReason.OTHER_ORIGIN)

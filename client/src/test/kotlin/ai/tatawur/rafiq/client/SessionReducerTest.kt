@@ -198,10 +198,10 @@ class SessionReducerTest {
         val signIn =
             EventPayload.AuthRequired(
                 id = "au_1",
-                provider = "GitHub",
+                provider = "Example",
                 kind = AuthKind.DEVICE_CODE,
-                url = "https://github.com/login/device",
-                code = "WDJB-MJHT",
+                url = "https://login.example.com/device",
+                code = "ABCD-1234",
             )
         val open = fold(opening + signIn)
         assertEquals(listOf("auth:au_1"), open.timelines.getValue("main").map { it.key })
@@ -213,6 +213,8 @@ class SessionReducerTest {
             )
 
         assertEquals(listOf("msg_1"), cleared.timelines.getValue("main").map { it.key })
+        // The card is gone, but a sign-in browser still open on it learns how it ended.
+        assertEquals(mapOf("au_1" to AuthOutcome.COMPLETED), cleared.authOutcomes)
     }
 
     @Test

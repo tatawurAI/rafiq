@@ -21,6 +21,7 @@ import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
 import ai.tatawur.rafiq.protocol.api.ProjectFolderListing
 import ai.tatawur.rafiq.protocol.api.ProjectsOverview
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -98,6 +99,51 @@ class BrowserModelTest {
         }
 
     @Test
+    fun a_device_code_sign_in_that_completes_while_open_reads_as_signed_in() =
+        runTest {
+            val deviceCode =
+                EventPayload.AuthRequired(
+                    "au_2",
+                    "Example",
+                    AuthKind.DEVICE_CODE,
+                    "https://login.example.com/device",
+                    code = "ABCD-1234",
+                )
+            val repository = FakeRelay(deviceCode)
+            val model = SignInBrowserModel(repository, "ses_1", "au_2", bridge, backgroundScope)
+            model.start()
+            testScheduler.runCurrent()
+            assertIs<SignInState.Browsing>(model.state.value)
+
+            repository.add(EventPayload.AuthResolved("au_2", AuthOutcome.COMPLETED))
+            testScheduler.runCurrent()
+
+            assertEquals(SignInState.SignedIn, model.state.value)
+        }
+
+    @Test
+    fun a_sign_in_that_ends_while_open_says_how_it_ended() =
+        runTest {
+            val expected =
+                mapOf(
+                    AuthOutcome.FAILED to SignInState.Failed(SignInFailure.SIGN_IN_FAILED),
+                    AuthOutcome.EXPIRED to SignInState.Failed(SignInFailure.OVER),
+                    AuthOutcome.SUPERSEDED to SignInState.Failed(SignInFailure.OVER),
+                    AuthOutcome.CANCELLED to SignInState.Failed(SignInFailure.OVER),
+                    AuthOutcome.UNKNOWN to SignInState.Failed(SignInFailure.OVER),
+                )
+            expected.forEach { (outcome, state) ->
+                val repository = FakeRelay(redirect)
+                val model = SignInBrowserModel(repository, "ses_1", "au_1", bridge, backgroundScope)
+                model.start()
+                testScheduler.runCurrent()
+                repository.add(EventPayload.AuthResolved("au_1", outcome))
+                testScheduler.runCurrent()
+                assertEquals(state, model.state.value, "$outcome")
+            }
+        }
+
+    @Test
     fun a_sign_in_url_the_policy_would_not_load_never_opens() =
         runTest {
             val unsafe = redirect.copy(url = "http://login.example.com/authorize")
@@ -167,6 +213,7 @@ class BrowserModelTest {
             val repository = FakeRelay(preview)
             val model = PreviewBrowserModel(repository, "ses_1", "pv_1", bridge, backgroundScope)
             model.start()
+            model.resume()
             testScheduler.runCurrent()
 
             val open = assertIs<PreviewState.Open>(model.state.value)
@@ -209,16 +256,127 @@ class BrowserModelTest {
                 }
             val model = PreviewBrowserModel(elsewhere, "ses_1", "pv_1", bridge, backgroundScope)
             model.start()
+            model.resume()
             testScheduler.runCurrent()
             assertEquals(PreviewState.Closed(PreviewClosed.UNSAFE_URL), model.state.value)
 
             val repository = FakeRelay(preview)
             val open = PreviewBrowserModel(repository, "ses_1", "pv_1", bridge, backgroundScope)
             open.start()
+            open.resume()
             testScheduler.runCurrent()
             repository.add(EventPayload.PreviewEnded("pv_1"))
             testScheduler.runCurrent()
             assertEquals(PreviewState.Closed(PreviewClosed.ENDED), open.state.value)
+        }
+
+    @Test
+    fun a_preview_off_screen_asks_for_no_ticket() =
+        runTest {
+            val repository = FakeRelay(preview)
+            val model = PreviewBrowserModel(repository, "ses_1", "pv_1", bridge, backgroundScope)
+            model.start()
+            testScheduler.runCurrent()
+            assertEquals(emptyList(), repository.opened)
+            model.resume()
+            testScheduler.runCurrent()
+            assertEquals(listOf("pv_1"), repository.opened)
+
+            // Another screen covers the browser, and the session moves on underneath.
+            model.onBrowserLeft()
+            repository.add(
+                EventPayload.PreviewAvailable("pv_2", "https://rafiq-server.example.ts.net:8444/", "api", 8080),
+            )
+            testScheduler.runCurrent()
+
+            assertEquals(listOf("pv_1"), repository.opened)
+            assertEquals(PreviewState.Loading, model.state.value)
+        }
+
+    @Test
+    fun a_ticket_that_lapsed_before_it_was_loaded_is_asked_for_again_on_resume() =
+        runTest {
+            var nowMs = 0L
+            val repository = FakeRelay(preview).apply { held = CompletableDeferred() }
+            val model = PreviewBrowserModel(repository, "ses_1", "pv_1", bridge, backgroundScope) { nowMs }
+            model.start()
+            model.resume()
+            testScheduler.runCurrent()
+            // The browser leaves while the ticket is on its way, so it arrives with no browser to load it.
+            model.onBrowserLeft()
+            repository.held?.complete(Unit)
+            testScheduler.runCurrent()
+            assertIs<PreviewState.Open>(model.state.value)
+
+            nowMs = repository.expiresAtMs
+            repository.ticketUrl = "https://rafiq-server.example.ts.net:8443/__rafiq/enter?ticket=t2"
+            model.resume()
+            testScheduler.runCurrent()
+
+            assertEquals(listOf("pv_1", "pv_1"), repository.opened)
+            assertTrue(assertIs<PreviewState.Open>(model.state.value).ticketUrl.endsWith("ticket=t2"))
+        }
+
+    @Test
+    fun a_ticket_still_valid_on_resume_is_loaded_without_asking_again() =
+        runTest {
+            val repository = FakeRelay(preview).apply { held = CompletableDeferred() }
+            val model = PreviewBrowserModel(repository, "ses_1", "pv_1", bridge, backgroundScope) { 59_999 }
+            model.start()
+            model.resume()
+            testScheduler.runCurrent()
+            model.onBrowserLeft()
+            repository.held?.complete(Unit)
+            testScheduler.runCurrent()
+
+            model.resume()
+            testScheduler.runCurrent()
+
+            assertEquals(listOf("pv_1"), repository.opened)
+            assertTrue(assertIs<PreviewState.Open>(model.state.value).ticketUrl.endsWith("ticket=t1"))
+        }
+
+    @Test
+    fun a_refused_ticket_load_fails_with_a_retry_that_asks_for_a_new_ticket() =
+        runTest {
+            val repository = FakeRelay(preview)
+            val model = PreviewBrowserModel(repository, "ses_1", "pv_1", bridge, backgroundScope)
+            model.start()
+            model.resume()
+            testScheduler.runCurrent()
+
+            // A 404 from the preview's own page is the preview's business.
+            model.onMainFrameHttpError("https://rafiq-server.example.ts.net:8443/missing")
+            assertIs<PreviewState.Open>(model.state.value)
+
+            model.onMainFrameHttpError("https://rafiq-server.example.ts.net:8443/__rafiq/enter?ticket=t1")
+            val closed = assertIs<PreviewState.Closed>(model.state.value)
+            assertEquals(PreviewClosed.FAILED, closed.reason)
+            assertTrue(closed.reason.retryable)
+
+            repository.ticketUrl = "https://rafiq-server.example.ts.net:8443/__rafiq/enter?ticket=t2"
+            model.retry()
+            testScheduler.runCurrent()
+            assertEquals(listOf("pv_1", "pv_1"), repository.opened)
+            assertTrue(assertIs<PreviewState.Open>(model.state.value).ticketUrl.endsWith("ticket=t2"))
+        }
+
+    @Test
+    fun an_ended_preview_offers_no_retry() =
+        runTest {
+            val repository = FakeRelay(preview)
+            val model = PreviewBrowserModel(repository, "ses_1", "pv_1", bridge, backgroundScope)
+            model.start()
+            model.resume()
+            testScheduler.runCurrent()
+            repository.add(EventPayload.PreviewEnded("pv_1"))
+            testScheduler.runCurrent()
+
+            model.retry()
+            testScheduler.runCurrent()
+
+            assertEquals(PreviewState.Closed(PreviewClosed.ENDED), model.state.value)
+            assertEquals(listOf("pv_1"), repository.opened)
         }
 
     /** A repository with one session that holds [first], recording what the browsers send. */
@@ -239,6 +397,10 @@ class BrowserModelTest {
         val opened = mutableListOf<String>()
         var callbackResult: CommandResult<AuthCallbackResponse> = CommandResult.Ok(AuthCallbackResponse(true, 302))
         var ticketUrl = "https://rafiq-server.example.ts.net:8443/__rafiq/enter?ticket=t1"
+        val expiresAtMs = 60_000L
+
+        // When set, a ticket answer waits until it completes, as one still on its way.
+        var held: CompletableDeferred<Unit>? = null
 
         fun add(payload: EventPayload) {
             payloads = payloads + payload
@@ -263,8 +425,12 @@ class BrowserModelTest {
             url: String,
         ): CommandResult<AuthCallbackResponse> = callbackResult.also { posted += authId to url }
 
-        override suspend fun openPreview(previewId: String): CommandResult<PreviewOpenResponse> =
-            CommandResult.Ok(PreviewOpenResponse(ticketUrl, 60_000)).also { opened += previewId }
+        override suspend fun openPreview(previewId: String): CommandResult<PreviewOpenResponse> {
+            opened += previewId
+            val url = ticketUrl
+            held?.await()
+            return CommandResult.Ok(PreviewOpenResponse(url, expiresAtMs))
+        }
 
         override val connection: StateFlow<ConnectionState> = MutableStateFlow(ConnectionState.Live)
 

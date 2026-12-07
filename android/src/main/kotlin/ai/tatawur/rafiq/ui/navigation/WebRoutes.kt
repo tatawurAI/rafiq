@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -59,7 +60,7 @@ internal fun NavGraphBuilder.webBrowsers(
     ) { entry ->
         val sessionId = entry.arguments?.getString(Routes.SESSION_ID) ?: return@composable
         val authId = entry.arguments?.getString(WebRoutes.AUTH_ID) ?: return@composable
-        val close: () -> Unit = { navController.popBackStack() }
+        val close: () -> Unit = { navController.popIfCurrent(entry) }
         val origin = bridgeUrl()?.let(WebOrigin::of)
         if (origin == null) {
             NotPaired(close)
@@ -79,7 +80,7 @@ internal fun NavGraphBuilder.webBrowsers(
     ) { entry ->
         val sessionId = entry.arguments?.getString(Routes.SESSION_ID) ?: return@composable
         val previewId = entry.arguments?.getString(WebRoutes.PREVIEW_ID) ?: return@composable
-        val close: () -> Unit = { navController.popBackStack() }
+        val close: () -> Unit = { navController.popIfCurrent(entry) }
         val origin = bridgeUrl()?.let(WebOrigin::of)
         if (origin == null) {
             NotPaired(close)
@@ -90,6 +91,20 @@ internal fun NavGraphBuilder.webBrowsers(
         PreviewBrowserRoute(viewModel, onClose = close)
     }
 }
+
+/**
+ * Pops [entry] only while it is the screen on top. A browser closes itself late, as the sign-in browser does
+ * after showing "Delivered", and by then you may have left it already. A plain pop would take the session too.
+ */
+internal fun NavHostController.popIfCurrent(entry: NavBackStackEntry) {
+    if (isOwnEntryOnTop(currentBackStackEntry?.id, entry.id)) popBackStack()
+}
+
+/** True when the entry on top, [currentEntryId], is [ownEntryId]. Null means the back stack is empty. */
+internal fun isOwnEntryOnTop(
+    currentEntryId: String?,
+    ownEntryId: String,
+): Boolean = currentEntryId == ownEntryId
 
 /** Opens the sign-in browser for sign-in [authId] of session [sessionId], once however often it is tapped. */
 internal fun NavHostController.openSignIn(

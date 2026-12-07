@@ -83,6 +83,7 @@
   <string name="web_secure">Secure connection</string>
   <string name="web_loading">Loading</string>
   <string name="web_back_to_session">Back to the session</string>
+  <string name="web_try_again">Try again</string>
   <string name="web_not_paired">This phone is not paired with your server, so nothing opens here.</string>
   <string name="sign_in_loading">Opening the sign-in page</string>
   <string name="sign_in_for_provider">Sign-in for %1$s, asked by your server</string>
@@ -92,6 +93,8 @@
   <string name="sign_in_retry">Your server did not take that sign-in. Try again from the start.</string>
   <string name="sign_in_delivered">Sent to your server. The tool there answered with status %1$d. The agent says next whether you are signed in.</string>
   <string name="sign_in_delivered_no_status">Sent to your server. The agent says next whether you are signed in.</string>
+  <string name="sign_in_signed_in">Signed in. The agent on your server carries on.</string>
+  <string name="sign_in_failed">The tool on your server says this sign-in failed. Ask the agent to start it again.</string>
   <string name="sign_in_over">This sign-in is over. It finished, expired, or a newer one took its place.</string>
   <string name="sign_in_unsafe_url">This sign-in address is not one Rafiq opens. Nothing was loaded.</string>
   <string name="sign_in_already_used">This sign-in was already handed to your server once.</string>

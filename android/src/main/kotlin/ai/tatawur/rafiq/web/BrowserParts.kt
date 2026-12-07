@@ -18,6 +18,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -69,17 +70,23 @@ internal fun DeviceCode(
     }
 }
 
-/** One sentence in place of the browser, and a close button when there is nothing left to wait for. */
+/**
+ * One sentence in place of the browser, and a close button when there is nothing left to wait for.
+ *
+ * @param onRetry tries again, or null when trying again cannot help.
+ */
 @Composable
 internal fun Outcome(
     @StringRes text: Int,
     onClose: (() -> Unit)?,
-) = Outcome(stringResource(text), onClose)
+    onRetry: (() -> Unit)? = null,
+) = Outcome(stringResource(text), onClose, onRetry)
 
 @Composable
 internal fun Outcome(
     text: String,
     onClose: (() -> Unit)?,
+    onRetry: (() -> Unit)? = null,
 ) {
     val spacing = RafiqTheme.spacing
     Column(
@@ -98,6 +105,13 @@ internal fun Outcome(
                 modifier = Modifier.heightIn(min = spacing.minTouchTarget),
                 shape = MaterialTheme.shapes.small,
             ) { Text(stringResource(R.string.web_back_to_session)) }
+        }
+        if (onRetry != null) {
+            OutlinedButton(
+                onClick = onRetry,
+                modifier = Modifier.heightIn(min = spacing.minTouchTarget),
+                shape = MaterialTheme.shapes.small,
+            ) { Text(stringResource(R.string.web_try_again)) }
         }
     }
 }

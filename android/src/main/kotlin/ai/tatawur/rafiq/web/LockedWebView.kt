@@ -61,6 +61,9 @@ interface WebEvents {
 
     /** The page's renderer died. The screen must close, because the WebView is unusable. */
     fun onRendererGone() {}
+
+    /** The main frame's load of [url] got an HTTP error status. The error page itself still shows. */
+    fun onMainFrameHttpError(url: String) {}
 }
 
 /** Why the main frame did not load. The screen shows a sentence for each, never the page's own words. */
@@ -203,6 +206,7 @@ internal object LockedWebView {
 }
 
 /** Routes the WebView's navigation and request callbacks through the policy. */
+@Suppress("TooManyFunctions") // One override per WebViewClient callback the lock-down must answer.
 private class PolicyClient(
     private val policy: WebPolicy,
     private val events: WebEvents,
@@ -275,6 +279,14 @@ private class PolicyClient(
         error: WebResourceError,
     ) {
         if (request.isForMainFrame) events.onLoadFailed(LoadFailure.NETWORK)
+    }
+
+    override fun onReceivedHttpError(
+        view: WebView,
+        request: WebResourceRequest,
+        errorResponse: WebResourceResponse,
+    ) {
+        if (request.isForMainFrame) events.onMainFrameHttpError(request.url.toString())
     }
 
     override fun onReceivedHttpAuthRequest(

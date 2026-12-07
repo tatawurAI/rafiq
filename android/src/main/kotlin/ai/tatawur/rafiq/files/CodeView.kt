@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +46,7 @@ import androidx.compose.ui.unit.max
 internal fun CodeLines(
     code: CodeText,
     wrap: Boolean,
+    listState: LazyListState,
     modifier: Modifier = Modifier,
     header: LazyListScope.() -> Unit = {},
 ) {
@@ -65,18 +67,15 @@ internal fun CodeLines(
     val markerWidth = charWidth * 2
     BoxWithConstraints(modifier = modifier) {
         val rowWidth = max(maxWidth, gutter + markerWidth + charWidth * code.longest + spacing.medium * 2)
-        val list =
-            @Composable { listModifier: Modifier ->
-                LazyColumn(modifier = listModifier) {
-                    header()
-                    itemsIndexed(code.lines) { _, line -> CodeRow(line, wrap, style, gutter, markerWidth) }
-                }
-            }
-        if (wrap) {
-            list(Modifier.fillMaxSize())
-        } else {
-            Box(modifier = Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
-                list(Modifier.width(rowWidth).fillMaxHeight())
+        val sideways = rememberScrollState()
+        // One LazyColumn in both modes. Only its modifiers change, so toggling wrap keeps the list and its place.
+        Box(modifier = if (wrap) Modifier.fillMaxSize() else Modifier.fillMaxSize().horizontalScroll(sideways)) {
+            LazyColumn(
+                state = listState,
+                modifier = if (wrap) Modifier.fillMaxSize() else Modifier.width(rowWidth).fillMaxHeight(),
+            ) {
+                header()
+                itemsIndexed(code.lines) { _, line -> CodeRow(line, wrap, style, gutter, markerWidth) }
             }
         }
     }

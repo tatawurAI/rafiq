@@ -5,6 +5,7 @@ import ai.tatawur.rafiq.protocol.ApprovalDetail
 import ai.tatawur.rafiq.protocol.ApprovalOption
 import ai.tatawur.rafiq.protocol.ApprovalOptionKind
 import ai.tatawur.rafiq.protocol.AuthKind
+import ai.tatawur.rafiq.protocol.AuthOutcome
 import ai.tatawur.rafiq.protocol.ContentBlock
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
@@ -83,6 +84,8 @@ data class ThreadTab(
  * @property progress what each thread's running turn is doing, keyed by thread id. A thread with no turn
  *   running has no entry.
  * @property deliveries the latest delivery state of each prompt you sent, keyed by its client id.
+ * @property authOutcomes how each sign-in that went away ended, keyed by its auth id. Its card is gone by then,
+ *   and an open sign-in browser reads the outcome here.
  */
 data class SessionScreenState(
     val sessionId: String,
@@ -93,6 +96,7 @@ data class SessionScreenState(
     val lastSeq: Long = 0,
     val progress: Map<String, EventPayload.TurnProgress> = emptyMap(),
     val deliveries: Map<String, EventPayload.PromptDelivery> = emptyMap(),
+    val authOutcomes: Map<String, AuthOutcome> = emptyMap(),
 ) {
     /** The main thread, once its `thread_updated` event has arrived. Prompts go to it. */
     val mainThread: ThreadTab?

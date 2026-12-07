@@ -41,8 +41,10 @@ class WebViewRulesTest {
     @Test
     fun the_sign_in_page_is_kept_out_of_screenshots_and_the_store_is_wiped_after_a_kill() {
         val signIn = File(main, "kotlin/ai/tatawur/rafiq/web/SignInBrowser.kt").readText()
-        assertTrue("addFlags(WindowManager.LayoutParams.FLAG_SECURE)" in signIn)
-        assertTrue("clearFlags(WindowManager.LayoutParams.FLAG_SECURE)" in signIn)
+        assertTrue("SecureWindow()" in signIn.substringAfter("is SignInState.Browsing ->"))
+        val secure = File(main, "kotlin/ai/tatawur/rafiq/ui/components/SecureWindow.kt").readText()
+        assertTrue("addFlags(WindowManager.LayoutParams.FLAG_SECURE)" in secure)
+        assertTrue("clearFlags(WindowManager.LayoutParams.FLAG_SECURE)" in secure)
 
         val application = File(main, "kotlin/ai/tatawur/rafiq/data/RafiqApplication.kt").readText()
         assertTrue("WebStore.wipeLeftOver(this)" in application.substringAfter("override fun onCreate()"))

@@ -5,12 +5,11 @@ import ai.tatawur.rafiq.client.NoticeDetail
 import ai.tatawur.rafiq.client.web.SignInFailure
 import ai.tatawur.rafiq.client.web.SignInState
 import ai.tatawur.rafiq.protocol.AuthKind
+import ai.tatawur.rafiq.ui.components.SecureWindow
 import ai.tatawur.rafiq.ui.theme.RafiqTheme
 import ai.tatawur.rafiq.ui.theme.plexMono
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.view.WindowManager
-import androidx.activity.compose.LocalActivity
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,7 +26,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,8 +75,9 @@ fun SignInBrowserScreen(
 ) {
     var pageUrl by remember { mutableStateOf<String?>(null) }
     val close by rememberUpdatedState(onClose)
-    // The relay worked. Show the status for a moment, then go back to the session where the agent reports.
-    if (state is SignInState.Delivered) {
+    // The relay worked, or your server says you are signed in. Show it for a moment, then go back to the session
+    // where the agent reports.
+    if (state is SignInState.Delivered || state is SignInState.SignedIn) {
         LaunchedEffect(Unit) {
             delay(DELIVERED_SHOWN_MS)
             close()
@@ -92,6 +91,7 @@ fun SignInBrowserScreen(
             }
 
             is SignInState.Browsing -> {
+                // The page shows a provider password field and, for a device-code flow, the code.
                 SecureWindow()
                 SignInHeader(state.signIn)
                 if (state.retry != null) RetryNote()
@@ -134,6 +134,10 @@ fun SignInBrowserScreen(
                 Outcome(text, onClose)
             }
 
+            SignInState.SignedIn -> {
+                Outcome(R.string.sign_in_signed_in, onClose)
+            }
+
             is SignInState.Failed -> {
                 Outcome(failureText(state.reason), onClose)
             }
@@ -157,23 +161,11 @@ private fun RetryNote() {
     )
 }
 
-/**
- * Blocks screenshots and the recent-apps thumbnail while the sign-in page shows, as Terminal does: the page
- * shows a provider password field and, for a device-code flow, the code.
- */
-@Composable
-private fun SecureWindow() {
-    val window = LocalActivity.current?.window
-    DisposableEffect(window) {
-        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
-    }
-}
-
 @StringRes
 private fun failureText(reason: SignInFailure): Int =
     when (reason) {
         SignInFailure.OVER -> R.string.sign_in_over
+        SignInFailure.SIGN_IN_FAILED -> R.string.sign_in_failed
         SignInFailure.UNSAFE_URL -> R.string.sign_in_unsafe_url
         SignInFailure.ALREADY_USED -> R.string.sign_in_already_used
         SignInFailure.EXPIRED -> R.string.sign_in_expired

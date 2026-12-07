@@ -90,13 +90,22 @@ private fun SessionScreenState.apply(event: Event): SessionScreenState =
 
 /**
  * An event that ends what an earlier notice offered. A sign-in that is over leaves nothing to act on, so its card
- * goes. A preview that ended stays in the history as a line that no longer opens anything.
+ * goes, and its outcome is kept for a sign-in browser still open on it. A preview that ended stays in the history
+ * as a line that no longer opens anything.
  */
 private fun SessionScreenState.settleNotice(payload: EventPayload): SessionScreenState =
     when (payload) {
-        is EventPayload.AuthResolved -> removeNotice("auth:${payload.id}")
-        is EventPayload.PreviewEnded -> closeNotice("preview:${payload.id}")
-        else -> this
+        is EventPayload.AuthResolved -> {
+            removeNotice("auth:${payload.id}").copy(authOutcomes = authOutcomes + (payload.id to payload.outcome))
+        }
+
+        is EventPayload.PreviewEnded -> {
+            closeNotice("preview:${payload.id}")
+        }
+
+        else -> {
+            this
+        }
     }
 
 /** Keeps a notice where it is but takes away what tapping it opened. */

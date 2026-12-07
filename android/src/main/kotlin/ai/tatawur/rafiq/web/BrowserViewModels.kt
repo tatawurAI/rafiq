@@ -50,4 +50,8 @@ class PreviewBrowserViewModel(
     fun onBrowserLeft() = model.onBrowserLeft()
 
     fun resume() = model.resume()
+
+    fun onMainFrameHttpError(url: String) = model.onMainFrameHttpError(url)
+
+    fun retry() = model.retry()
 }

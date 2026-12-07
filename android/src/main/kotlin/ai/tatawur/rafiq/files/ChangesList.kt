@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.FilterChip
@@ -41,6 +42,7 @@ private val SCOPES = listOf(DiffScope.HEAD, DiffScope.STAGED, DiffScope.UNSTAGED
 internal fun ChangesList(
     changes: ChangesState,
     actions: ProjectActions,
+    listState: LazyListState,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxSize()) {
@@ -48,7 +50,7 @@ internal fun ChangesList(
         when (val diff = changes.diff) {
             Loadable.Loading -> ListNote(stringResource(R.string.changes_loading))
             is Loadable.Failed -> ProblemNote(diff, actions.onRetryChanges, actions.onPairAgain)
-            is Loadable.Ready -> ChangedFiles(diff.value, actions)
+            is Loadable.Ready -> ChangedFiles(diff.value, actions, listState)
         }
     }
 }
@@ -90,12 +92,13 @@ private fun ScopeSwitch(
 private fun ChangedFiles(
     diff: GitDiff,
     actions: ProjectActions,
+    listState: LazyListState,
 ) {
     if (diff.files.isEmpty() && diff.untracked.isEmpty()) {
         ListNote(stringResource(nothingChanged(diff.scope)))
         return
     }
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         items(diff.files, key = { "c:" + it.path }) { file -> ChangedFileRow(file) { actions.onOpenChange(file) } }
         if (diff.filesTruncated) {
             item(

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.HorizontalDivider
@@ -40,6 +41,7 @@ internal fun FolderList(
     folder: FolderState,
     hasGit: Boolean,
     actions: ProjectActions,
+    listState: LazyListState,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxSize()) {
@@ -48,7 +50,7 @@ internal fun FolderList(
         when (val listing = folder.listing) {
             Loadable.Loading -> ListNote(stringResource(R.string.folder_loading))
             is Loadable.Failed -> ProblemNote(listing, actions.onRetryFolder, actions.onPairAgain)
-            is Loadable.Ready -> Entries(listing.value, actions)
+            is Loadable.Ready -> Entries(listing.value, actions, listState)
         }
     }
 }
@@ -91,19 +93,36 @@ private fun Breadcrumbs(
 private fun Entries(
     page: FolderPage,
     actions: ProjectActions,
+    listState: LazyListState,
 ) {
     if (page.entries.isEmpty() && page.nextCursor == null) {
         ListNote(stringResource(R.string.folder_empty))
         return
     }
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
-        items(page.entries, key = { it.name }) { entry -> EntryRow(entry) { actions.onOpenEntry(entry) } }
-        if (page.nextCursor != null) item(key = "more") { MoreRow(page.more, actions.onLoadMore, actions.onPairAgain) }
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+        items(page.entries, key = { entryKey(it.name) }) { entry -> EntryRow(entry) { actions.onOpenEntry(entry) } }
+        if (page.nextCursor != null) {
+            item(key = MORE_KEY) { MoreRow(page.more, actions.onLoadMore, actions.onPairAgain) }
+        }
         if (page.truncated && page.nextCursor == null) {
-            item(key = "truncated") { InlineNote(stringResource(R.string.folder_truncated)) }
+            item(key = TRUNCATED_KEY) { InlineNote(stringResource(R.string.folder_truncated)) }
         }
     }
 }
+
+/** The list key of the entry named [name]. Prefixed, so an entry named like a footer never clashes with it. */
+internal fun entryKey(name: String): String = "e:$name"
+
+/** Every key the folder list gives [page], in order: one per entry, then the footer, if any. */
+internal fun folderListKeys(page: FolderPage): List<String> =
+    page.entries.map { entryKey(it.name) } +
+        listOfNotNull(
+            MORE_KEY.takeIf { page.nextCursor != null },
+            TRUNCATED_KEY.takeIf { page.truncated && page.nextCursor == null },
+        )
+
+private const val MORE_KEY = "more"
+private const val TRUNCATED_KEY = "truncated"
 
 /**
  * The row at the end of a folder with more pages. It asks for the next page as soon as it shows, and after

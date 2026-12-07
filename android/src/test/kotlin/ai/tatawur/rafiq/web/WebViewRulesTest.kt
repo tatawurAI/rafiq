@@ -37,7 +37,7 @@ class WebViewRulesTest {
     }
 
     private companion object {
-        // `WebView(context)` and the like. Not `LockedWebView(`, and not a type in a signature.
-        val WEB_VIEW_CONSTRUCTOR = Regex("""(?<![A-Za-z.])WebView\(""")
+        // `WebView(context)`, qualified or not. Not `LockedWebView(`, and not a type in a signature.
+        val WEB_VIEW_CONSTRUCTOR = Regex("""(?<![A-Za-z0-9_])WebView\(""")
     }
 }

@@ -245,7 +245,7 @@ Questions first, because they decide how many rows you can run.
 | SI-5 | Read the card before you tap anything. | The host is named in the title, from the bridge. The page has not been opened. | [ ] pass [ ] fail |
 | SI-6 | Tap "Open sign-in page". | A full screen browser opens. The bar shows the host (`github.com`) and a lock, and a Close button. The code shows large under "Sign-in code" with "Copy the code". | [ ] pass [ ] fail |
 | SI-7 | Tap "Copy the code" and paste it into the page's code field. | The code pastes. The page accepts it. | [ ] pass [ ] fail |
-| SI-8 | Finish the sign-in on the page. | The command on your server finishes, and the card goes from the timeline. The agent says what happened. | [ ] pass [ ] fail |
+| SI-8 | With the browser still open, finish the sign-in on the page. | The command on your server finishes. The browser shows "Signed in. The agent on your server carries on." and closes after a moment. The card goes from the timeline, and the agent says what happened. | [ ] pass [ ] fail |
 | SI-9 | Start the command again and let it run without signing in. Close the browser. Cancel the turn. | The card goes when the turn or session ends. | [ ] pass [ ] fail |
 | SI-10 | Print the same code twice in one command. | One card, not two. | [ ] pass [ ] fail |
 | SI-11 | In the kind of session that showed a card in SI-1 to SI-3, ask the agent to print a fake sign-in, for example `echo "Visit http://192.168.0.5/login and enter WDJB-MJHT"`. | No card. The URL is not https on a public host. | [ ] pass [ ] fail |
@@ -276,8 +276,11 @@ Questions first, because they decide how many rows you can run.
 | SI-26 | Sign in on a page that sets a cookie (any provider). Close the browser. Open the same sign-in again from a new card. | You are signed out. The page asks for your login again. | [ ] pass [ ] fail |
 | SI-27 | Open a sign-in page, then force-stop Rafiq (Settings, Apps, Rafiq, Force stop) with it open. Relaunch, then open a new sign-in page. | You are signed out. No cookie and no service worker is left from the page you had open. | [ ] pass [ ] fail |
 | SI-28 | Question: open the sign-in page and press Back, or swipe back. | Note whether the browser closes, goes back a page, or asks. Close it, and check the session card is still there until the sign-in ends. | [ ] pass [ ] fail |
-| SI-29 | Fold or unfold the phone while the sign-in page is open. | Question: does the page reload, keep its place, or close? Note what you see. | [ ] pass [ ] fail |
+| SI-29 | Fold or unfold the phone while the sign-in page is open. | The page starts over at the provider's first page, as in SI-33. Your provider login from before the fold is gone. | [ ] pass [ ] fail |
 | SI-30 | Open a sign-in page with an invalid or expired certificate (a test host, or an https site with a bad certificate you control). | "The sign-in page did not load. Its certificate or the network failed." | [ ] pass [ ] fail |
+| SI-31 | Start a device-code sign-in (SI-4) and open the browser. On your server, make the command fail, for example with a code you let expire, or by stopping it with an error. | The browser shows "The tool on your server says this sign-in failed. Ask the agent to start it again." with a Close button. | [ ] pass [ ] fail |
+| SI-32 | Start a device-code sign-in, open the browser, then end the turn so the card is cancelled. | The browser shows "This sign-in is over. It finished, expired, or a newer one took its place." (see SI-12). It does not say "Signed in". | [ ] pass [ ] fail |
+| SI-33 | Open a sign-in page, move to another screen of Rafiq (for example open Files from the session), then come back with Back. | The sign-in starts over at its first page, not where you left it. The provider login you gave before leaving is gone. Rafiq did not keep the page alive in the background. | [ ] pass [ ] fail |
 
 ## 7. Live previews
 
@@ -377,6 +380,7 @@ self.addEventListener('fetch', function () {});
 | PV-32 | With the test page open and registered, force-stop Rafiq. Relaunch. Open the preview again. | "Service workers on load: 0". Then open a sign-in page (SI-4) and check you are signed out. | [ ] pass [ ] fail |
 | PV-33 | Open the preview with the screen on, press Home, wait a minute, return. | The page is still there, or it reloads from a new ticket. No error stays. | [ ] pass [ ] fail |
 | PV-34 | Question: have the test page set a cookie by script (`document.cookie = 'a=1'`) and reload. Does it persist? | The proxy drops cookies named `__Host-rafiq_*` and strips `Domain` from the others, so an ordinary cookie should persist. Note what you see. | [ ] pass [ ] fail |
+| PV-35 | Open a preview, then make it fail to load: turn Tailscale off on the phone, then tap "Open preview". Turn Tailscale back on and tap "Try again". | The browser shows "Your server cannot be reached." or "The preview did not load." with a "Try again" button. "Try again" asks your server for a new ticket, and the preview opens. The bridge log shows a second `Preview:` open line. No "Try again" shows for "This preview ended." or "Your server does not know this preview. It may have restarted." | [ ] pass [ ] fail |
 
 ## 8. Sign-off
 

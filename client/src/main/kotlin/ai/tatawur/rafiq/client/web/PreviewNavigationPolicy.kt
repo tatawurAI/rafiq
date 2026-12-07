@@ -4,8 +4,8 @@ package ai.tatawur.rafiq.client.web
  * Decides every URL the preview browser meets (ADR 0015, "The in-app browser for previews").
  *
  * - The preview's own origin loads, as a page, a frame or a sub-resource.
- * - Your server's origin, any other port of the preview's host (another preview) and any loopback address
- *   are blocked, whatever the kind of request.
+ * - Your server's host on any port, any other port of the preview's host (another preview) and any loopback
+ *   address are blocked, whatever the kind of request.
  * - A page of another origin never loads here. A top-level navigation to another site's `https` page is
  *   offered to you, to open in the system browser after a confirmation that shows the real target.
  * - Sub-resources from other `https` origins load, so an app that pulls a font or a script from a CDN works.
@@ -15,7 +15,7 @@ package ai.tatawur.rafiq.client.web
  *   [isPrivateNetworkHost]): not your tailnet, not your phone's network.
  *
  * @property previewOrigin the origin of the ticketed URL your server returned for this preview.
- * @property bridgeOrigin your server's origin, blocked inside the browser. Null only before pairing.
+ * @property bridgeOrigin your server's origin. Its host is blocked on every port. Null only before pairing.
  */
 class PreviewNavigationPolicy(
     val previewOrigin: WebOrigin,
@@ -35,6 +35,8 @@ class PreviewNavigationPolicy(
         if (origin == previewOrigin) return WebDecision.Load
         if (origin == bridgeOrigin) return WebDecision.Block(BlockReason.BRIDGE_ORIGIN)
         if (origin.host == previewOrigin.host) return WebDecision.Block(BlockReason.OTHER_PREVIEW)
+        // After the preview's own origin, so a preview your server proxies on its own host still loads.
+        if (origin.host == bridgeOrigin?.host) return WebDecision.Block(BlockReason.BRIDGE_ORIGIN)
         if (isLoopbackHost(origin.host)) return WebDecision.Block(BlockReason.LOOPBACK)
         if (origin.scheme == HTTP) return WebDecision.Block(BlockReason.CLEARTEXT)
         if (isPrivateNetworkHost(origin.host)) return WebDecision.Block(BlockReason.PRIVATE_NETWORK)

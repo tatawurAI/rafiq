@@ -29,6 +29,13 @@ class RequestRoutingTest {
 
         assertEquals(WebRequestKind.FRAME_NAVIGATION, requestKind(false, frame))
         assertEquals(WebRequestKind.FRAME_NAVIGATION, requestKind(false, legacyFrame))
+        for (dest in listOf("iframe", "frame", "embed", "object", "fencedframe", "FencedFrame")) {
+            assertEquals(
+                WebRequestKind.FRAME_NAVIGATION,
+                requestKind(false, mapOf("Sec-Fetch-Dest" to dest, "Accept" to "*/*")),
+                dest,
+            )
+        }
         assertEquals(WebRequestKind.FRAME_NAVIGATION, requestKind(false, noFetchMetadata))
         assertEquals(WebRequestKind.SUB_RESOURCE, requestKind(false, script))
         assertEquals(WebRequestKind.SUB_RESOURCE, requestKind(false, fetchAskingForHtml))

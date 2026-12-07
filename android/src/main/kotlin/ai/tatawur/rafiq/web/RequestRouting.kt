@@ -9,8 +9,9 @@ import ai.tatawur.rafiq.client.web.WebRequestKind
  * loads another site's script but never another site's page in a frame. `shouldOverrideUrlLoading` does not see
  * every frame load (an `<iframe src>` set by the page is one), so this is where frames are caught.
  *
- * The frame is recognised by its `Sec-Fetch-Dest` header, and where the WebView does not pass that header, by
- * an `Accept` that asks for HTML first, as a browser's document requests do.
+ * The frame is recognised by its `Sec-Fetch-Dest` header (`iframe`, `frame`, `embed`, `object`, `fencedframe`).
+ * Where the WebView does not pass that header, an `Accept` that asks for HTML first marks it, as a browser's
+ * document requests do.
  */
 internal fun requestKind(
     isForMainFrame: Boolean,
@@ -21,12 +22,15 @@ internal fun requestKind(
     val dest = lower["sec-fetch-dest"]
     val isFrame =
         if (dest != null) {
-            dest == "iframe" || dest == "frame"
+            dest in FRAME_DESTINATIONS
         } else {
             lower["accept"].orEmpty().startsWith("text/html")
         }
     return if (isFrame) WebRequestKind.FRAME_NAVIGATION else WebRequestKind.SUB_RESOURCE
 }
+
+// Every destination whose response becomes a nested browsing context: a document of its own inside the page.
+private val FRAME_DESTINATIONS = setOf("iframe", "frame", "embed", "object", "fencedframe")
 
 /** What `shouldOverrideUrlLoading` does with a navigation. */
 internal enum class NavigationAction {

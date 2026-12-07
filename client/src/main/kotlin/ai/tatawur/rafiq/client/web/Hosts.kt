@@ -48,10 +48,14 @@ internal fun isLoopbackHost(host: String): Boolean {
 }
 
 /**
- * True for a host that is not a public name on the internet: any IP literal, a single-label name, and the
- * names of local and private networks (`.local`, `.internal`, `.home.arpa`, `.lan`) and of tailnets
- * (`.ts.net`). The browsers do not let a page reach these, so a sign-in page or a preview cannot probe your
- * phone's network or your tailnet.
+ * True for a host that is not a public name on the internet: any IP literal, a single-label name, the names
+ * of local and private networks (`.local`, `.internal`, `.lan`, `.corp`, `.home`, `.intranet`, `.localdomain`,
+ * `.private`, `.box`, anything under `.arpa`), the special-use names that never resolve publicly (`.test`,
+ * `.example`, `.invalid`, `.onion`) and tailnets (`.ts.net`). The browsers do not let a page reach these, so
+ * a sign-in page or a preview cannot probe your phone's network or your tailnet.
+ *
+ * This is a check on the name only. A public name that resolves to a private address, such as `*.nip.io`,
+ * cannot be caught by string.
  */
 internal fun isPrivateNetworkHost(host: String): Boolean {
     val name = canonicalHost(host) ?: return true
@@ -62,7 +66,25 @@ internal fun isPrivateNetworkHost(host: String): Boolean {
         PRIVATE_SUFFIXES.any { name == it.removePrefix(".") || name.endsWith(it) }
 }
 
-private val PRIVATE_SUFFIXES = listOf(".local", ".internal", ".home.arpa", ".lan", ".ts.net")
+private val PRIVATE_SUFFIXES =
+    listOf(
+        ".local",
+        ".internal",
+        ".lan",
+        ".corp",
+        ".home",
+        ".intranet",
+        ".localdomain",
+        ".private",
+        ".box",
+        // `.home.arpa` and the reverse-lookup names are all under `.arpa`.
+        ".arpa",
+        ".test",
+        ".example",
+        ".invalid",
+        ".onion",
+        ".ts.net",
+    )
 
 /** The hosts a sign-in callback may name, exactly as ADR 0015 lists them. */
 internal val CALLBACK_HOSTS = setOf("localhost", "127.0.0.1", "[::1]")

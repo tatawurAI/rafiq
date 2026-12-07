@@ -88,11 +88,14 @@ class PreviewHardeningTest {
     @Test
     fun the_client_cap_is_shared_by_every_slot() {
         PreviewRig(limits = limits(maxClients = 2)).use { rig ->
-            val held = rig.slots.take(1).flatMap { slot -> List(2) { Socket(LOOPBACK, slot.localPort) } }
+            val held = mutableListOf<Socket>()
             try {
-                // Until the proxy has accepted both held connections, one to the other slot may still get in.
                 val refused =
                     (1..ATTEMPTS).any {
+                        // A probe may hold a permit just as a held connection arrives, and the proxy then closes the
+                        // held one. Replace those, so both permits end up on slot 8443.
+                        held.removeAll { socket -> closedByProxy(socket).also { if (it) socket.close() } }
+                        while (held.size < 2) held += Socket(LOOPBACK, rig.slots[0].localPort)
                         Socket(LOOPBACK, rig.slots[1].localPort).use { other ->
                             other.soTimeout = 5_000
                             other.getOutputStream().write(browserRequest("/", 8444).toByteArray())
@@ -105,6 +108,13 @@ class PreviewHardeningTest {
                 held.forEach(Socket::close)
             }
         }
+    }
+
+    /** True when the proxy closed [socket]; false while it is still open and waiting for a head. */
+    private fun closedByProxy(socket: Socket): Boolean {
+        socket.soTimeout = 20
+        val read = runCatching { socket.getInputStream().read() }
+        return read.exceptionOrNull() !is SocketTimeoutException
     }
 
     @Test

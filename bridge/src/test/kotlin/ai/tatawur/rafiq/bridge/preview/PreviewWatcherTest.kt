@@ -7,6 +7,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -174,6 +175,37 @@ class PreviewWatcherTest {
         assertTrue(label.endsWith(" on port 5173"), label)
         assertEquals("process on port 80", PreviewWatcher.label("\u0007‏", 80))
     }
+
+    @Test
+    fun a_watch_that_ends_for_a_live_session_starts_again_after_ten_seconds() =
+        runTest {
+            started()
+            ports.listen("ses_a", 5173)
+            runCurrent()
+            val first = available().single().second.id
+
+            ports.endWatch("ses_a")
+            runCurrent()
+            assertEquals(listOf(first), ended())
+            advanceTimeBy(PreviewWatcher.WATCH_RESTART.inWholeMilliseconds - 1)
+            assertEquals(1, ports.watchStarts["ses_a"])
+
+            advanceTimeBy(2)
+            assertEquals(2, ports.watchStarts["ses_a"])
+            assertEquals(listOf(5173, 5173), available().map { it.second.port })
+        }
+
+    @Test
+    fun a_watch_that_ends_because_ports_cannot_be_listed_here_is_not_started_again() =
+        runTest {
+            started()
+            ports.listable = false
+            ports.endWatch("ses_a")
+            advanceTimeBy(PreviewWatcher.WATCH_RESTART.inWholeMilliseconds * 10)
+
+            assertEquals(1, ports.watchStarts["ses_a"])
+            assertEquals(1, ports.watchStarts["ses_b"])
+        }
 
     @Test
     fun live_sessions_are_those_with_roots_read_from_the_shared_recent_answer() =

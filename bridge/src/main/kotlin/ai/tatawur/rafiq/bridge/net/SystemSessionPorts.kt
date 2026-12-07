@@ -43,7 +43,7 @@ internal class SystemSessionPorts(
     maxAge: Duration = SNAPSHOT_MAX_AGE,
     nanos: () -> Long = System::nanoTime,
 ) : SessionPorts {
-    private val warned = AtomicBoolean(false)
+    private val unavailable = AtomicBoolean(false)
     private val reserved: () -> Set<Int> = { reserved() + reservedExtra() }
 
     /** The machine's processes and listeners, null for a table that could not be read. */
@@ -62,6 +62,8 @@ internal class SystemSessionPorts(
                 Snapshot(table, table?.let { listeners.list(it.keys) })
             }
         }
+
+    override val listable: Boolean get() = !unavailable.get()
 
     override suspend fun ports(sessionId: String): List<SessionPort> =
         when (val look = look(sessionId, fresh = true)) {
@@ -140,7 +142,7 @@ internal class SystemSessionPorts(
             }
 
             is ListenerSnapshot.Unavailable -> {
-                if (warned.compareAndSet(false, true)) {
+                if (unavailable.compareAndSet(false, true)) {
                     logger.warn(
                         "Cannot list listening TCP ports: {} is missing. The sign-in relay and live previews are off.",
                         listing.missing,

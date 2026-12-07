@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** Polling, the two-poll rule and the "no tool" path, over a process table and a listener list the test controls. */
@@ -139,8 +140,10 @@ class SystemSessionPortsTest {
             snapshot = { ListenerSnapshot.Unavailable("lsof") }
             listeners += Listener(5173, 520, Binding.LOOPBACK_V4)
             val ports = ports()
+            assertTrue(ports.listable)
 
             assertEquals(emptyList(), ports.watch("ses_1").toList())
+            assertFalse(ports.listable, "a watch that ended for good is not started again")
             assertEquals(PortCheck.Unknown, ports.check("ses_1", 5173))
             assertEquals(emptyList(), ports.ports("ses_1"))
         }

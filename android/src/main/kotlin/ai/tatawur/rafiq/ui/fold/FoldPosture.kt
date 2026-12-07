@@ -65,6 +65,27 @@ internal fun splitAtHinge(
 }
 
 /**
+ * The hinge to split at for one reported fold, or null when that fold does not put the phone in
+ * Flex Mode. Only a fold that is half opened, horizontal and at least as wide as the window counts:
+ * a flat or vertical fold, or one that crosses only part of a window in multi-window mode, would
+ * split nothing useful. The bounds are in window pixels, as WindowManager reports them.
+ */
+internal fun flexHinge(
+    state: FoldingFeature.State,
+    orientation: FoldingFeature.Orientation,
+    topPx: Int,
+    bottomPx: Int,
+    widthPx: Int,
+    windowWidthPx: Int,
+): Hinge? {
+    val flex =
+        state == FoldingFeature.State.HALF_OPENED &&
+            orientation == FoldingFeature.Orientation.HORIZONTAL &&
+            widthPx >= windowWidthPx
+    return if (flex) Hinge(topPx, bottomPx) else null
+}
+
+/**
  * The hinge the screens split at, or null when the phone is flat, closed, open or folded the other
  * way. [ai.tatawur.rafiq.MainActivity] provides it. Routes read it and pass it down as a parameter,
  * so the screens themselves stay previewable.
@@ -72,9 +93,8 @@ internal fun splitAtHinge(
 val LocalHinge = compositionLocalOf<Hinge?> { null }
 
 /**
- * Follows the window's fold state while the activity is at least started. Only a fold that is half
- * opened, horizontal and runs the full width of the window counts: a vertical fold or one that
- * crosses only part of a window in multi-window mode would split nothing useful.
+ * Follows the window's fold state while the activity is at least started, keeping the first fold
+ * that [flexHinge] accepts.
  */
 @Composable
 fun rememberHinge(activity: Activity): Hinge? {
@@ -92,11 +112,16 @@ fun rememberHinge(activity: Activity): Hinge? {
                             .width()
                     info.displayFeatures
                         .filterIsInstance<FoldingFeature>()
-                        .firstOrNull { fold ->
-                            fold.state == FoldingFeature.State.HALF_OPENED &&
-                                fold.orientation == FoldingFeature.Orientation.HORIZONTAL &&
-                                fold.bounds.width() >= windowWidthPx
-                        }?.let { fold -> Hinge(fold.bounds.top, fold.bounds.bottom) }
+                        .firstNotNullOfOrNull { fold ->
+                            flexHinge(
+                                state = fold.state,
+                                orientation = fold.orientation,
+                                topPx = fold.bounds.top,
+                                bottomPx = fold.bounds.bottom,
+                                widthPx = fold.bounds.width(),
+                                windowWidthPx = windowWidthPx,
+                            )
+                        }
                 }.distinctUntilChanged()
         }
     val hinge by hinges.collectAsStateWithLifecycle(initialValue = null)

@@ -6,4 +6,9 @@
     <item name="android:windowBackground">@color/rafiq_ground</item>
     <item name="android:windowSplashScreenBackground">@color/rafiq_ground</item>
   </style>
+
+  <!-- CoverGateActivity draws nothing: it only asks for the unlock and passes the tap on. -->
+  <style name="Theme.Rafiq.Invisible" parent="android:Theme.Translucent.NoTitleBar">
+    <item name="android:windowAnimationStyle">@null</item>
+  </style>
 </resources>

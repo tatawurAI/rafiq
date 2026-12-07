@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Offers the widget on the Flex Window, the Galaxy Z Flip's cover screen. Samsung documents this in
+     "Develop a widget for Flex Window". Other phones ignore it. -->
+<samsung-appwidget-provider display="sub_screen" />

@@ -19,8 +19,6 @@ import ai.tatawur.rafiq.ui.components.FeedbackBar
 import ai.tatawur.rafiq.ui.components.StatusDot
 import ai.tatawur.rafiq.ui.components.sessionStatusLabel
 import ai.tatawur.rafiq.ui.fold.FoldSplit
-import ai.tatawur.rafiq.ui.fold.Hinge
-import ai.tatawur.rafiq.ui.fold.LocalHinge
 import ai.tatawur.rafiq.ui.theme.RafiqTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.DragInteraction
@@ -72,19 +70,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
 
 /**
- * Below the hinge: the pinned approval at full size, scrolling if it runs long, then the quick
- * replies when nothing waits, then the composer on the bottom edge.
+ * Below the hinge: the thread tabs, the pinned approval at full size, scrolling if it runs long,
+ * or the quick replies when nothing waits, then the composer on the bottom edge. The tabs sit
+ * here rather than above the hinge so that every control is in the half you touch. On a short
+ * pane the approval keeps room for its request and first row of buttons, and the tabs step
+ * aside (see [bottomPaneRows]).
  *
  * While you type it holds only the feedback line and the composer, at their natural height, so
  * [FoldSplit] can give the pane exactly that much above the keyboard.
@@ -98,33 +102,78 @@ internal fun SessionBottomPane(
 ) {
     val spacing = RafiqTheme.spacing
     val imeVisible = WindowInsets.isImeVisible
-    Column(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .then(if (imeVisible) Modifier else Modifier.fillMaxHeight())
-                .padding(horizontal = spacing.medium, vertical = spacing.small),
-        verticalArrangement = Arrangement.spacedBy(spacing.small),
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxWidth().then(if (imeVisible) Modifier else Modifier.fillMaxHeight()),
     ) {
-        FeedbackBar(state.feedback, actions.onDismissFeedback)
-        if (!imeVisible) {
-            Box(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                val pinned = state.pinned
-                if (pinned != null) {
-                    PinnedApprovalFull(
-                        approval = pinned,
-                        answering = pinned.id in state.answering,
-                        onAnswer = { optionId -> actions.onApprove(pinned.id, optionId) },
-                        onJump = pinned.threadId?.let { { actions.onJump(pinned) } },
+        val rows =
+            if (imeVisible || !constraints.hasBoundedHeight) {
+                BottomPaneRows(tabs = false, quickReplies = false)
+            } else {
+                with(LocalDensity.current) {
+                    bottomPaneRows(
+                        paneHeightPx = constraints.maxHeight,
+                        heights =
+                            BottomPaneHeights(
+                                fixedPx = (spacing.small * 3 + spacing.composerHeight).roundToPx(),
+                                approvalMinPx = approvalMinHeight().roundToPx(),
+                                tabsPx = (TAB_ROW_HEIGHT + spacing.hairline).roundToPx(),
+                            ),
+                        hasApproval = state.pinned != null,
+                        wantsTabs = state.screen.threads.size > 1,
                     )
                 }
             }
+        Column(modifier = Modifier.fillMaxWidth().then(if (imeVisible) Modifier else Modifier.fillMaxHeight())) {
+            if (rows.tabs) {
+                ThreadTabs(state.screen.threads, state.selectedThread?.id, actions.onSelectThread)
+                HorizontalDivider(color = RafiqTheme.colors.border, thickness = spacing.hairline)
+            }
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .then(if (imeVisible) Modifier else Modifier.weight(1f))
+                        .padding(horizontal = spacing.medium, vertical = spacing.small),
+                verticalArrangement = Arrangement.spacedBy(spacing.small),
+            ) {
+                FeedbackBar(state.feedback, actions.onDismissFeedback)
+                if (!imeVisible) {
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        val pinned = state.pinned
+                        if (pinned != null) {
+                            PinnedApprovalFull(
+                                approval = pinned,
+                                answering = pinned.id in state.answering,
+                                onAnswer = { optionId -> actions.onApprove(pinned.id, optionId) },
+                                onJump = pinned.threadId?.let { { actions.onJump(pinned) } },
+                            )
+                        }
+                    }
+                }
+                SessionComposer(state, actions, dictation, showQuickReplies = rows.quickReplies)
+            }
         }
-        SessionComposer(state, actions, dictation, showQuickReplies = !imeVisible)
     }
 }
 
-/** The header, tabs, connection banner and timeline, taking whatever height is left. */
+/**
+ * The least height that shows a pinned approval's request line and its first row of buttons: the
+ * card's padding, the line at touch height (it opens the step) and one row of full-size buttons.
+ */
+@Composable
+private fun approvalMinHeight(): Dp {
+    val spacing = RafiqTheme.spacing
+    return spacing.smallMedium * 2 + spacing.small + spacing.minTouchTarget + spacing.largeTouchTarget
+}
+
+// Material's tab row keeps a 48dp minimum touch height.
+private val TAB_ROW_HEIGHT = 48.dp
+
+/**
+ * The header, tabs, connection banner and timeline, taking whatever height is left.
+ *
+ * @param showTabs false when the thread tabs show elsewhere, as below the hinge in Flex Mode.
+ */
 @Composable
 internal fun ColumnScope.TimelinePane(
     state: SessionUiState,
@@ -132,10 +181,11 @@ internal fun ColumnScope.TimelinePane(
     compact: Boolean,
     scroll: TimelineScroll,
     pinnedAnsweredBelow: Boolean,
+    showTabs: Boolean = true,
     onPinnedCardOnScreen: (Boolean) -> Unit,
 ) {
     SessionHeader(state, actions)
-    if (state.screen.threads.size > 1) {
+    if (showTabs && state.screen.threads.size > 1) {
         ThreadTabs(state.screen.threads, state.selectedThread?.id, actions.onSelectThread)
     }
     HorizontalDivider(color = RafiqTheme.colors.border, thickness = RafiqTheme.spacing.hairline)

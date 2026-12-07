@@ -6,6 +6,7 @@ import ai.tatawur.rafiq.client.push.PushRegistrar
 import ai.tatawur.rafiq.client.sync.AppConditions
 import ai.tatawur.rafiq.client.sync.BridgeApi
 import ai.tatawur.rafiq.client.sync.BridgeCredentials
+import ai.tatawur.rafiq.widget.CoverScreen
 import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,6 +51,7 @@ class PushModule(
     init {
         PushChannels.declare(appContext)
         registrar.start()
+        CoverScreen.of(appContext).start(conditions.foreground, scope)
     }
 
     /** A push arrived. Decides what to show, fetching from your server, and shows it. */
@@ -57,7 +59,11 @@ class PushModule(
         content: ByteArray,
         decrypted: Boolean,
     ) {
-        scope.launch { notices.handle(content, decrypted, notifier::show) }
+        scope.launch {
+            notices.handle(content, decrypted, notifier::show)
+            // The cover widget asks your server for the newest list too, and redraws.
+            CoverScreen.of(appContext).refresh(fetch = true)
+        }
     }
 
     /** The distributor dropped this phone's endpoint. */

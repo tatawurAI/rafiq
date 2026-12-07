@@ -95,6 +95,47 @@
       android:launchMode="singleTop"
       android:taskAffinity=""
       android:theme="@style/Theme.Rafiq" />
+
+    <!-- The cover-screen widget (issue #18). Exported, as Android's widget host must reach it. The Samsung
+         meta-data offers it on the Galaxy Z Flip's Flex Window; other phones ignore it. -->
+    <receiver
+      android:name=".widget.CoverWidgetReceiver"
+      android:exported="true"
+      android:label="@string/app_name">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/cover_widget_info" />
+      <meta-data
+        android:name="com.samsung.android.appwidget.provider"
+        android:resource="@xml/cover_widget_samsung" />
+    </receiver>
+
+    <!-- Redraws the cover widget for the current lock state. Only the app's own alarm reaches it. -->
+    <receiver
+      android:name=".widget.CoverRecheckReceiver"
+      android:exported="false" />
+
+    <!-- The cover widget's buttons land here. It draws nothing, never shows over the lock screen, and acts
+         only once you unlocked the phone. Its own task, so it never brings the app's screens along. -->
+    <activity
+      android:name=".widget.CoverGateActivity"
+      android:exported="false"
+      android:excludeFromRecents="true"
+      android:taskAffinity=""
+      android:theme="@style/Theme.Rafiq.Invisible" />
+
+    <!-- Voice reply from a cover card, after you unlocked the phone. Never over the lock screen. -->
+    <activity
+      android:name=".widget.CoverVoiceActivity"
+      android:exported="false"
+      android:excludeFromRecents="true"
+      android:taskAffinity=""
+      android:resizeableActivity="true"
+      android:configChanges="screenLayout|smallestScreenSize|screenSize|orientation|density"
+      android:theme="@style/Theme.Rafiq" />
   </application>
 
 </manifest>

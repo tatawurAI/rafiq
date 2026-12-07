@@ -13,6 +13,9 @@ import ai.tatawur.rafiq.sessions.SessionListViewModel
 import ai.tatawur.rafiq.sessions.SessionRoute
 import ai.tatawur.rafiq.sessions.SessionViewModel
 import ai.tatawur.rafiq.terminal.TerminalAccess
+import ai.tatawur.rafiq.ui.fold.CoverReturn
+import ai.tatawur.rafiq.ui.fold.UnfoldLanding
+import ai.tatawur.rafiq.ui.fold.forgets
 import ai.tatawur.rafiq.ui.theme.RafiqTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,14 +24,21 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -56,6 +66,9 @@ import kotlinx.coroutines.flow.StateFlow
  * @param approvals the optional biometric check before answering an approval, or null for none.
  * @param openRequest a session a notification asked to open, or null. [onOpened] says it was opened.
  * @param onSessionShown the session now on screen, or null when none is, so push does not notify twice.
+ * @param coverReturn the app came back to the main screen, as after unfolding, and has not acted on it yet.
+ *   [onCoverReturnHandled] says it did, with the session the cover memory must forget, if any.
+ * @param nowMs the phone's clock in milliseconds since the Unix epoch.
  */
 @Suppress("LongMethod") // One destination per screen; splitting them would hide the graph.
 @Composable
@@ -71,6 +84,9 @@ fun RafiqNavHost(
     openRequest: StateFlow<String?> = MutableStateFlow(null),
     onOpened: (String) -> Unit = {},
     onSessionShown: (String?) -> Unit = {},
+    coverReturn: StateFlow<CoverReturn?> = MutableStateFlow(null),
+    onCoverReturnHandled: (CoverReturn, forgetSessionId: String?) -> Unit = { _, _ -> },
+    nowMs: () -> Long = System::currentTimeMillis,
 ) {
     val connection by sessions.connection.collectAsStateWithLifecycle()
     val start = remember { if (connection == ConnectionState.NotPaired) Routes.PAIRING else Routes.SESSIONS }
@@ -89,8 +105,23 @@ fun RafiqNavHost(
     LaunchedEffect(pendingOpen, connection) {
         val id = pendingOpen ?: return@LaunchedEffect
         if (connection == ConnectionState.NotPaired) return@LaunchedEffect
-        navController.navigate(Routes.session(id)) { launchSingleTop = true }
+        navController.openSession(id)
         onOpened(id)
+    }
+
+    // Unfold continuity: open the session the cover screen showed, unless that would cost you something.
+    val drafts = remember { DraftFlags() }
+    var landAtLatest by remember { mutableStateOf<String?>(null) }
+    UnfoldLandingEffect(coverReturn, current, drafts, openPending = pendingOpen != null, nowMs) { back, landing ->
+        when (landing) {
+            // A new entry, not launchSingleTop, which would replace the session on top: Back returns to it.
+            is UnfoldLanding.Open -> navController.navigate(Routes.session(landing.sessionId))
+
+            is UnfoldLanding.Latest -> landAtLatest = landing.sessionId
+
+            is UnfoldLanding.Stay -> Unit
+        }
+        onCoverReturnHandled(back, landing.forgets(back))
     }
     LaunchedEffect(current) {
         val entry = current
@@ -141,8 +172,18 @@ fun RafiqNavHost(
         ) { entry ->
             val sessionId = entry.arguments?.getString(Routes.SESSION_ID) ?: return@composable
             val viewModel = viewModel(key = sessionId) { SessionViewModel(sessions, sessionId) }
+            val hasDraft =
+                viewModel.state
+                    .collectAsStateWithLifecycle()
+                    .value.draft
+                    .isNotBlank()
+            SideEffect { if (drafts.report(entry.id, hasDraft)) entry.forgetOnDestroy(drafts) }
+            // A landing this screen did not take, as when it left first, must not fire on a later visit.
+            DisposableEffect(entry.id) { onDispose { if (landAtLatest == sessionId) landAtLatest = null } }
             SessionRoute(
                 viewModel = viewModel,
+                landAtLatest = landAtLatest == sessionId,
+                onLandedAtLatest = { landAtLatest = null },
                 onBack = { navController.popBackStack() },
                 onPairAgain = onPairAgain,
                 terminal = terminal,
@@ -159,4 +200,41 @@ fun RafiqNavHost(
             HookSetupRoute(viewModel = viewModel, onBack = { navController.popBackStack() })
         }
     }
+}
+
+// Opens one session as a notification tap does. With launchSingleTop it replaces a session already on top.
+private fun NavHostController.openSession(id: String) {
+    navigate(Routes.session(id)) { launchSingleTop = true }
+}
+
+/**
+ * Decides, once per [coverReturn], where the app lands after coming back to the main screen, and hands the
+ * decision to [onDecided]. It waits until a screen other than pairing is up. While no server is paired it never
+ * decides, and the return is dropped when the app next leaves the main screen.
+ */
+@Composable
+private fun UnfoldLandingEffect(
+    coverReturn: StateFlow<CoverReturn?>,
+    current: NavBackStackEntry?,
+    drafts: DraftFlags,
+    openPending: Boolean,
+    nowMs: () -> Long,
+    onDecided: (CoverReturn, UnfoldLanding) -> Unit,
+) {
+    val returned by coverReturn.collectAsStateWithLifecycle()
+    LaunchedEffect(returned, current, openPending) {
+        // Read now, not from the composed value, which may still hold a return handled a frame ago.
+        val back = coverReturn.value ?: return@LaunchedEffect
+        val entry = current ?: return@LaunchedEffect
+        val sessionId = entry.arguments?.getString(Routes.SESSION_ID)
+        val onScreen = onScreen(entry.destination.route, sessionId, entry.id, drafts) ?: return@LaunchedEffect
+        onDecided(back, UnfoldLanding.decide(back, nowMs(), onScreen, openPending))
+    }
+}
+
+// Removes this entry's draft flag once the entry is popped. Added once per entry, when its flag is first set.
+private fun NavBackStackEntry.forgetOnDestroy(drafts: DraftFlags) {
+    lifecycle.addObserver(
+        LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_DESTROY) drafts.forget(id) },
+    )
 }

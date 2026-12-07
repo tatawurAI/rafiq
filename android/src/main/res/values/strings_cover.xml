@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The cover-screen widget and its voice reply (issue #18). -->
+<resources>
+  <string name="cover_widget_description">Your sessions on the cover screen. Deny, approve after unlocking, and reply without opening your phone.</string>
+
+  <!-- A locked cover screen shows push_public_text or this, and nothing about a session. -->
+  <string name="cover_locked_quiet">Unlock to see your sessions</string>
+  <string name="cover_not_paired">Open Rafiq to pair with your server</string>
+  <string name="cover_empty">No sessions yet. Start one in Rafiq.</string>
+  <plurals name="cover_more">
+    <item quantity="one">%1$d more session in Rafiq</item>
+    <item quantity="other">%1$d more sessions in Rafiq</item>
+  </plurals>
+  <plurals name="cover_approval_lines">
+    <item quantity="one">%1$d line. Approve shows all of it.</item>
+    <item quantity="other">%1$d lines. Approve shows all of them.</item>
+  </plurals>
+  <plurals name="cover_more_approvals">
+    <item quantity="one">%1$d more approval waiting</item>
+    <item quantity="other">%1$d more approvals waiting</item>
+  </plurals>
+  <string name="cover_voice">Reply by voice</string>
+
+  <!-- What became of an answer sent from a card. -->
+  <string name="cover_note_busy">The agent is busy. Try again when it is free.</string>
+  <string name="cover_note_unreachable">Your server could not be reached.</string>
+  <string name="cover_note_failed">Your server did not take it.</string>
+
+  <!-- Voice reply, opened from a card after you unlock your phone. -->
+  <string name="cover_voice_title">Reply to %1$s</string>
+  <string name="cover_voice_hint">Tap the mic and speak. Nothing is sent until you tap Send.</string>
+  <string name="cover_voice_unavailable">This phone cannot recognise speech on the device, so voice reply is off.</string>
+  <string name="cover_voice_listening">Listening</string>
+  <string name="cover_voice_send">Send</string>
+  <string name="cover_voice_cancel">Cancel</string>
+  <string name="cover_voice_sending">Sending</string>
+</resources>

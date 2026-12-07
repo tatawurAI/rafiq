@@ -37,7 +37,7 @@ object DeviceCodeDetector {
 
     /**
      * The sign-in in a capture of a Claude Code pane while a shell command runs, or null when there is none.
-     * Only the lines below the newest `Bash(...)` step are read, so earlier conversation on the screen, which
+     * Only the lines below the newest shell step, `Bash(...)` or `PowerShell(...)`, are read, so earlier conversation on the screen, which
      * may quote a sign-in, never counts.
      */
     fun detectInPane(capture: String): DeviceCodeSighting? {
@@ -286,7 +286,7 @@ object DeviceCodeDetector {
     private val GITHUB_HOST = Regex("""(?i)\bgithub\.com\b""")
     private val VISIT =
         Regex("""(?i)\b(visit|open|go to|navigate to|browser|sign in at|log in at)\b""")
-    private val COMMAND_STEP = Regex("""\bBash\(""")
+    private val COMMAND_STEP = Regex("""\b(?:Bash|PowerShell)\(""")
 
     private val CSI = Regex("""\u001B\[[0-?]*[ -/]*[@-~]""")
     private val OSC = Regex("""\u001B\][^\u0007\u001B]*(?:\u0007|\u001B\\)""")

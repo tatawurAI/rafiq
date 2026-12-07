@@ -81,6 +81,7 @@ class ClaudeReader(
             registry,
             present,
             homeDir,
+            io,
         )
 
     override suspend fun onEvent(envelope: HookEnvelope) {

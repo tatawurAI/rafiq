@@ -4,6 +4,7 @@ import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.ContentBlock
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
+import ai.tatawur.rafiq.protocol.ToolCallKind
 import ai.tatawur.rafiq.protocol.ToolCallStatus
 import ai.tatawur.rafiq.protocol.TurnPhase
 import kotlinx.serialization.json.JsonArray
@@ -160,6 +161,13 @@ internal class PaneConversation(
         turnTexts += normalize(text)
         out(agentMessage(id, text, isStreaming = false))
     }
+
+    /** The newest shell command still running, by its tool use id, or null when none is. */
+    fun runningCommand(): String? =
+        openTools.entries.lastOrNull { toolKind(it.value.name) == ToolCallKind.COMMAND }?.key
+
+    /** Whether the step [toolUseId] is still running. */
+    fun isRunning(toolUseId: String): Boolean = toolUseId in openTools
 
     /** A step started. Its card is held until [flush] lets it out. */
     fun onPreTool(

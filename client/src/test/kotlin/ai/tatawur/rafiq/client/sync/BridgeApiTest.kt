@@ -2,6 +2,9 @@ package ai.tatawur.rafiq.client.sync
 
 import ai.tatawur.rafiq.client.CommandResult
 import ai.tatawur.rafiq.client.ConnectionState
+import ai.tatawur.rafiq.protocol.FileChangeKind
+import ai.tatawur.rafiq.protocol.api.DiffScope
+import ai.tatawur.rafiq.protocol.api.FileErrorCodes
 import kotlinx.coroutines.test.runTest
 import java.io.IOException
 import kotlin.random.Random
@@ -72,6 +75,61 @@ class BridgeApiTest {
             assertEquals(
                 "https://bridge.example.ts.net/terminal/history?session=tmux-weather-app&window=2&lines=5000",
                 requests[2].url,
+            )
+        }
+
+    @Test
+    fun the_file_routes_encode_paths_and_cursors_as_query_values() =
+        runTest {
+            val requests = mutableListOf<HttpRequest>()
+            val api =
+                BridgeApi({ request -> HttpResponse(200, """{"path":""}""").also { requests += request } }) {
+                    BridgeCredentials("https://bridge.example.ts.net", "test-token")
+                }
+
+            api.files("tmux-weather-app")
+            api.files("tmux-weather-app", "src/main app", after = "b&c.kt")
+            api.fileContent("tmux-weather-app", "docs/read me#1.md")
+            api.gitDiff("tmux-weather-app")
+            api.gitDiff("tmux-weather-app", DiffScope.STAGED, path = "src/a+b.kt")
+
+            val base = "https://bridge.example.ts.net"
+            assertEquals(
+                listOf(
+                    "$base/files?session=tmux-weather-app&path=",
+                    "$base/files?session=tmux-weather-app&path=src%2Fmain%20app&after=b%26c.kt",
+                    "$base/files/content?session=tmux-weather-app&path=docs%2Fread%20me%231.md",
+                    "$base/git/diff?session=tmux-weather-app&scope=head",
+                    "$base/git/diff?session=tmux-weather-app&scope=staged&path=src%2Fa%2Bb.kt",
+                ),
+                requests.map { it.url },
+            )
+            assertEquals(List(5) { HttpMethod.GET }, requests.map { it.method })
+        }
+
+    @Test
+    fun a_diff_answer_decodes_with_its_files_and_a_refusal_keeps_its_code() =
+        runTest {
+            val body =
+                """{"scope":"head","files":[{"path":"b.kt","old_path":"a.kt","change":"renamed",""" +
+                    """"additions":1,"deletions":0},{"path":".env","change":"modified","withheld":true}],""" +
+                    """"patch":"diff --git a/b.kt b/b.kt\n","untracked":["notes.md"]}"""
+            val ok =
+                BridgeApi({ HttpResponse(200, body) }) { BridgeCredentials("https://bridge.example.ts.net", "t") }
+            val diff = (ok.gitDiff("tmux-weather-app") as CommandResult.Ok).value
+            assertEquals(DiffScope.HEAD, diff.scope)
+            assertEquals(FileChangeKind.RENAMED, diff.files[0].change)
+            assertEquals("a.kt", diff.files[0].oldPath)
+            assertEquals(true, diff.files[1].withheld)
+            assertEquals(listOf("notes.md"), diff.untracked)
+
+            val refused =
+                BridgeApi({ HttpResponse(409, error(FileErrorCodes.NOT_A_REPO)) }) {
+                    BridgeCredentials("https://bridge.example.ts.net", "t")
+                }
+            assertEquals(
+                CommandResult.Failed(FileErrorCodes.NOT_A_REPO, "Not now."),
+                refused.gitDiff("tmux-weather-app"),
             )
         }
 

@@ -6,6 +6,10 @@ import ai.tatawur.rafiq.protocol.api.AgentInfo
 import ai.tatawur.rafiq.protocol.api.ApiError
 import ai.tatawur.rafiq.protocol.api.ApprovalAnswer
 import ai.tatawur.rafiq.protocol.api.CreateSessionRequest
+import ai.tatawur.rafiq.protocol.api.DiffScope
+import ai.tatawur.rafiq.protocol.api.FileContent
+import ai.tatawur.rafiq.protocol.api.FileListing
+import ai.tatawur.rafiq.protocol.api.GitDiff
 import ai.tatawur.rafiq.protocol.api.HookSetupPreview
 import ai.tatawur.rafiq.protocol.api.HookSetupRequest
 import ai.tatawur.rafiq.protocol.api.ProjectFolderListing
@@ -75,6 +79,55 @@ class BridgeApi(
     /** `GET /projects/folders`: the folders directly inside [path], which must be under a root. */
     suspend fun projectFolders(path: String): CommandResult<ProjectFolderListing> =
         call(HttpMethod.GET, "/projects/folders?path=${segment(path)}", null, ProjectFolderListing.serializer())
+
+    /**
+     * `GET /files`: one page of the entries in the folder at [path] of the session's project, relative to the project
+     * folder. An empty [path] is the project folder. Pass the last page's `next_cursor` as [after] for the next.
+     */
+    suspend fun files(
+        sessionId: String,
+        path: String = "",
+        after: String? = null,
+    ): CommandResult<FileListing> {
+        val afterParam = after?.let { "&after=${segment(it)}" }.orEmpty()
+        return call(
+            HttpMethod.GET,
+            "/files?session=${segment(sessionId)}&path=${segment(path)}$afterParam",
+            null,
+            FileListing.serializer(),
+        )
+    }
+
+    /** `GET /files/content`: the file at [path] of the session's project, relative to the project folder. */
+    suspend fun fileContent(
+        sessionId: String,
+        path: String,
+    ): CommandResult<FileContent> =
+        call(
+            HttpMethod.GET,
+            "/files/content?session=${segment(sessionId)}&path=${segment(path)}",
+            null,
+            FileContent.serializer(),
+        )
+
+    /**
+     * `GET /git/diff`: what changed in the session's project in [scope]. With [path], relative to the project folder,
+     * the patch is for that one file only. A folder outside git fails with
+     * [ai.tatawur.rafiq.protocol.api.FileErrorCodes.NOT_A_REPO].
+     */
+    suspend fun gitDiff(
+        sessionId: String,
+        scope: DiffScope = DiffScope.HEAD,
+        path: String? = null,
+    ): CommandResult<GitDiff> {
+        val pathParam = path?.let { "&path=${segment(it)}" }.orEmpty()
+        return call(
+            HttpMethod.GET,
+            "/git/diff?session=${segment(sessionId)}&scope=${scope.wireName}$pathParam",
+            null,
+            GitDiff.serializer(),
+        )
+    }
 
     /** `PUT /devices/me/push`: send this phone's pushes to [registration]. */
     suspend fun registerPush(registration: PushRegistration): CommandResult<Unit> =

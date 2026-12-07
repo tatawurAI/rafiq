@@ -28,8 +28,8 @@ sealed interface ListenerSnapshot {
 /** Lists the machine's TCP listeners with their owners. Blocks the caller. */
 fun interface ListenerSource {
     /**
-     * Lists the listeners. [tree] is the session's processes: a source that has to look up owners one process at a
-     * time looks only at these, and reports every other listener with an unknown owner.
+     * Lists the listeners. [tree] is the processes whose sockets matter: a source that has to look up owners one
+     * process at a time looks only at these, and reports every other listener with an unknown owner.
      */
     fun list(tree: Set<Long>): ListenerSnapshot
 
@@ -148,8 +148,9 @@ internal class LinuxListeners(
 
 /**
  * Listeners from `/proc/net/tcp` and `/proc/net/tcp6`. The kernel lists sockets by inode, so owners come from the
- * `fd` links of the session's own processes only. A listener no process of the session holds has an unknown owner,
- * which makes its port someone else's.
+ * `fd` links of the processes asked about only, and a process the bridge may not look into holds nothing it can see.
+ * A socket held by several processes gives one [Listener] per holder, as `ss` does. A listener no process asked
+ * about holds has an unknown owner, which makes its port someone else's.
  *
  * @param root the proc file system, a folder of fixtures in tests.
  * @param order the byte order of the kernel's address words, which is the machine's own.
@@ -176,11 +177,14 @@ internal class ProcListeners(
     ): List<Listener> {
         val sockets =
             ListenerParsers.procNetTcp(v4, v6 = false, order) + ListenerParsers.procNetTcp(v6, v6 = true, order)
-        val owners = HashMap<Long, Long>()
+        val holders = HashMap<Long, MutableList<Long>>()
         for (pid in tree.sorted()) {
-            for (inode in socketInodes(pid)) owners.putIfAbsent(inode, pid)
+            for (inode in socketInodes(pid).distinct()) holders.getOrPut(inode) { mutableListOf() } += pid
         }
-        return sockets.map { Listener(it.port, owners[it.inode], it.binding) }
+        return sockets.flatMap { socket ->
+            holders[socket.inode]?.map { Listener(socket.port, it, socket.binding) }
+                ?: listOf(Listener(socket.port, null, socket.binding))
+        }
     }
 
     private fun socketInodes(pid: Long): List<Long> =

@@ -1,9 +1,11 @@
 package ai.tatawur.rafiq.bridge.preview
 
 import ai.tatawur.rafiq.bridge.net.FakeSessionPorts
+import ai.tatawur.rafiq.bridge.net.SessionRoots
 import ai.tatawur.rafiq.protocol.EventPayload
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -172,6 +174,26 @@ class PreviewWatcherTest {
         assertTrue(label.endsWith(" on port 5173"), label)
         assertEquals("process on port 80", PreviewWatcher.label("\u0007‏", 80))
     }
+
+    @Test
+    fun live_sessions_are_those_with_roots_read_from_the_shared_recent_answer() =
+        runTest {
+            val asked = mutableListOf<String>()
+            val roots =
+                object : SessionRoots {
+                    override suspend fun of(sessionId: String): Set<Long> = error("a poll must not take a fresh look")
+
+                    override suspend fun recent(sessionId: String): Set<Long> {
+                        asked += sessionId
+                        return if (sessionId == "ses_a") setOf(500L) else emptySet()
+                    }
+                }
+
+            val live = Previews.liveSessions({ listOf("ses_a", "ses_b") }, roots).first()
+
+            assertEquals(setOf("ses_a"), live)
+            assertEquals(listOf("ses_a", "ses_b"), asked)
+        }
 
     /** Records which previews were opened and closed. */
     private class RecordingListeners : SlotListeners {

@@ -131,7 +131,8 @@ class Previews(
 
         /**
          * The sessions that have a live process right now, looked at every [every]: those of [sessionIds] whose
-         * [roots] are not empty. A session without one is not watched, so no tool runs for it.
+         * [roots] are not empty. A session without one is not watched, so no tool runs for it. It asks
+         * [SessionRoots.recent], so the watch of a session that follows reuses the same answer.
          */
         fun liveSessions(
             sessionIds: suspend () -> List<String>,
@@ -140,7 +141,7 @@ class Previews(
         ): Flow<Set<String>> =
             flow {
                 while (true) {
-                    emit(sessionIds().filter { roots.of(it).isNotEmpty() }.toSet())
+                    emit(sessionIds().filter { roots.recent(it).isNotEmpty() }.toSet())
                     delay(every)
                 }
             }.distinctUntilChanged()

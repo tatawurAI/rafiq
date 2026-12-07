@@ -93,4 +93,10 @@ sealed interface PortCheck {
 fun interface SessionRoots {
     /** The root pids of [sessionId] right now. */
     suspend fun of(sessionId: String): Set<Long>
+
+    /**
+     * The root pids of [sessionId] as of at most about a second ago, for polling: one answer may serve every session
+     * and every poller of that second. [of] by default.
+     */
+    suspend fun recent(sessionId: String): Set<Long> = of(sessionId)
 }

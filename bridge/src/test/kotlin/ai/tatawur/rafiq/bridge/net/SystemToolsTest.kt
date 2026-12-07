@@ -57,6 +57,26 @@ class SystemToolsTest {
     }
 
     @Test
+    fun proc_reports_every_holder_of_a_socket_so_one_outside_the_session_keeps_the_port_out(
+        @TempDir proc: Path,
+    ) {
+        writeProc(proc)
+        // The process outside the session holds the session's socket too, as after a fork.
+        Files.createSymbolicLink(proc.resolve("600/fd/6"), Path.of("socket:[41001]"))
+
+        val listed = ProcListeners(proc, ByteOrder.LITTLE_ENDIAN).list(setOf(520L, 600L)) as ListenerSnapshot.Listed
+
+        assertEquals(
+            listOf(Listener(5173, 520, Binding.LOOPBACK_V4), Listener(5173, 600, Binding.LOOPBACK_V4)),
+            listed.listeners.filter { it.port == 5173 },
+        )
+        assertEquals(
+            PortCheck.NotInSession,
+            Eligibility.check(5173, listed.listeners, setOf(520L), emptyMap(), emptySet()),
+        )
+    }
+
+    @Test
     fun an_ss_that_fails_also_falls_back_to_proc(
         @TempDir proc: Path,
     ) {

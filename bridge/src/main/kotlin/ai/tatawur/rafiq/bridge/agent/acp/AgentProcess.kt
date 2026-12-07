@@ -53,6 +53,9 @@ internal class AgentProcess private constructor(
 
     private val stdin = process.outputStream.bufferedWriter()
 
+    /** The process's pid while it runs. Null once it has exited, since the system may give the pid to another. */
+    val pid: Long? get() = process.takeIf { it.isAlive }?.pid()
+
     /** Reads one line, or returns null at the end of the stream. Keeps at most [maxLineChars] of it. */
     private fun readLine(reader: Reader): Line? {
         val text = StringBuilder()

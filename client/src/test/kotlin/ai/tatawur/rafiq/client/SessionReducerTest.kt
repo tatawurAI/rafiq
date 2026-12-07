@@ -216,6 +216,30 @@ class SessionReducerTest {
     }
 
     @Test
+    fun a_preview_stays_as_a_line_but_can_no_longer_be_opened_once_it_ends() {
+        val preview =
+            EventPayload.PreviewAvailable(
+                "pv_1",
+                "https://server.example.ts.net:8443/",
+                "vite on port 5173",
+                5173,
+            )
+        val other =
+            EventPayload.PreviewAvailable(
+                "pv_2",
+                "https://server.example.ts.net:8444/",
+                "node on port 3000",
+                3000,
+            )
+
+        val ended = fold(opening + preview + other + EventPayload.PreviewEnded("pv_1"))
+
+        val notices = ended.timelines.getValue("main").filterIsInstance<TimelineItem.Notice>()
+        assertEquals(listOf("preview:pv_1", "preview:pv_2"), notices.map { it.key })
+        assertEquals(listOf(null, "https://server.example.ts.net:8444/"), notices.map { it.url })
+    }
+
+    @Test
     fun replaying_events_already_applied_changes_nothing() {
         val events =
             events(

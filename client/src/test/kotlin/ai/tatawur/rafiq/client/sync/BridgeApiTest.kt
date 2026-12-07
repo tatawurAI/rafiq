@@ -3,8 +3,12 @@ package ai.tatawur.rafiq.client.sync
 import ai.tatawur.rafiq.client.CommandResult
 import ai.tatawur.rafiq.client.ConnectionState
 import ai.tatawur.rafiq.protocol.FileChangeKind
+import ai.tatawur.rafiq.protocol.api.AuthCallbackResponse
+import ai.tatawur.rafiq.protocol.api.AuthRelayErrorCodes
 import ai.tatawur.rafiq.protocol.api.DiffScope
 import ai.tatawur.rafiq.protocol.api.FileErrorCodes
+import ai.tatawur.rafiq.protocol.api.PreviewErrorCodes
+import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
 import kotlinx.coroutines.test.runTest
 import java.io.IOException
 import kotlin.random.Random
@@ -131,6 +135,73 @@ class BridgeApiTest {
                 CommandResult.Failed(FileErrorCodes.NOT_A_REPO, "Not now."),
                 refused.gitDiff("tmux-weather-app"),
             )
+        }
+
+    @Test
+    fun a_sign_in_callback_posts_the_redirect_and_reads_back_only_the_status() =
+        runTest {
+            val requests = mutableListOf<HttpRequest>()
+            val api =
+                BridgeApi({ request ->
+                    requests += request
+                    HttpResponse(200, """{"delivered":true,"upstream_status":302}""")
+                }) { BridgeCredentials("https://bridge.example.ts.net", "test-token") }
+
+            val result = api.postAuthCallback("au/1", "http://localhost:53682/callback?code=placeholder&state=s1")
+
+            assertEquals(CommandResult.Ok(AuthCallbackResponse(delivered = true, upstreamStatus = 302)), result)
+            assertEquals(HttpMethod.POST, requests.single().method)
+            assertEquals("https://bridge.example.ts.net/auth/au%2F1/callback", requests.single().url)
+            assertEquals(
+                """{"url":"http://localhost:53682/callback?code=placeholder&state=s1"}""",
+                requests.single().jsonBody,
+            )
+        }
+
+    @Test
+    fun sign_in_and_preview_refusals_keep_the_code_the_screen_branches_on() =
+        runTest {
+            fun api(transport: HttpTransport) =
+                BridgeApi(transport) { BridgeCredentials("https://bridge.example.ts.net", "test-token") }
+
+            assertEquals(
+                CommandResult.Failed(AuthRelayErrorCodes.AUTH_ALREADY_USED, "Not now."),
+                api(answer(409, error(AuthRelayErrorCodes.AUTH_ALREADY_USED))).postAuthCallback("au_1", "http://x"),
+            )
+            assertEquals(
+                CommandResult.Failed(AuthRelayErrorCodes.AUTH_EXPIRED, "Not now."),
+                api(answer(410, error(AuthRelayErrorCodes.AUTH_EXPIRED))).postAuthCallback("au_1", "http://x"),
+            )
+            assertEquals(
+                CommandResult.NotFound,
+                api(answer(404, error(AuthRelayErrorCodes.UNKNOWN_AUTH))).postAuthCallback("au_1", "http://x"),
+            )
+            assertEquals(
+                CommandResult.Failed(PreviewErrorCodes.PREVIEW_ENDED, "Not now."),
+                api(answer(410, error(PreviewErrorCodes.PREVIEW_ENDED))).openPreview("pv_1"),
+            )
+        }
+
+    @Test
+    fun opening_a_preview_posts_to_its_route_and_returns_the_ticket_address() =
+        runTest {
+            val requests = mutableListOf<HttpRequest>()
+            val body = """{"url":"https://server.example.ts.net:8443/__rafiq/enter?ticket=t","expires_at_ms":60000}"""
+            val api =
+                BridgeApi({ request -> HttpResponse(200, body).also { requests += request } }) {
+                    BridgeCredentials("https://bridge.example.ts.net", "test-token")
+                }
+
+            val result = api.openPreview("pv_1")
+
+            assertEquals(
+                CommandResult.Ok(
+                    PreviewOpenResponse("https://server.example.ts.net:8443/__rafiq/enter?ticket=t", 60_000),
+                ),
+                result,
+            )
+            assertEquals(HttpMethod.POST, requests.single().method)
+            assertEquals("https://bridge.example.ts.net/previews/pv_1/open", requests.single().url)
         }
 
     private fun answer(

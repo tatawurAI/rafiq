@@ -83,11 +83,31 @@ private fun SessionScreenState.apply(event: Event): SessionScreenState =
         is EventPayload.TurnProgress -> trackProgress(payload)
         is EventPayload.PromptDelivery -> copy(deliveries = deliveries + (payload.clientId to payload))
         is EventPayload.ChatIncomplete -> putChatIncomplete(payload, event.seq)
-        is EventPayload.AuthResolved -> removeNotice("auth:${payload.id}")
+        is EventPayload.AuthResolved, is EventPayload.PreviewEnded -> settleNotice(payload)
         else -> putNotice(noticeFor(payload, event.seq))
     }
 
-/** Takes a notice off whichever timeline holds it. A sign-in that is over leaves nothing to act on. */
+/**
+ * An event that ends what an earlier notice offered. A sign-in that is over leaves nothing to act on, so its card
+ * goes. A preview that ended stays in the history as a line that no longer opens anything.
+ */
+private fun SessionScreenState.settleNotice(payload: EventPayload): SessionScreenState =
+    when (payload) {
+        is EventPayload.AuthResolved -> removeNotice("auth:${payload.id}")
+        is EventPayload.PreviewEnded -> closeNotice("preview:${payload.id}")
+        else -> this
+    }
+
+/** Keeps a notice where it is but takes away what tapping it opened. */
+private fun SessionScreenState.closeNotice(key: String): SessionScreenState =
+    copy(
+        timelines =
+            timelines.mapValues { (_, items) ->
+                items.map { if (it is TimelineItem.Notice && it.key == key) it.copy(url = null) else it }
+            },
+    )
+
+/** Takes a notice off whichever timeline holds it. */
 private fun SessionScreenState.removeNotice(key: String): SessionScreenState =
     copy(
         timelines =

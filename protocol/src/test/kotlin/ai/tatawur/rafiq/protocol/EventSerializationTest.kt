@@ -67,6 +67,41 @@ class EventSerializationTest {
         assertEquals(EventPayload.AuthResolved("au-1", AuthOutcome.UNKNOWN), newer.payload)
     }
 
+    @Test
+    fun a_redirect_sign_in_carries_its_callback_port_and_a_preview_end_has_the_documented_wire_shape() {
+        val required =
+            EventPayload.AuthRequired(
+                id = "au-2",
+                provider = "example-provider",
+                kind = AuthKind.REDIRECT,
+                url = "https://login.example.com/authorize",
+                expiresAtMs = 1_767_226_200_000,
+                callbackPort = 53682,
+            )
+
+        assertEquals(
+            """{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"auth_required","id":"au-2",""" +
+                """"provider":"example-provider","kind":"redirect","url":"https://login.example.com/authorize",""" +
+                """"expires_at_ms":1767226200000,"callback_port":53682}}""",
+            encode(event(required)),
+        )
+        assertEquals(
+            """{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"preview_ended","id":"p-1"}}""",
+            encode(event(EventPayload.PreviewEnded(id = "p-1"))),
+        )
+    }
+
+    @Test
+    fun a_sign_in_from_an_older_bridge_has_no_callback_port() {
+        val older =
+            decode(
+                """{"session_id":"s-1","seq":8,"ts_ms":0,"payload":{"type":"auth_required","id":"au-1",""" +
+                    """"provider":"GitHub","kind":"redirect","url":"https://github.com/login"}}""",
+            )
+
+        assertEquals(null, (older.payload as EventPayload.AuthRequired).callbackPort)
+    }
+
     private val session =
         Session(
             id = "s-1",
@@ -140,6 +175,7 @@ class EventSerializationTest {
                 label = "docs-site",
                 port = 3000,
             ),
+            EventPayload.PreviewEnded(id = "p-1"),
             EventPayload.FileChanged(
                 path = "src/forecast.kt",
                 changeType = FileChangeKind.MODIFIED,

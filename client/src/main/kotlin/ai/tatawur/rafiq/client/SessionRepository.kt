@@ -1,7 +1,9 @@
 package ai.tatawur.rafiq.client
 
 import ai.tatawur.rafiq.protocol.Session
+import ai.tatawur.rafiq.protocol.api.AuthCallbackResponse
 import ai.tatawur.rafiq.protocol.api.HookSetupPreview
+import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
 import ai.tatawur.rafiq.protocol.api.ProjectFolderListing
 import ai.tatawur.rafiq.protocol.api.ProjectsOverview
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
@@ -111,6 +113,22 @@ interface SessionRepository {
         approvalId: String,
         optionId: String,
     ): CommandResult<Unit>
+
+    /**
+     * Hands the final localhost redirect [url] of sign-in [authId] to your server, which sends it once to the tool
+     * waiting there. The answer carries only the tool's HTTP status. The card goes away when `auth_resolved`
+     * arrives. A repository with no bridge behind it, such as a sample, answers [CommandResult.NotFound].
+     */
+    suspend fun postAuthCallback(
+        authId: String,
+        url: String,
+    ): CommandResult<AuthCallbackResponse> = CommandResult.NotFound
+
+    /**
+     * A one-time address for preview [previewId], to load in the preview browser right away. The preview's own URL
+     * does not work without it. A repository with no bridge behind it answers [CommandResult.NotFound].
+     */
+    suspend fun openPreview(previewId: String): CommandResult<PreviewOpenResponse> = CommandResult.NotFound
 }
 
 /** The state of the app's link to the paired bridge. */

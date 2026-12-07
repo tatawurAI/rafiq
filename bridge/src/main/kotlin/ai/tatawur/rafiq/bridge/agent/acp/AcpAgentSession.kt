@@ -71,6 +71,8 @@ internal class AcpAgentSession(
 ) : AgentSession {
     private val approvals = ApprovalDesk()
 
+    override val processId: Long? get() = process.pid
+
     /** The session's permission modes. The adapter feeds it the agent's answer when the root session opens. */
     val acpModes = AcpModes()
     private val actor = SessionActor(mapper, approvals, newId, scope.scheduler(), modes = acpModes)

@@ -3,6 +3,9 @@ package ai.tatawur.rafiq.sessions
 import ai.tatawur.rafiq.R
 import ai.tatawur.rafiq.client.NoticeKind
 import ai.tatawur.rafiq.client.TimelineItem
+import ai.tatawur.rafiq.files.LocalProjectLinks
+import ai.tatawur.rafiq.files.editTarget
+import ai.tatawur.rafiq.files.nameOf
 import ai.tatawur.rafiq.protocol.ContentBlock
 import ai.tatawur.rafiq.protocol.MessageRole
 import ai.tatawur.rafiq.protocol.ToolCallKind
@@ -33,8 +36,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -113,6 +118,7 @@ fun ToolCard(
             ToolCardHeader(tool, expanded, onToggle)
             if (expanded) {
                 HorizontalDivider(color = colors.border, thickness = spacing.hairline)
+                ShowChangeLink(tool)
                 Text(
                     text = tool.output ?: stringResource(R.string.tool_no_output),
                     modifier = Modifier.padding(horizontal = spacing.smallMedium, vertical = spacing.small),
@@ -139,6 +145,25 @@ fun ToolCard(
                 }
             }
         }
+    }
+}
+
+/** On an edit card, opens the change to the file it names. Shows nothing when the card names no file. */
+@Composable
+private fun ShowChangeLink(tool: TimelineItem.Tool) {
+    val links = LocalProjectLinks.current ?: return
+    val path = remember(tool.kind, tool.inputSummary) { editTarget(tool.kind, tool.inputSummary) } ?: return
+    TextButton(
+        onClick = { links.openChange(path) },
+        modifier = Modifier.heightIn(min = RafiqTheme.spacing.minTouchTarget),
+    ) {
+        Text(
+            text = stringResource(R.string.tool_show_change, nameOf(path)),
+            style = MaterialTheme.typography.labelLarge,
+            color = RafiqTheme.colors.accent,
+            maxLines = 1,
+            overflow = TextOverflow.MiddleEllipsis,
+        )
     }
 }
 

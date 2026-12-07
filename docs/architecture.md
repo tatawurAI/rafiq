@@ -11,7 +11,7 @@ Rafiq is pre-alpha. Part of what follows is design, not code.
 | `:protocol` | The event types, with their serialisation and the unknown-type fallback, the request and response bodies of the bridge's routes, and the messages of the terminal socket |
 | `:client` | The repository interfaces and screen-state types the app's screens use, the reducer that folds events into screen state, and the sync loop that resumes each session's socket from the last cached `seq` |
 | Bridge | The SQLite event log, the session manager, the ACP adapter, `WS /events` with replay, the session, summary and agent routes, a flag-gated dev page, and per-device tokens with revocation, and host and origin checks. It binds to `127.0.0.1` by default. Behind a gate that is off by default, it also lists allowed tmux sessions and mirrors one to the phone over `WS /terminal`. |
-| Android app | Pairing with your server address and a one-time code (the device token it receives is encrypted with a Keystore key), an offline event cache in Room, the session list, the session view with thread tabs, tool cards and approvals, and a composer with quick replies and on-device voice input. Half-folded, the session view and the list split at the hinge. |
+| Android app | Pairing with your server address and a one-time code (the device token it receives is encrypted with a Keystore key), an offline event cache in Room, the session list, the session view with thread tabs, tool cards and approvals, and a composer with quick replies and on-device voice input. On a half-folded phone, the session list, the session view and Terminal split at the hinge (Flex Mode). A Glance widget on the cover screen shows your sessions as cards, and unfolding the phone can open the session it showed. |
 
 Everything else on this page, including the file and git routes, per-device tokens, the auth relay and push, is planned. Milestones are tracked on the [GitHub milestones page](https://github.com/tatawurAI/rafiq/milestones).
 
@@ -142,11 +142,11 @@ The health, session, summary, agent, thread, prompt, cancel, approval, event, fi
 - A path that leaves the folder, by `..`, `%2e%2e` or a symlink, is 403 `outside_project`.
 - `.git` is never listed, and a path in it, also through a symlink, is 403 `git_internals`. It holds config with remote URLs, and hooks, and is noise in a file browser.
 - A symlink that leads out of the folder, or nowhere, is listed with the kind `other` and `link` true, and cannot be opened.
-- A tmux session's folder is its pane's working folder, so it can be anything. The bridge refuses, with 409 `no_project_folder`, a folder that is gone, the file system root, your home folder or any folder above it, a folder inside `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config`, `~/.kube`, `~/.docker` or `~/.local/share`, and a folder inside or holding the bridge's data folder. With `RAFIQ_PROJECT_ROOTS` set, the folder must also be inside one of the roots. The message names no path. Error messages never carry a path on your server: details go to the bridge's log.
+- A tmux session's folder is its pane's working folder, so it can be anything. The bridge refuses, with 409 `no_project_folder`, a folder that is gone, the file system root, your home folder or any folder above it, a folder inside `~/.ssh`, `.aws`, `.azure`, `.gnupg`, `.password-store`, `.config`, `.kube`, `.docker`, `.local/share`, `.claude`, `.npm`, `.terraform.d`, `.gh` or `~/Library`, and a folder inside or holding the bridge's data folder. With `RAFIQ_PROJECT_ROOTS` set, the folder must also be inside one of the roots. Without it, the folder must stay out of `/etc`, `/usr`, `/bin`, `/sbin`, `/var`, `/private`, `/System`, `/Library`, `/opt`, `/proc`, `/sys`, `/dev`, `/boot`, `/root`, `/run`, `/lib`, `/lib64`, `/cores` and `/Applications`, unless it is inside your own home, and out of the home folders of other users, the folders next to yours. A home folder that is `/`, a system folder or a folder above one is no home for this rule: without `RAFIQ_PROJECT_ROOTS`, every folder is then refused, and the bridge logs once at start-up that file access needs the setting. The message names no path. Error messages never carry a path on your server: details go to the bridge's log.
 
 **Files named like secrets.** `.env`, `.env.*`, `.netrc`, `.npmrc`, `.pgpass`, `.pypirc`, `.git-credentials`, `.htpasswd`, `credentials`, `credentials.json`, private SSH keys such as `id_ed25519`, `keystore.properties`, `local.properties`, and names ending in `.pem`, `.key`, `.p12`, `.pfx`, `.jks`, `.keystore` or `.kdbx` are listed with `withheld` true. Their contents are never sent: reading one, or a symlink to one, is 403 `file_withheld`, and the patch leaves them out. Names are matched without case. This keeps a secret off your phone by accident. It is not a boundary, because the agent can read these files anyway.
 
-**Limits.** A listing page holds at most 500 entries, and a folder is read up to its first 20,000 entries, after which the listing says `truncated`. A file sends at most 1 MiB, cut at the end of a line, with `truncated` and the whole `size_bytes`. A file with a zero byte in its first 8,000 bytes is `binary` and sends no text. Only regular files are read, so a pipe or a device is 400 `not_a_file`. Once the file is open, the bridge checks again that it is the same file it checked, at the same real path inside the project, so a file or folder swapped for another after the checks is 404. A read runs on one of four threads of its own and gets 5 seconds, so a pipe swapped in after the checks gets 409 `read_timed_out` instead of holding the request.
+**Limits.** A listing page holds at most 500 entries, and a folder is read up to its first 20,000 entries, after which the listing says `truncated`. A file sends at most 1 MiB, cut at the end of a line, with `truncated` and the whole `size_bytes`. A file with a zero byte in its first 8,000 bytes is `binary` and sends no text. Only regular files are read, so a pipe or a device is 400 `not_a_file`. Once the file is open, the bridge checks again that it is the same file it checked, at the same real path inside the project, so a file or folder swapped for another after the checks is 404. A read runs on one of eight threads of its own and gets 5 seconds, so a pipe swapped in after the checks gets 409 `read_timed_out` instead of holding the request. When all eight are taken, a new read gets `read_timed_out` at once, and the bridge logs a warning at most once a minute.
 
 **Diffs.** `scope` is `head` (the default: everything since the last commit, staged or not), `staged` (`git diff --cached`) or `unstaged` (the working tree against the index). A repository with no commit yet is compared with the empty tree. The answer lists every changed file with how it changed and its line counts, at most 1,000, and holds the patch, at most 1 MiB, cut at the end of a line and marked `truncated`. With `path`, the patch is for that one file. Untracked files that git does not ignore are listed by name, except for `staged`. Paths are relative to the project folder, and a project folder inside a larger repository sees only its own changes. A folder outside git is 409 `not_a_git_repo`. A git call that takes over 10 seconds is killed, and the answer is 409 `git_failed`.
 
@@ -154,12 +154,12 @@ The health, session, summary, agent, thread, prompt, cancel, approval, event, fi
 
 - its working tree is the project folder or a folder above it, so a project folder inside a larger repository still works,
 - its git folder is the `.git` folder at the top of that tree, and that `.git` is not a symlink,
-- or, for a linked worktree from `git worktree add`, the `.git` file points into the main repository's `worktrees` folder and that entry points back at this `.git` file, as git writes it,
+- or, for a linked worktree from `git worktree add`, the `.git` file points into the main repository's `worktrees` folder, that entry points back at this `.git` file, as git writes it, and both the main repository's folder and its git folder, which is the whole repository when it is bare, pass the same rules as a session's folder above. The link back alone proves nothing, because whoever can write in the project may be able to write it too. So a forged link can still lead git into another repository, but only one the folder rules would let your phone open as a session anyway,
 - and the repository borrows no objects through `objects/info/alternates`.
 
 The bridge does not set `GIT_CEILING_DIRECTORIES`, because a folder inside a larger repository has to find it. These checks take the place of a ceiling. It also refuses config that sets `core.worktree`, and an `include` or `includeIf` in the repository's own config. One in your global config is yours and is allowed.
 
-**git never runs a command from the repository.** git runs as a plain process with fixed arguments and no shell, as `git -C <folder>`, from the absolute path of the first `git` in `PATH` when the bridge starts. Empty and relative `PATH` entries are skipped. The bridge lists every config key with `git config --list --name-only` and gives git overrides through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`, which win over every config file and keep a key whole, so a driver named `a=b` is still matched. They empty the clean, smudge and process command of every filter driver, and the command and textconv of every diff driver, and set `core.fsmonitor=false`, `core.hooksPath=/dev/null`, an empty `core.sshCommand` and an empty `diff.external`. Every diff also passes `--no-ext-diff --no-textconv`. One consequence: a Git LFS file you changed shows as a binary change. Submodules are ignored, because git would read their own config. Colour and pagers are off. git gets no `GIT_` or `RAFIQ_` variable from the bridge, and takes no optional locks, so looking never writes the index. Files named like secrets are left out of every patch, also when `path` names a folder that holds one.
+**git never runs a command from the repository.** git runs as a plain process with fixed arguments and no shell, as `git -C <folder>`, from the absolute path of the first `git` in `PATH` when the bridge starts. Empty and relative `PATH` entries are skipped. At start-up the bridge also checks that git is 2.31 or newer, and that with its overrides set, `git config --get core.fsmonitor` prints `false`. An older git would ignore the overrides without a word. If either check fails, the bridge logs why, and every diff gets 409 `not_a_git_repo`. Files still list and open. The bridge lists every config key with `git config --list --name-only` and gives git overrides through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`, which win over every config file and keep a key whole, so a driver named `a=b` is still matched. They empty the clean, smudge and process command of every filter driver, and the command and textconv of every diff driver, and set `core.fsmonitor=false`, `core.hooksPath=/dev/null`, an empty `core.sshCommand` and an empty `diff.external`. Every diff also passes `--no-ext-diff --no-textconv`. One consequence: a Git LFS file you changed shows as a binary change. Submodules are ignored, because git would read their own config. Colour and pagers are off. git gets no `GIT_` or `RAFIQ_` variable from the bridge, and takes no optional locks, so looking never writes the index. Files named like secrets are left out of every patch, also when `path` names a folder that holds one.
 
 #### GET /health
 
@@ -304,8 +304,9 @@ The app is native Kotlin and Jetpack Compose, installed directly (no Play Store)
 
 ### Screens
 
-- **Session list:** status badges, inline approve and deny.
-- **Session view:** thread tabs, chat with tool-call cards, and a composer with voice input and quick replies.
+- **Session list:** status badges, inline approve and deny, filter chips and New session.
+- **Session view:** thread tabs, chat with tool-call cards, a pinned approval, and a composer with voice input and quick replies.
+- **Terminal:** the pane of a tmux session and a key row (see [Terminal](#terminal)).
 - **File and diff viewer.**
 - **Preview browser.**
 - **Settings:** servers, agents, quick-reply macros and notification rules.
@@ -314,10 +315,39 @@ The app is native Kotlin and Jetpack Compose, installed directly (no Play Store)
 
 | Fold mode | Job | Design |
 |---|---|---|
-| Closed (cover screen) | Triage without opening | One card per session: status, last line, approve and deny, voice reply, quick replies. A cover-screen widget comes first. |
-| Open | Full work | Chat, session drawer and thread tab strip. |
-| Half-folded (Flex Mode) | Read on top, act below | Conversation on top. Composer, quick replies and thread switcher below. |
-| Unfold transition | Continuity | Unfolding opens the session or card from the cover screen, scrolled to the latest event. |
+| Closed (cover screen) | Triage without opening | A widget on the cover screen: one card per session, with status, last line, Deny, Approve and quick replies and voice for a session that is not waiting on you. |
+| Open | Full work | The usual single-column screens. |
+| Half-folded (Flex Mode) | Read on top, act below | The screen splits at the hinge, with an inert band over the crease. In a session, the conversation sits on top. The thread tabs, the pinned approval, quick replies and composer sit below. On a short bottom half the tabs, then the quick replies, give way before the approval shrinks. In the session list, the list sits on top, and the filter chips, the session that has waited longest and New session sit below. Terminal shows the pane on top and the key row and keyboard below. |
+| Unfold transition | Continuity | Unfolding opens the session the cover screen last showed, at its latest event, when the rules below allow it. |
+
+The app reads posture with Jetpack WindowManager. Only a fold that is half opened, horizontal and as wide as the window counts as Flex Mode (`flexHinge`). A flat, closed or vertical fold, or one that crosses only part of the window, keeps one column. The app handles the fold as a configuration change, so lists and timelines keep their place.
+
+In a split, the keyboard only pushes the bottom pane up. While it is up, the session's bottom pane drops the tabs, the quick replies and the pinned approval, and the conversation shrinks to fit.
+
+#### Cover-screen widget
+
+The widget is a Glance app widget. A Samsung `meta-data` entry offers it on the Galaxy Z Flip's Flex Window. Other phones ignore that entry.
+
+- **Cards.** One card per session, with the ones that need you first, then errors, then working sessions. It shows up to 6 cards and counts the rest.
+- **Locked.** While the phone is locked or its screen is off, the widget shows only what a lock-screen notification shows: "An agent needs you" or a plain prompt to unlock. No session name, line or command.
+- **Buttons.** Deny answers in place from the live approval and needs no unlock, as Deny from a notification does. Every other button asks Android to unlock first. Approve opens the same Approve screen as a notification, and nothing is answered until you choose there.
+- **Replies.** Quick replies are a fixed set, "Yes, go ahead" and "Run the tests", plus a voice reply that you confirm with Send. A card shows them only when no approval waits and the agent is not working.
+- **Rechecking the lock.** After the cards change, the widget checks the lock again 20 seconds later, then once a minute while the same cards show.
+
+[SECURITY.md](../SECURITY.md) describes the known limit of this check.
+
+#### Unfold continuity
+
+While the main screen is off, the widget records the session it shows. It stores a session id and a time, never text. It refreshes the time at most once a minute while the same card stays on top, and writes at once when the top card changes or you tap a card.
+
+When you unfold, Rafiq opens that session at its latest event if all of these hold:
+
+- The record is less than two and a half minutes old, and newer than when the app last left the main screen. The app keeps that time on disk, because Android often stops the process while the phone is closed.
+- No notification or card Open asked for a session. An explicit open wins.
+- You are on the session list or on that same session. It never opens over a draft, Settings, a new session or hook setup.
+- Over another session it opens the target only for a card you tapped within the same window, and Back returns to the session you were in.
+
+An approval on the card waits for your tap in the session. The unfold never answers it. Rafiq is the app you come back to only if it was on the main screen when you closed the phone.
 
 ### Visual design
 

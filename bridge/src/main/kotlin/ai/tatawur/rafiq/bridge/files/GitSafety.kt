@@ -19,15 +19,21 @@ internal object GitSafety {
      * its git folder is the `.git` folder at the top of that tree, and it borrows objects from nowhere. A `.git`
      * that is a symlink, or a `.git` file that sends git to another repository, is refused. A linked worktree
      * (`git worktree add`), whose `.git` file points into the main repository's `worktrees` folder, is allowed
-     * when that folder points back at this `.git` file, as git itself writes it.
+     * when that folder points back at this `.git` file, as git itself writes it, and when both the main
+     * repository's folder and its git folder, which is the whole repository when it is bare, pass
+     * [allowsMainRepository]. The back-link alone proves nothing: whoever can write in this folder may be able to
+     * write that link too. The main repository's folder is checked by the same rules as a session's
+     * folder, so a worktree can only lead git into a repository the phone could open anyway.
      *
      * @param topLevel, gitDir, commonDir what `git rev-parse` reported, as absolute paths.
+     * @param allowsMainRepository whether a folder, with symlinks followed, may be read as a project folder.
      */
     fun refusal(
         root: Path,
         topLevel: Path,
         gitDir: Path,
         commonDir: Path,
+        allowsMainRepository: (Path) -> Boolean,
     ): String? {
         val top = realPathOrNull(topLevel)
         val git = realPathOrNull(gitDir)
@@ -46,7 +52,7 @@ internal object GitSafety {
             }
 
             else -> {
-                dotGitRefusal(top.resolve(".git"), git, common)
+                dotGitRefusal(top.resolve(".git"), git, common, allowsMainRepository)
             }
         }
     }
@@ -56,6 +62,7 @@ internal object GitSafety {
         dotGit: Path,
         git: Path,
         common: Path,
+        allowsMainRepository: (Path) -> Boolean,
     ): String? =
         when {
             Files.isSymbolicLink(dotGit) -> {
@@ -67,8 +74,19 @@ internal object GitSafety {
             }
 
             Files.isRegularFile(dotGit, LinkOption.NOFOLLOW_LINKS) -> {
-                "the .git file points at a repository that does not list this folder as a worktree"
-                    .takeUnless { isLinkedWorktree(dotGit, git, common) }
+                when {
+                    !isLinkedWorktree(dotGit, git, common) -> {
+                        "the .git file points at a repository that does not list this folder as a worktree"
+                    }
+
+                    !allowsMainRepository(common) || common.parent?.let(allowsMainRepository) != true -> {
+                        "the worktree's main repository is in a folder the phone may not read"
+                    }
+
+                    else -> {
+                        null
+                    }
+                }
             }
 
             else -> {
@@ -76,7 +94,10 @@ internal object GitSafety {
             }
         }
 
-    /** True when [gitDir] is `<commonDir>/worktrees/<name>` and its `gitdir` file names [dotGit]. */
+    /**
+     * True when [gitDir] is `<commonDir>/worktrees/<name>` and its `gitdir` file names [dotGit]. A relative path
+     * there is relative to [gitDir], as git writes it with `worktree.useRelativePaths`.
+     */
     private fun isLinkedWorktree(
         dotGit: Path,
         gitDir: Path,
@@ -84,7 +105,7 @@ internal object GitSafety {
     ): Boolean {
         val back =
             try {
-                Path.of(Files.readString(gitDir.resolve("gitdir")).trim())
+                gitDir.resolve(Files.readString(gitDir.resolve("gitdir")).trim())
             } catch (_: IOException) {
                 null
             } catch (_: InvalidPathException) {

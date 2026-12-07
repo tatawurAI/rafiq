@@ -150,6 +150,19 @@ class AcpAgentAdapterTest {
             )
         }
 
+    // The pid is the root of the session's process tree for the sign-in relay and previews. A pid kept after the
+    // agent exited could be reused by a stranger's process.
+    @Test
+    fun the_session_names_its_agent_process_while_it_runs_and_none_after_close() =
+        runScript("unknown-update.jsonl", exitAtEnd = false) { run ->
+            assertEquals(run.agentPid(), run.session.processId)
+
+            run.session.close()
+            run.drain()
+
+            assertEquals(null, run.session.processId)
+        }
+
     @Test
     fun an_update_type_acp_does_not_define_becomes_a_plain_message_and_the_prompt_is_not_echoed() =
         runScript("unknown-update.jsonl") { run ->

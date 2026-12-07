@@ -3,19 +3,15 @@ package ai.tatawur.rafiq.ui.navigation
 import ai.tatawur.rafiq.R
 import ai.tatawur.rafiq.client.SessionRepository
 import ai.tatawur.rafiq.client.web.WebOrigin
-import ai.tatawur.rafiq.web.LocalWebBrowsers
 import ai.tatawur.rafiq.web.Outcome
 import ai.tatawur.rafiq.web.PreviewBrowserRoute
 import ai.tatawur.rafiq.web.PreviewBrowserViewModel
 import ai.tatawur.rafiq.web.SignInBrowserRoute
 import ai.tatawur.rafiq.web.SignInBrowserViewModel
-import ai.tatawur.rafiq.web.WebBrowsers
 import android.net.Uri
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraphBuilder
@@ -95,27 +91,17 @@ internal fun NavGraphBuilder.webBrowsers(
     }
 }
 
-/** Gives the cards of session [sessionId] a way to open its browsers, for [content]. */
-@Composable
-internal fun WithWebBrowsers(
-    navController: NavHostController,
+/** Opens the sign-in browser for sign-in [authId] of session [sessionId], once however often it is tapped. */
+internal fun NavHostController.openSignIn(
     sessionId: String,
-    content: @Composable () -> Unit,
-) {
-    val browsers =
-        remember(navController, sessionId) {
-            object : WebBrowsers {
-                override fun openSignIn(authId: String) {
-                    navController.navigate(WebRoutes.signIn(sessionId, authId)) { launchSingleTop = true }
-                }
+    authId: String,
+) = navigate(WebRoutes.signIn(sessionId, authId)) { launchSingleTop = true }
 
-                override fun openPreview(previewId: String) {
-                    navController.navigate(WebRoutes.preview(sessionId, previewId)) { launchSingleTop = true }
-                }
-            }
-        }
-    CompositionLocalProvider(LocalWebBrowsers provides browsers, content = content)
-}
+/** Opens the preview browser for preview [previewId] of session [sessionId]. */
+internal fun NavHostController.openPreview(
+    sessionId: String,
+    previewId: String,
+) = navigate(WebRoutes.preview(sessionId, previewId)) { launchSingleTop = true }
 
 @Composable
 private fun NotPaired(onClose: () -> Unit) {

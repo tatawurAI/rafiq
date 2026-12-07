@@ -2,7 +2,7 @@
 
 A maintainer runs this on a Samsung Galaxy Z Flip before every release. No automated test reaches the fold, the cover screen or a lock screen, so this is the only check of them. Layout is also covered by the previews in the code, but previews are not a phone.
 
-It takes about 45 minutes. Run it on the release build, not a debug build, when you have one.
+It takes two to three hours for the 107 rows, longer if you have to build the test sessions first. Run it on the release build, not a debug build, when you have one.
 
 ## How to use it
 
@@ -170,32 +170,51 @@ On the lock screen, a Rafiq notification shows only "An agent needs you", never 
 
 ## 7. Cover-screen widget (issue 18)
 
-This section is a placeholder. It stays unticked until the widget ships ([issue 18](https://github.com/tatawurAI/rafiq/issues/18)). When it does, replace each row's expectation with what the widget does and check each state of the phone.
+The widget shows one card per session, those that need you first, with up to 6 cards and a "more sessions in Rafiq" line for the rest. A card has the session's name, its status, its last line, and either the oldest approval waiting on you, with Deny and Approve, or two quick replies and a mic. The mic and quick replies show only when no approval waits and the agent is not working.
 
-What is expected so far, from the issue and from [architecture.md](../architecture.md#fold-modes): the widget shows one card per session on the cover screen. Each card has the session's status, its last line, approve and deny, a voice reply, and quick replies. The widget comes first on the cover screen, for triage without opening the phone.
+While the phone is locked, or its screen is off, the widget shows only "An agent needs you", when a session waits on you, or "Unlock to see your sessions". Deny is the only button that works without unlocking. Every other button asks you to unlock first.
+
+Before you start, have three sessions on your server: one working, one done, and one waiting on you with an approval that has a deny option. A multi-line command, such as two `echo` lines, makes the best approval.
 
 | ID | Do | You should see | Result |
 |---|---|---|---|
-| W-1 | Add the widget to the cover screen. | To be written when #18 lands. | [ ] pass [ ] fail [ ] not built |
-| W-2 | Look at the cards with a working session, a done session and one waiting on you. | One card per session, each with its status and last line. | [ ] pass [ ] fail [ ] not built |
-| W-3 | On the card of a session waiting on you, tap Approve, then Deny on another. | The answer is sent. With the approval lock on, a fingerprint check comes first. To be confirmed when #18 lands. | [ ] pass [ ] fail [ ] not built |
-| W-4 | Use a quick reply, then a voice reply, from a card. | The reply reaches the agent. | [ ] pass [ ] fail [ ] not built |
-| W-5 | Fold and unfold with the widget showing. | To be written when #18 lands. | [ ] pass [ ] fail [ ] not built |
+| W-1 | With the phone closed, open Settings, then Cover screen, then Widgets, and turn on Rafiq. Swipe on the cover screen to reach it. | Rafiq is in the list, and the widget fills the cover screen. Question: is Rafiq listed at all on this phone and One UI version, and does the widget fill the screen or sit in a smaller frame? Note the model and One UI version. | [ ] pass [ ] fail |
+| W-2 | Unlock the cover screen and look at the cards. | The session waiting on you comes first, then the working one, then the done one. Each card shows the session's name, its status word, such as Working or Done, and its last line. The waiting card shows the command's first line and, for a multi-line command, "2 lines. Approve shows all of them." The done card shows "Yes, go ahead", "Run the tests" and a mic. The working card shows neither replies nor a mic. | [ ] pass [ ] fail |
+| W-3 | On the waiting card, tap Approve. | The phone asks you to unlock if it is locked, then the Approve screen opens with the whole command. Nothing is answered yet. Tap an option: with the approval lock on in Settings, a fingerprint check comes first. The answer reaches your server, and the card loses its approval within a few seconds of the Approve screen closing. Question: does the Approve screen open on the cover screen, or does the phone ask you to unfold? | [ ] pass [ ] fail |
+| W-4 | On the done card, tap "Yes, go ahead". When the agent has finished that turn, tap "Run the tests" on the same card. | Each time the message reaches the agent, and the card shows "Sent" for about a minute. No screen opens. While the agent works, the card offers no quick replies. If the phone locked before your tap, it asks you to unlock first. | [ ] pass [ ] fail |
+| W-5 | With the widget showing cards, unfold the phone within a minute, then close it again. | Unfolding opens the top card's session, when the conditions in section 8 hold. After you close the phone again, the widget shows the cards with any change made while it was open, within a few seconds. | [ ] pass [ ] fail |
+| W-6 | Fold the phone so only the cover screen is on, unlock it from the cover screen, and look at the widget. | The cards show. If the widget still says "Unlock to see your sessions" or "An agent needs you", the phone reports its screen as off while only the cover screen is on, and the widget will never show cards there. | [ ] pass [ ] fail |
+| W-7 | Raise a new approval. On its card, tap Deny. | Nothing asks you to unlock and no screen opens. The card shows "Sent", and the approval goes from the card within a few seconds. Your server logs a deny. Answer another approval at the desk first, then tap Deny on its card before the widget catches up: the card says "Already answered". | [ ] pass [ ] fail |
+| W-8 | On the done card, tap the mic. Tap the mic on the screen that opens, say a short sentence, and tap Send. Repeat, but tap Cancel. | A screen "Reply to" and the session's name opens, after an unlock if the phone was locked. The first time, Android asks for the microphone. Your words appear, and nothing is sent until you tap Send. After Send the screen closes, the card shows "Sent", and the message reaches the agent. Cancel sends nothing. A phone without on-device speech says so and shows no mic. Question: does this screen open on the cover screen, and does dictation work there? | [ ] pass [ ] fail |
+| W-9 | Unfold the phone. Long-press the home screen, open Widgets, and add Rafiq. | The widget is offered and shows the same cards as on the cover screen. Question: does One UI offer it on the home screen as well as the cover screen? | [ ] pass [ ] fail |
+| W-10 | With an approval waiting, lock the phone and wake the cover screen without unlocking. Then unlock, let the cards show, and press the side key to turn the screen off and on again. | The locked widget shows only "An agent needs you". With nothing waiting, it shows "Unlock to see your sessions". No session name, line or command shows in either case, not even for a moment after the screen comes back on. Question: does the cover screen show third-party widgets while locked at all? | [ ] pass [ ] fail |
+| W-11 | On the locked widget, tap the text. | The phone asks you to unlock. After you unlock, the widget shows the cards and stays on the cover screen. No app opens. Question: does the unlock prompt show on the cover screen? | [ ] pass [ ] fail |
+| W-12 | Tap a card's name or last line. | After an unlock if needed, Rafiq opens on that session. Question: does it open on the cover screen or ask you to unfold? | [ ] pass [ ] fail |
+| W-13 | In Rafiq's Settings, unpair. Go to the home screen, look at the widget, then tap it. | The widget says "Open Rafiq to pair with your server", with no cards. Tapping it opens Rafiq on the pairing screen, after an unlock if needed. Pair again afterwards. | [ ] pass [ ] fail |
+| W-14 | With the widget showing cards, make your server stop listing one of the sessions. Then open Rafiq and go back to the home screen, so the widget fetches again. | The removed session's card goes from the widget after that fetch, even though the app still had it cached. Question: note how you made your server stop listing it. | [ ] pass [ ] fail |
+| W-15 | With no sessions on your server, unlock and look at the widget. | "No sessions yet. Start one in Rafiq." | [ ] pass [ ] fail |
+| W-16 | With the cards showing and Rafiq in the background, run `adb shell am kill ai.tatawur.rafiq`, then lock the phone and wake the cover screen at once. Wake it again a minute later. | The first time, stale cards may still show. This is the known limit in SECURITY.md. A minute later the widget shows only the locked text. | [ ] pass [ ] fail |
 
 ## 8. Unfold continuity (issue 20)
 
-This section is a placeholder. It stays unticked until the feature ships ([issue 20](https://github.com/tatawurAI/rafiq/issues/20)).
+Unfolding opens the session the cover screen showed you, at its latest event. It needs all of these:
 
-What is expected, from the issue and from [architecture.md](../architecture.md#fold-modes): unfolding opens the session or card that was on the cover screen, scrolled to the latest event.
+- Rafiq was the app on the main screen when you closed the phone, so it is the app you come back to.
+- The cover screen showed the card while the phone was closed, unlocked, at most 2.5 minutes before you unfold. While the phone is closed and the cover screen shows cards, Rafiq notes the time at most once a minute, so an unfold up to about a minute after you last looked always counts.
+- You were on the session list, or on that same session. Settings, a new session, hook setup and any session with unsent text stay as they were. Another session stays too, unless you acted on the card (Deny, Approve, a reply or voice) in the last 2.5 minutes, since you closed the phone. Then Back returns to it.
 
-Today, folding keeps your place in a screen (see T-1 to T-5), but nothing opens a session for you when you unfold.
+Nothing is ever answered for you. An approval on the card shows in the session, and waits for your tap.
 
 | ID | Do | You should see | Result |
 |---|---|---|---|
-| U-1 | Open a session, or a card, on the cover screen. Unfold the phone. | The main screen opens on that session, scrolled to the latest event. | [ ] pass [ ] fail [ ] not built |
-| U-2 | Do the same with a session that got new events while the phone was closed. | The latest event is in view, after the new ones. | [ ] pass [ ] fail [ ] not built |
-| U-3 | Unfold from the cover screen's session list, with no session open. | The session list. To be confirmed when #20 lands. | [ ] pass [ ] fail [ ] not built |
-| U-4 | Unfold with an approval open on a card. | The same approval, once. To be confirmed when #20 lands. | [ ] pass [ ] fail [ ] not built |
+| U-1 | Open Rafiq on the session list. Close the phone, unlock the cover screen, and look at the widget's top card. Within a minute, unfold and unlock. Repeat with the same top card as last time you closed the phone, and once more after looking at the cover screen for 3 minutes before you unfold. | Rafiq opens on the top card's session, at its latest event. Back returns to the session list. | [ ] pass [ ] fail |
+| U-2 | Open a session and scroll up. Close the phone. Send a prompt to that session from your server, so new events arrive while it is closed. Look at its card on the cover screen, then unfold within a minute. | The same session, scrolled to the latest event, after the new ones. "Jump to latest" is gone. | [ ] pass [ ] fail |
+| U-3 | Open another session and type a few words without sending. Close the phone, tap Deny or a quick reply on a card, then unfold. | The session with your draft, unchanged. No session opens over it. Repeat with Settings open: Settings stays. | [ ] pass [ ] fail |
+| U-4 | Start from the session list. Close the phone with an approval waiting, and look at its card without answering. Unfold within a minute. | Rafiq opens on that session with the approval visible, once: pinned above the composer, or on its card in the timeline. Nothing is answered until you tap an option. | [ ] pass [ ] fail |
+| U-5 | Look at a card on the cover screen, then leave the phone closed for 4 minutes with the screen off. Unfold and unlock. | Rafiq stays where you left it. No session opens. | [ ] pass [ ] fail |
+| U-6 | Question: on this phone, is the main screen off while the cover screen is in use? Rafiq records the cover screen only then (`adb shell dumpsys display`, look for the default display's state while closed). If U-1 fails, note what you see here. | Note what you see. | [ ] pass [ ] fail |
+| U-7 | Open a session in Terminal (Terminal lock off). Close the phone, look at that session's card, and unfold within a minute. If Terminal shows, switch to Chat, scroll up, then switch to Terminal and back to Chat. | No error. Chat keeps the place you scrolled to each time. It never jumps to the latest event by itself later. | [ ] pass [ ] fail |
+| U-8 | Open session A and leave it with no draft. Close the phone, tap Deny or a quick reply on session B's card, and unfold within a minute. Tap Back. | Session B opens. Back returns to session A, then to the session list. | [ ] pass [ ] fail |
 
 ## Sign-off
 

@@ -46,7 +46,7 @@ An agent in tmux runs as the same OS user as the bridge. Its hooks reach the bri
 
 The approval lock has a known limit. Someone who knows your phone's PIN can add their own fingerprint, which turns the lock off. The app then says so in the session list and in Settings until you dismiss it. Keep your PIN private.
 
-The cover-screen widget has a known limit. It draws session titles and text only while your phone is unlocked, and redraws itself locked when the screen goes off. If Android stopped the app while those cards showed, they can stay on the locked cover screen until the widget checks again. It asks for that check 20 seconds after each redraw, and Android can delay it while the phone is idle.
+The cover-screen widget has a known limit. It draws session titles and text only while your phone is unlocked, and redraws itself locked when the screen goes off. If Android stopped the app while those cards showed, they can stay on the locked cover screen until the widget checks again. It checks 20 seconds after the cards change and then once a minute while they stay the same, and Android can delay a check while the phone is idle.
 
 M3 and M5 are [milestones](https://github.com/tatawurAI/rafiq/milestones). Agent credentials stay on your server, and the phone never holds them.
 

@@ -14,12 +14,12 @@ Two features in milestone 5 let your phone reach into your server in a new way.
 
 Both features make the bridge or the phone connect to something that a prompt-injected agent or a hostile web page can influence. So the decision has to say exactly what is allowed, and everything else is refused.
 
-What the code has today:
+What the code looked like when this ADR was written. The first build has since landed:
 
-- `AuthRequired` and `PreviewAvailable` exist in `:protocol`, and `SessionReducer` turns them into notice lines. Nothing in the bridge produces either one yet.
-- Every bridge route except `GET /health`, `GET /dev` and `POST /pair` needs a device token, checked against the device store on every request. The `Host` and `Origin` checks apply to all of them.
-- The app has no cleartext exception (ADR 0012). The bridge listens on `127.0.0.1` only, behind `tailscale serve` on port 443.
-- The bridge already reads the process table (`ps -axo pid=,ppid=,comm=`) and runs tmux commands with a timeout and a clean environment.
+- `AuthRequired` and `PreviewAvailable` existed in `:protocol`, and `SessionReducer` turned them into notice lines. Nothing in the bridge produced either one yet.
+- Every bridge route except `GET /health`, `GET /dev` and `POST /pair` needed a device token, checked against the device store on every request. The `Host` and `Origin` checks applied to all of them.
+- The app had no cleartext exception (ADR 0012). The bridge listened on `127.0.0.1` only, behind `tailscale serve` on port 443.
+- The bridge already read the process table (`ps -axo pid=,ppid=,comm=`) and ran tmux commands with a timeout and a clean environment.
 
 Facts about the threat that shape the decision:
 
@@ -39,7 +39,7 @@ Both features need to know "which processes belong to this session" and "which p
 - ACP session: the pid of the agent adapter process the bridge started.
 - tmux session: the pane pids of every pane in the tmux session (`tmux list-panes -s -t =<name> -F '#{pane_pid}'`). The session must be on the allow-list of ADR 0013. A tmux session that is not allowed has no previews and no relay.
 
-The tree is every descendant of the roots, from one `ps -axo pid=,ppid=` snapshot, capped at depth 64 and 4096 processes. A process that detaches itself and is re-parented to pid 1 (`setsid`, `nohup` with a double fork, a daemon) leaves the tree and is not seen. Containers are not seen either, because Docker's port forwarder is not a descendant. Both are accepted limits.
+The tree is every descendant of the roots, from one `ps -axo pid=,ppid=` snapshot, capped at depth 64 and 4096 processes. A process that detaches itself and is re-parented to pid 1 (`setsid`, `nohup` with a double fork, a daemon) leaves the tree and is not seen. Containers are not seen either, because Docker's port forwarder is not a descendant. Both are accepted limits. Every session and every open sign-in share one snapshot of the process table and the listeners, at most about a second old. A check at connect or callback time takes a snapshot of its own that starts after the check began.
 
 **Listening ports.** The bridge lists TCP listeners with the owning pid:
 
@@ -56,7 +56,7 @@ All of this lives in one bridge class, `SessionPorts`, with a fake in tests.
 
 ### Sign-in relay
 
-**What the bridge opens.** An `AuthRequired` event of kind `redirect` is emitted only by one function, `AuthFlows.open`. Adapters call it with what they detected. It validates and refuses anything that fails these rules, so an adapter cannot skip them:
+**What the bridge opens.** An `AuthRequired` event of kind `redirect` is emitted only by `AuthFlows`. In this ADR, `AuthFlows.open` stands for its three entry points in the code: `openDeviceCode`, `openRedirect` and `offerRedirect`. Adapters call them with what they detected. It validates and refuses anything that fails these rules, so an adapter cannot skip them:
 
 1. The sign-in `url` is `https`, has a DNS host name (not an IP literal, not `localhost`), no user info, no port other than 443, and is at most 4096 characters.
 2. For `redirect`, the URL has a `redirect_uri` query value that is `http`, whose host is exactly `localhost`, `127.0.0.1` or `[::1]`, with an explicit port, no user info and no fragment. Its port becomes the flow's **callback port** and its path becomes the **callback path**.
@@ -64,7 +64,7 @@ All of this lives in one bridge class, `SessionPorts`, with a fake in tests.
 4. If the sign-in URL has a `state` query value, the bridge keeps it.
 5. The flow gets a random id of at least 128 bits, so ids are unique across the bridge and `POST /auth/{id}/callback` needs no session in the path. The flow records the session. The phone never names the session.
 6. Expiry is 10 minutes from now. An adapter may ask for less, never more.
-7. One redirect flow is open per session. A new one for the same session closes the old one with outcome `superseded`. At most 4 are open on the bridge, and more are refused. Amended during review: the limit covers device-code and redirect flows together. A flow already being sent is never superseded, so its real outcome is kept, and it does not count toward the limits. A session opens at most 6 flows a minute. A restart closes every flow the log still shows open, with outcome `cancelled`.
+7. One flow, of either kind, is open per session. A new one for the same session closes the old one with outcome `superseded`. At most 4 are open on the bridge, and more are refused. Amended during review: the limit covers device-code and redirect flows together. A flow already being sent is never superseded, so its real outcome is kept, and it does not count toward the limits. A session opens at most 6 flows a minute. A restart closes every flow the log still shows open, with outcome `cancelled`.
 
 The flow is closed, with an `AuthResolved` event, when it completes, expires, is superseded, its session ends, or its callback port stops listening for two polls.
 
@@ -96,25 +96,25 @@ Then the request is:
 
 - It loads the `AuthRequired.url` with `loadUrl(url)`, and no extra headers. The device token is held only by the app's own HTTP client. It is never given to the WebView, never set as a cookie or header, and never appended to a URL. The bridge's own origin is blocked inside the WebView (`shouldInterceptRequest` returns an empty 403 for it).
 - No `addJavascriptInterface`. No file, content or intent access. `setAllowFileAccess(false)`, `setAllowContentAccess(false)`, no multiple windows, no downloads, no geolocation, camera or microphone grants.
-- Navigation is decided by one pure function in `:client`, `SignInNavigationPolicy`, so tests can drive it. It allows `https` to any public host, since sign-in often chains through an identity provider. Amended during review: both browsers block `https` to private network hosts on the phone's network: IP literals, single-label names, `.local`, `.internal`, `.home.arpa`, `.lan` and `*.ts.net`, except the preview's own origin in the preview browser. A hostile page could otherwise send blind requests to other services on your tailnet or LAN from your phone. It blocks `http` to any host except the callback, every other scheme (`intent:`, `file:`, `content:`, `market:`, `javascript:` as a navigation), and TLS errors (the page is cancelled, never "proceed").
+- Navigation is decided by one pure function in `:client`, `SignInNavigationPolicy`, so tests can drive it. It allows `https` to any public host, since sign-in often chains through an identity provider. Amended during review: both browsers block `https` to private network hosts on the phone's network: IP literals, single-label names, and names under `.local`, `.internal`, `.lan`, `.corp`, `.home`, `.intranet`, `.localdomain`, `.private`, `.box`, `.arpa`, `.test`, `.example`, `.invalid`, `.onion` and `.ts.net`, except the preview's own origin in the preview browser. A hostile page could otherwise send blind requests to other services on your tailnet or LAN from your phone. It blocks `http` to any host except the callback, every other scheme (`intent:`, `file:`, `content:`, `market:`, `javascript:` as a navigation), and TLS errors (the page is cancelled, never "proceed").
 - **Interception.** A top-level navigation, including a redirect, to a loopback host (`localhost`, `127.0.0.1`, `[::1]`) with the flow's `callback_port` is not loaded. The app takes its URL, posts it to the callback route and shows the result. A navigation to a loopback host on any other port is blocked and does nothing. Sub-resource requests to any loopback address are blocked too, so a sign-in page cannot probe services on your phone.
-- **Isolation.** The sign-in page and the preview page use a separate WebView profile from anything else, and everything it stored is deleted when the screen closes: cookies, web storage, cache, form data. If the device's WebView lacks profile support, the app deletes all of that for the whole WebView store on close. Your provider's login session is a credential, and it does not stay on your phone.
+- **Isolation.** The sign-in page and the preview page share the app's one WebView store, and the app deletes the whole store when a browser opens, when it closes, and at the next start after a kill: cookies, web storage, service workers, cache, form data and saved HTTP logins. Your provider's login session is a credential, and it does not stay on your phone.
 - The screen shows the host of the current page, read only, with a lock for `https`. The card says "Sign in to <host>" before the browser opens, and the app shows the provider and host from the bridge, which are not decided by the page.
 
-**Honest limit.** SECURITY.md currently says the relay works "without exposing credentials to the phone or a third party". That is stronger than what is true. In this flow the phone's web view sees your provider login, and the authorization code. The code is single use and is useless without the PKCE verifier that stays on your server, and the login session is deleted on close. The wording needs to change when this lands (see the last section).
+**Honest limit.** When this ADR was written, SECURITY.md said the relay works "without exposing credentials to the phone or a third party". That is stronger than what is true. In this flow the phone's web view sees your provider login, and the authorization code. The code is single use and is useless without the PKCE verifier that stays on your server, and the login session is deleted on close. The wording has changed since: SECURITY.md now says what the phone holds.
 
 ### Live previews
 
 **Decision.** The bridge runs one small reverse proxy per preview, on a loopback port, and `tailscale serve` publishes a fixed pool of HTTPS ports to those proxies. Each proxy is gated by a token the app gets from the bridge. In short, option (d) from the alternatives, with the publishing done once at setup and not on demand.
 
-**Slots.** `RAFIQ_PREVIEW_SLOTS` is a list of `public:local` pairs, for example `8443:18443,10000:18444`. Previews are off unless it is set. `rafiq-bridge setup` offers to set it and prints the matching serve commands, for example `tailscale serve --bg --https=8443 http://127.0.0.1:18443`. The bridge never runs `tailscale` while it is running. That keeps it from needing more rights than it has and from changing a serve setup you wrote yourself. `RAFIQ_PREVIEW_HOST` is the `*.ts.net` name used in preview URLs. It defaults to the only `.ts.net` name in `RAFIQ_ALLOWED_HOSTS`, and the bridge refuses to start with previews on when there is none or there are several and this is unset. The number of slots is the number of previews that can be open at once.
+**Slots.** `RAFIQ_PREVIEW_SLOTS` is a list of `public:local` pairs, for example `8443:18443,10000:18444`. Previews are off unless it is set. `rafiq-bridge setup` offers to set it and prints the matching serve commands, for example `tailscale serve --bg --https=8443 http://127.0.0.1:18443`. The bridge never runs `tailscale` while it is running. That keeps it from needing more rights than it has and from changing a serve setup you wrote yourself. `RAFIQ_PREVIEW_HOST` is the `*.ts.net` name used in preview URLs. It defaults to the only `.ts.net` name in `RAFIQ_ALLOWED_HOSTS`, and the bridge refuses to start with previews on when there is none or there are several and this is unset. `rafiq-bridge setup` writes `RAFIQ_PREVIEW_HOST` along with the slots it proposes, and writes nothing when the bridge would not start with the result. The number of slots is the number of previews that can be open at once.
 
 **Detection.** For each session that has a live process, every poll lists the eligible ports. A port becomes a preview when it has been seen in two polls in a row and a slot is free. The bridge:
 
-1. Binds the slot's local port on `127.0.0.1` and starts the proxy for it. If the bind fails, the slot is skipped and logged.
+1. Takes the first free slot. Every slot's local port is bound on `127.0.0.1` when the bridge starts and held until it stops, so no other program can take it while the slot is idle. An idle slot answers 503 with no body. If a slot cannot be bound, it is skipped and logged, and the bridge still starts. With no slot bound, previews are off and the bridge still starts. The proxy then points the slot at the dev server.
 2. Appends `PreviewAvailable` with `id` (random, 128 bits), `url` (`https://<host>:<public port>/`, with no ticket), `label` and `port` (the dev server's port).
 
-The `label` is `<command name> on port <n>`, taken from the process name, printable characters only, at most 60. It is untrusted text and the app shows it as plain text. A port that is also the callback port of an open sign-in flow is never a preview, because a login tool's one-shot listener is not a web page. The bridge sends no probe request to a detected port. A probe could hit the one-shot listener of a sign-in tool and spoil the login. A port that does not speak HTTP shows an error page when you open it.
+The `label` is `<command name> on port <n>`, taken from the process name, printable ASCII only, at most 60. It is untrusted text and the app shows it as plain text. A port that is also the callback port of a sign-in flow that is open or whose redirect is being sent is never a preview, because a login tool's one-shot listener is not a web page. The bridge sends no probe request to a detected port. A probe could hit the one-shot listener of a sign-in tool and spoil the login. A port that does not speak HTTP shows an error page when you open it.
 
 A port claimed by one session is not offered by another.
 
@@ -126,7 +126,7 @@ A port claimed by one session is not offered by another.
 - **Host and Origin.** `Host` must be the preview's own `<host>:<public port>` (or `<host>` when the port is 443, which previews never use). Anything else is 421. This stops DNS rebinding. A request with an `Origin` that is not the preview's own origin is 403.
 - **Fetch metadata.** `Sec-Fetch-Site` must be present and be `same-origin` or `none`. `same-site` and `cross-site` get 403. Cookies do not isolate ports, so this is what stops preview A's page from using the cookie against preview B, or against the bridge, from the same phone.
 - **Tailscale login.** When `RAFIQ_TAILSCALE_LOGIN` is set, the proxy also requires the `Tailscale-User-Login` header to match, under the same loopback-only rule as the bridge.
-- **To the dev server.** The proxy connects to the loopback address and the port found by `SessionPorts`, as a literal, with no DNS and no proxy. It sets `Host` to `localhost:<dev port>`, because dev servers refuse unknown hosts, and rewrites an `Origin` that equals the preview's own to `http://localhost:<dev port>`. It removes the `__Host-rafiq_pv_*` cookie, every `Tailscale-*` header and hop-by-hop headers. It forwards upgrades, so hot reload over WebSocket works.
+- **To the dev server.** The proxy connects to the loopback address and the port found by `SessionPorts`, as a literal, with no DNS and no proxy. It sets `Host` to `localhost:<dev port>`, because dev servers refuse unknown hosts, and rewrites an `Origin` that equals the preview's own to `http://localhost:<dev port>`. It removes the `__Host-rafiq_pv_*` cookie, every `Tailscale-*` and `X-Forwarded-*` header, `Forwarded`, and hop-by-hop headers. It forwards upgrades, so hot reload over WebSocket works.
 - **Back.** It rewrites a `Location` that points at `localhost` or `127.0.0.1` on the dev port to the preview's public origin, and leaves every other `Location` alone. It drops `Set-Cookie` headers whose name starts with `__Host-rafiq_` and removes a `Domain` attribute from the others. It never follows redirects itself.
 - **Re-check.** Before opening a new upstream connection, the proxy checks (at most once a second) that the port is still listening under the session's tree. If not, 502 and the preview ends.
 - **Limits.** At most 32 upstream connections per preview, request headers up to 16 KiB, 60 seconds without a response, 5 minutes idle on a WebSocket. Bodies are streamed, not held.
@@ -159,7 +159,7 @@ This section amends [ADR 0013](0013-agents-in-tmux.md), which says the only use 
 - Only the lines below that step's header in the pane, not the whole pane and not the scrollback above the step.
 - At most one `capture-pane` per pane per status poll, and the status poll is 1.5 seconds.
 - The text is matched in memory. Only the URL and the code leave the matcher. The captured text is never logged, stored, put in an event or sent anywhere else, and no exception message carries it.
-- The URL must pass the rules for any `device_code` URL (rules 1 and 5 to 7 of "What the bridge opens"), through `AuthFlows.open`. A code is 4 to 16 characters from letters, digits and a hyphen. A match without a code, or with a placeholder shaped like `XXXX-XXXX`, is dropped.
+- The URL must pass the rules for any `device_code` URL (rules 1 and 5 to 7 of "What the bridge opens"), through `AuthFlows.open`. A code is at most 16 characters and has at least 6 letters or digits. It may contain hyphens. A match without a plausible code is dropped: a known placeholder such as `ABCD-1234`, a code of one repeated symbol such as `XXXX-XXXX`, or one that is too short.
 - One card per step. The same URL and code seen again does not emit again.
 
 **Rejected.** No sign-in cards for tmux sessions: you would have to find the code in Terminal, which is the case this feature exists to remove. Reading the agent's session record: it lags every hook by 40 to 350 ms, it has no live output for a step that is still running, and it shows the same text only at the end.
@@ -187,7 +187,7 @@ Routes, all behind the device token and the existing `Host` and `Origin` checks:
 
 | Route | Success | Errors |
 |---|---|---|
-| `POST /auth/{id}/callback` | 200 `AuthCallbackResponse` | 400 `invalid_callback_url`, 403 `callback_target_refused`, 404 `unknown_auth`, 409 `auth_already_used`, 410 `auth_expired`, 413 body over 8 KiB, 429 `too_many_attempts`, 502 `callback_unreachable` |
+| `POST /auth/{id}/callback` | 200 `AuthCallbackResponse` | 400 `invalid_body`, 400 `invalid_callback_url`, 403 `callback_target_refused`, 404 `unknown_auth`, 409 `auth_already_used`, 410 `auth_expired`, 413 `payload_too_large` for a body over 8 KiB, 429 `too_many_attempts`, 502 `callback_unreachable` |
 | `POST /previews/{id}/open` | 200 `PreviewOpenResponse` | 404 `unknown_preview`, 410 `preview_ended`, 429 `too_many_attempts` |
 
 Error messages never echo the submitted URL. Error codes are constants next to `AuthErrorCodes`.
@@ -198,7 +198,7 @@ Error messages never echo the submitted URL. Error codes are constants next to `
 - `auth/AuthFlows` (the registry and its state machine `open`, `used`, `closed`), `auth/CallbackUrlPolicy` (pure, strict parsing, no I/O), `auth/LoopbackRelay` (the one request), `auth/AuthRoutes`.
 - `preview/PreviewWatcher`, `preview/PreviewRegistry`, `preview/PreviewProxy`, `preview/PreviewTickets`, `preview/PreviewRoutes`.
 - Settings, read once, a bad value fails the start naming the variable: `RAFIQ_AUTH_RELAY` (default on, `0` leaves out the route), `RAFIQ_PREVIEW_SLOTS`, `RAFIQ_PREVIEW_HOST`.
-- Both write audit lines through the existing audit log: device, session, id, port, outcome, never a URL, query, ticket or cookie.
+- Both write audit lines through the existing audit log: device, session, id, port, outcome, never a URL, query, ticket or cookie. A refused ticket swap is audited too, with its reason as the outcome, at most 30 a minute.
 - No class that holds a ticket, cookie or callback URL has a `toString` that prints it.
 
 ### `:client`
@@ -322,11 +322,13 @@ Each line is an input and the expected outcome. All of them must have a test.
 ## Open risks
 
 - `tailscale serve --https=<port>` for ports other than 443 must be checked on a real tailnet before the first build. If Tailscale restricts the HTTPS ports (it does for Funnel, which Rafiq never uses), the slot list is limited to what serve accepts. The design does not change.
-- Android WebView profile isolation (`androidx.webkit` multi-profile) is a runtime feature. The fallback deletes the whole store on close. A spike on a real phone should confirm that the cookies and storage really are gone.
+- The app wipes the whole WebView store on open, on close and at the next start after a kill, because it does not use a WebView profile of its own. Only a real phone can confirm that cookies, storage and service workers are gone: see rows SI-26, SI-27, PV-31 and PV-32 of the phone checklist.
 - `Sec-Fetch-Site` on every WebView request needs a check on the oldest WebView the app supports. If it is missing there, the proxy must fall back to the cookie name and `Origin` checks, and the attack list entry 31 changes.
 - Some tools check the `Host` or the query of their own callback strictly (for example a fixed `127.0.0.1` against `localhost`). The relay sends the host the sign-in URL declared. A tool that needs more is out of reach on purpose.
 
 ## Documents to update with the first build
+
+Done. These were the documents to update when the first build landed.
 
 - `docs/architecture.md`: the "Auth relay" and "Previews" sections, the Links table row for dev servers, and the event table (`auth_resolved`, `preview_ended`).
 - `SECURITY.md`: the "Auth relay" row, so it states what the phone sees, and a row for previews.

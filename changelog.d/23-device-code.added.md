@@ -1,1 +1,1 @@
-When a command your agent runs asks you to sign in with a device code, such as `gh auth login`, the code and its page show on your phone until the command finishes.
+A device-code sign-in, such as `gh auth login`, now shows its code and page on your phone while the command waits. This works in tmux sessions today.

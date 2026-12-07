@@ -92,7 +92,7 @@ import kotlinx.coroutines.launch
  *
  * @param approvals the optional biometric check before answering an approval, or null for none.
  * @param landAtLatest true once, after you unfolded the phone onto this session, until Chat has scrolled to the
- *   latest event and called [onLandedAtLatest].
+ *   latest event and called [onLandedAtLatest]. When Terminal shows instead, it is dropped at once.
  */
 @Composable
 fun SessionRoute(
@@ -140,6 +140,9 @@ fun SessionRoute(
     }
     SessionOrTerminal(terminal, state, actions) { viewActions, showTerminal ->
         if (showTerminal) {
+            // Terminal shows the live pane, so there is no list to scroll. The request is dropped, not kept for
+            // a later switch to Chat.
+            LaunchedEffect(landing.atLatest) { if (landing.atLatest) landing.onLanded() }
             TerminalRoute(terminal.port, state.screen.sessionId, hinge, viewModel::terminalHistory) { window, onPick ->
                 SessionHeader(state, viewActions, window?.let { windowLabel(it) }, onPick)
             }

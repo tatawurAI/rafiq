@@ -207,9 +207,9 @@ internal fun isTicketLoad(
     url: String,
     ticketUrl: String,
 ): Boolean {
-    val loaded = WebUrl.parse(url) ?: return false
-    val ticket = WebUrl.parse(ticketUrl) ?: return false
-    return loaded.origin != null && loaded.origin == ticket.origin && loaded.path == ticket.path
+    val loaded = WebUrl.parse(url)
+    val ticket = WebUrl.parse(ticketUrl)
+    return loaded?.origin != null && ticket != null && loaded.origin == ticket.origin && loaded.path == ticket.path
 }
 
 /** Why the preview did not open, for each answer your server can give to `POST /previews/{id}/open`. */

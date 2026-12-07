@@ -206,6 +206,7 @@ internal object LockedWebView {
 }
 
 /** Routes the WebView's navigation and request callbacks through the policy. */
+@Suppress("TooManyFunctions") // One override per WebViewClient callback the lock-down must answer.
 private class PolicyClient(
     private val policy: WebPolicy,
     private val events: WebEvents,

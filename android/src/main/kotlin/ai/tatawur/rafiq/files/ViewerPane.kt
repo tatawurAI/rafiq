@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -31,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 /**
  * The change or file being read: its name and path, then the patch or the text.
  *
+ * @param listState where the lines are scrolled to, held above the fold split.
  * @param showClose shows a close button. The single column closes the viewer with the screen's back
  *   button instead, so it leaves this off.
  */
@@ -39,6 +41,7 @@ internal fun ViewerPane(
     viewer: Viewer,
     wrap: Boolean,
     actions: ProjectActions,
+    listState: LazyListState,
     modifier: Modifier = Modifier,
     showClose: Boolean = false,
 ) {
@@ -52,8 +55,8 @@ internal fun ViewerPane(
         ViewerHeader(viewer, wrap, code?.lines?.isNotEmpty() == true, actions, showClose)
         HorizontalDivider(color = RafiqTheme.colors.border, thickness = RafiqTheme.spacing.hairline)
         when (viewer) {
-            is Viewer.Change -> ChangeBodyView(viewer, code, wrap, actions)
-            is Viewer.File -> FileBodyView(viewer, code, wrap, actions)
+            is Viewer.Change -> ChangeBodyView(viewer, code, wrap, actions, listState)
+            is Viewer.File -> FileBodyView(viewer, code, wrap, actions, listState)
         }
     }
 }
@@ -120,6 +123,7 @@ private fun ChangeBodyView(
     code: CodeText?,
     wrap: Boolean,
     actions: ProjectActions,
+    listState: LazyListState,
 ) {
     when (val body = viewer.body) {
         Loadable.Loading -> {
@@ -136,7 +140,7 @@ private fun ChangeBodyView(
                     if (code == null || code.lines.isEmpty()) {
                         ListNote(stringResource(R.string.change_no_lines))
                     } else {
-                        CodeLines(code, wrap, header = { codeNotes(change.truncated, null) })
+                        CodeLines(code, wrap, listState, header = { codeNotes(change.truncated, null) })
                     }
                 }
 
@@ -169,6 +173,7 @@ private fun FileBodyView(
     code: CodeText?,
     wrap: Boolean,
     actions: ProjectActions,
+    listState: LazyListState,
 ) {
     val context = LocalContext.current
     when (val body = viewer.body) {
@@ -183,7 +188,7 @@ private fun FileBodyView(
         is Loadable.Ready -> {
             when (val file = body.value) {
                 is FileBody.Text -> {
-                    FileTextView(file, code, wrap)
+                    FileTextView(file, code, wrap, listState)
                 }
 
                 is FileBody.Binary -> {
@@ -205,6 +210,7 @@ private fun FileTextView(
     file: FileBody.Text,
     code: CodeText?,
     wrap: Boolean,
+    listState: LazyListState,
 ) {
     if (code == null || code.lines.isEmpty()) {
         ListNote(stringResource(R.string.file_empty))
@@ -221,7 +227,7 @@ private fun FileTextView(
         } else {
             null
         }
-    CodeLines(code, wrap, header = { codeNotes(false, cut) })
+    CodeLines(code, wrap, listState, header = { codeNotes(false, cut) })
 }
 
 /** Notes above the lines: a patch or a file your server cut short. */

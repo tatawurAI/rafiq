@@ -81,7 +81,8 @@ fun ProjectRoute(
                 onPairAgain = onPairAgain,
             )
         }
-    ProjectScreen(state, actions, wrap, hinge = hinge)
+    val scroll = rememberProjectScroll(state.viewer, state.folder.path)
+    ProjectScreen(state, actions, wrap, hinge = hinge, scroll = scroll)
 }
 
 /**
@@ -92,14 +93,16 @@ fun ProjectRoute(
  * and the lists below it, so you read on the top half and pick the next file on the bottom half.
  *
  * @param wrap whether long lines wrap in the viewer, or scroll sideways.
+ * @param scroll where the viewer and the lists are scrolled to, held by the caller so a fold keeps the place.
  */
 @Composable
-fun ProjectScreen(
+internal fun ProjectScreen(
     state: ProjectState,
     actions: ProjectActions,
     wrap: Boolean,
     modifier: Modifier = Modifier,
     hinge: Hinge? = null,
+    scroll: ProjectScroll = rememberProjectScroll(state.viewer, state.folder.path),
 ) {
     FoldSplit(
         hinge = hinge,
@@ -115,17 +118,17 @@ fun ProjectScreen(
                 val viewer = state.viewer
                 if (viewer != null) {
                     ProjectHeader(state, actions, showTabs = false)
-                    ViewerPane(viewer, wrap, actions)
+                    ViewerPane(viewer, wrap, actions, scroll.viewer)
                 } else {
                     ProjectHeader(state, actions, showTabs = true)
-                    ProjectLists(state, actions)
+                    ProjectLists(state, actions, scroll)
                 }
             }
         },
         top = {
             val viewer = state.viewer
             if (viewer != null) {
-                ViewerPane(viewer, wrap, actions, showClose = true)
+                ViewerPane(viewer, wrap, actions, scroll.viewer, showClose = true)
             } else {
                 ListNote(stringResource(R.string.files_pick_below))
             }
@@ -133,7 +136,7 @@ fun ProjectScreen(
         bottom = {
             Column(modifier = Modifier.fillMaxSize()) {
                 ProjectHeader(state, actions, showTabs = true)
-                ProjectLists(state, actions)
+                ProjectLists(state, actions, scroll)
             }
         },
     )
@@ -208,11 +211,12 @@ private fun ProjectTabs(
 private fun ProjectLists(
     state: ProjectState,
     actions: ProjectActions,
+    scroll: ProjectScroll,
 ) {
     when {
         state.noProjectFolder -> NoProjectFolder()
-        !state.hasGit || state.tab == ProjectTab.FILES -> FolderList(state.folder, state.hasGit, actions)
-        else -> ChangesList(state.changes, actions)
+        !state.hasGit || state.tab == ProjectTab.FILES -> FolderList(state.folder, state.hasGit, actions, scroll.folder)
+        else -> ChangesList(state.changes, actions, scroll.changes)
     }
 }
 

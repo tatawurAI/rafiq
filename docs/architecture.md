@@ -11,7 +11,7 @@ Rafiq is pre-alpha. Part of what follows is design, not code.
 | `:protocol` | The event types, with their serialisation and the unknown-type fallback, the request and response bodies of the bridge's routes, and the messages of the terminal socket |
 | `:client` | The repository interfaces and screen-state types the app's screens use, the reducer that folds events into screen state, and the sync loop that resumes each session's socket from the last cached `seq` |
 | Bridge | The SQLite event log, the session manager, the ACP adapter, `WS /events` with replay, the session, summary and agent routes, a flag-gated dev page, and per-device tokens with revocation, and host and origin checks. It binds to `127.0.0.1` by default. Behind a gate that is off by default, it also lists allowed tmux sessions and mirrors one to the phone over `WS /terminal`. |
-| Android app | Pairing with your server address and a one-time code (the device token it receives is encrypted with a Keystore key), an offline event cache in Room, the session list, the session view with thread tabs, tool cards and approvals, and a composer with quick replies and on-device voice input. Half-folded, the session view and the list split at the hinge. |
+| Android app | Pairing with your server address and a one-time code (the device token it receives is encrypted with a Keystore key), an offline event cache in Room, the session list, the session view with thread tabs, tool cards and approvals, and a composer with quick replies and on-device voice input. On a half-folded phone, the session list, the session view and Terminal split at the hinge (Flex Mode). A Glance widget on the cover screen shows your sessions as cards, and unfolding the phone can open the session it showed. |
 
 Everything else on this page, including the file and git routes, per-device tokens, the auth relay and push, is planned. Milestones are tracked on the [GitHub milestones page](https://github.com/tatawurAI/rafiq/milestones).
 
@@ -274,8 +274,9 @@ The app is native Kotlin and Jetpack Compose, installed directly (no Play Store)
 
 ### Screens
 
-- **Session list:** status badges, inline approve and deny.
-- **Session view:** thread tabs, chat with tool-call cards, and a composer with voice input and quick replies.
+- **Session list:** status badges, inline approve and deny, filter chips and New session.
+- **Session view:** thread tabs, chat with tool-call cards, a pinned approval, and a composer with voice input and quick replies.
+- **Terminal:** the pane of a tmux session and a key row (see [Terminal](#terminal)).
 - **File and diff viewer.**
 - **Preview browser.**
 - **Settings:** servers, agents, quick-reply macros and notification rules.
@@ -284,10 +285,39 @@ The app is native Kotlin and Jetpack Compose, installed directly (no Play Store)
 
 | Fold mode | Job | Design |
 |---|---|---|
-| Closed (cover screen) | Triage without opening | One card per session: status, last line, approve and deny, voice reply, quick replies. A cover-screen widget comes first. |
-| Open | Full work | Chat, session drawer and thread tab strip. |
-| Half-folded (Flex Mode) | Read on top, act below | Conversation on top. Composer, quick replies and thread switcher below. |
-| Unfold transition | Continuity | Unfolding opens the session or card from the cover screen, scrolled to the latest event. |
+| Closed (cover screen) | Triage without opening | A widget on the cover screen: one card per session, with status, last line, Deny, Approve and quick replies and voice for a session that is not waiting on you. |
+| Open | Full work | The usual single-column screens. |
+| Half-folded (Flex Mode) | Read on top, act below | The screen splits at the hinge, with an inert band over the crease. In a session, the conversation sits on top. The thread tabs, the pinned approval, quick replies and composer sit below. On a short bottom half the tabs, then the quick replies, give way before the approval shrinks. In the session list, the list sits on top, and the filter chips, the session that has waited longest and New session sit below. Terminal shows the pane on top and the key row and keyboard below. |
+| Unfold transition | Continuity | Unfolding opens the session the cover screen last showed, at its latest event, when the rules below allow it. |
+
+The app reads posture with Jetpack WindowManager. Only a fold that is half opened, horizontal and as wide as the window counts as Flex Mode (`flexHinge`). A flat, closed or vertical fold, or one that crosses only part of the window, keeps one column. The app handles the fold as a configuration change, so lists and timelines keep their place.
+
+In a split, the keyboard only pushes the bottom pane up. While it is up, the session's bottom pane drops the tabs, the quick replies and the pinned approval, and the conversation shrinks to fit.
+
+#### Cover-screen widget
+
+The widget is a Glance app widget. A Samsung `meta-data` entry offers it on the Galaxy Z Flip's Flex Window. Other phones ignore that entry.
+
+- **Cards.** One card per session, with the ones that need you first, then errors, then working sessions. It shows up to 6 cards and counts the rest.
+- **Locked.** While the phone is locked or its screen is off, the widget shows only what a lock-screen notification shows: "An agent needs you" or a plain prompt to unlock. No session name, line or command.
+- **Buttons.** Deny answers in place from the live approval and needs no unlock, as Deny from a notification does. Every other button asks Android to unlock first. Approve opens the same Approve screen as a notification, and nothing is answered until you choose there.
+- **Replies.** Quick replies are a fixed set, "Yes, go ahead" and "Run the tests", plus a voice reply that you confirm with Send. A card shows them only when no approval waits and the agent is not working.
+- **Rechecking the lock.** After the cards change, the widget checks the lock again 20 seconds later, then once a minute while the same cards show.
+
+[SECURITY.md](../SECURITY.md) describes the known limit of this check.
+
+#### Unfold continuity
+
+While the main screen is off, the widget records the session it shows. It stores a session id and a time, never text. It refreshes the time at most once a minute while the same card stays on top, and writes at once when the top card changes or you tap a card.
+
+When you unfold, Rafiq opens that session at its latest event if all of these hold:
+
+- The record is less than two and a half minutes old, and newer than when the app last left the main screen. The app keeps that time on disk, because Android often stops the process while the phone is closed.
+- No notification or card Open asked for a session. An explicit open wins.
+- You are on the session list or on that same session. It never opens over a draft, Settings, a new session or hook setup.
+- Over another session it opens the target only for a card you tapped within the same window, and Back returns to the session you were in.
+
+An approval on the card waits for your tap in the session. The unfold never answers it. Rafiq is the app you come back to only if it was on the main screen when you closed the phone.
 
 ### Visual design
 

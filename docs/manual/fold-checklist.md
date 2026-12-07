@@ -2,7 +2,7 @@
 
 A maintainer runs this on a Samsung Galaxy Z Flip before every release. No automated test reaches the fold, the cover screen or a lock screen, so this is the only check of them. Layout is also covered by the previews in the code, but previews are not a phone.
 
-It takes about 45 minutes. Run it on the release build, not a debug build, when you have one.
+It takes two to three hours for the 107 rows, longer if you have to build the test sessions first. Run it on the release build, not a debug build, when you have one.
 
 ## How to use it
 

@@ -14,16 +14,19 @@ import java.nio.file.Path
  * A tmux session's folder is its pane's working folder, so it can be anything, `~/.ssh` included. A folder is
  * refused when it is the file system root, your home folder or a folder above it, when it is inside a folder of
  * your home that holds keys and credentials ([PRIVATE_HOME_FOLDERS]), or when it is inside or holds one of
- * [privateFolders]. With [projectRoots] set, it must also be inside one of them.
+ * [privateFolders]. With [projectRoots] set, it must also be inside one of them. With none set, it must also stay
+ * out of the [systemFolders] and out of the home folders of other users, the folders next to yours.
  *
  * @param home your home folder.
- * @param projectRoots the roots from `RAFIQ_PROJECT_ROOTS`. Empty allows any other folder.
+ * @param projectRoots the roots from `RAFIQ_PROJECT_ROOTS`. Empty allows any folder the other rules allow.
  * @param privateFolders folders never served, such as the bridge's data folder with its database and credentials.
+ * @param systemFolders the operating system's own folders, refused when [projectRoots] is empty.
  */
 class FileScope(
     private val home: Path = Path.of(System.getProperty("user.home")),
     projectRoots: List<Path> = emptyList(),
     private val privateFolders: List<Path> = emptyList(),
+    private val systemFolders: List<Path> = SYSTEM_FOLDERS.map(Path::of),
 ) {
     private val roots = projectRoots.takeIf { it.isNotEmpty() }?.let(::PathScope)
 
@@ -37,6 +40,17 @@ class FileScope(
         val real =
             existingFolder(projectPath)
                 ?: throw noProject("The session's project folder is not a folder on your server.")
+        if (!allows(real)) {
+            throw noProject("Rafiq does not show files of this session's folder. Start it in a project folder.")
+        }
+        return ProjectFolder(real)
+    }
+
+    /**
+     * True when [real], a folder with every symlink followed, may be read as a project folder. The diff routes also
+     * ask it about the main repository of a linked worktree, which git reads with the worktree.
+     */
+    internal fun allows(real: Path): Boolean {
         val realHome = realPathOrNull(home)
         val privateHome =
             realHome
@@ -44,19 +58,27 @@ class FileScope(
                     PRIVATE_HOME_FOLDERS.mapNotNull { realPathOrNull(h.resolve(it)) }
                 }.orEmpty()
         val private = privateFolders.mapNotNull(::realPathOrNull)
-        val refused =
-            when {
-                real.parent == null || (realHome != null && realHome.startsWith(real)) -> true
-                privateHome.any(real::startsWith) -> true
-                private.any { real.startsWith(it) || it.startsWith(real) } -> true
-                else -> roots?.containsReal(real) == false
-            }
-        if (refused) {
-            throw noProject(
-                "Rafiq does not show files of this session's folder. Start it in a project folder.",
-            )
+        return when {
+            real.parent == null || (realHome != null && realHome.startsWith(real)) -> false
+            privateHome.any(real::startsWith) -> false
+            private.any { real.startsWith(it) || it.startsWith(real) } -> false
+            roots != null -> roots.containsReal(real)
+            else -> !isSystemOrOtherHome(real, realHome)
         }
-        return ProjectFolder(real)
+    }
+
+    /**
+     * True when [real] is in a system folder, or in a folder next to your home, which is another user's. A folder
+     * inside your own home is neither, also when your home is in a system folder, as `/root` is.
+     */
+    private fun isSystemOrOtherHome(
+        real: Path,
+        realHome: Path?,
+    ): Boolean {
+        if (realHome != null && real.startsWith(realHome)) return false
+        val system = systemFolders.map { realPathOrNull(it) ?: it }
+        val homes = realHome?.parent
+        return system.any(real::startsWith) || (homes != null && real.startsWith(homes))
     }
 
     private fun existingFolder(projectPath: String): Path? =
@@ -70,6 +92,42 @@ class FileScope(
 
     companion object {
         /** Folders of your home that hold keys, tokens and credentials. No session folder may be inside one. */
-        val PRIVATE_HOME_FOLDERS = listOf(".ssh", ".aws", ".gnupg", ".config", ".kube", ".docker", ".local/share")
+        val PRIVATE_HOME_FOLDERS =
+            listOf(
+                ".ssh",
+                ".aws",
+                ".azure",
+                ".gnupg",
+                ".password-store",
+                ".config",
+                ".kube",
+                ".docker",
+                ".local/share",
+                ".claude",
+                ".npm",
+                ".terraform.d",
+                ".gh",
+                // macOS: Keychains and Application Support.
+                "Library",
+            )
+
+        /** The operating system's folders, refused as project folders when no project roots are set. */
+        val SYSTEM_FOLDERS =
+            listOf(
+                "/etc",
+                "/usr",
+                "/bin",
+                "/sbin",
+                "/var",
+                "/private",
+                "/System",
+                "/Library",
+                "/opt",
+                "/proc",
+                "/sys",
+                "/dev",
+                "/boot",
+                "/root",
+            )
     }
 }

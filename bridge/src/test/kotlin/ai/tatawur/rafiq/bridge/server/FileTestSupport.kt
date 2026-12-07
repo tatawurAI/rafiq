@@ -31,14 +31,15 @@ const val FILES_SESSION = "ses_files"
 
 /**
  * A bridge in the test host with one session in [project], and a client that sends the device token. [home] stands
- * in for your home folder, so a test can start a session there.
+ * in for your home folder, so a test can start a session there, and is the one project root: the test's temporary
+ * folder is under a system folder on some systems, which the bridge refuses when no roots are set.
  */
 fun ApplicationTestBuilder.startFileBridge(
     data: Path,
     project: Path,
     home: Path,
     opened: MutableList<BridgeFixture>,
-    scope: FileScope = FileScope(home),
+    scope: FileScope = FileScope(home, projectRoots = listOf(home)),
     differ: GitDiffer = GitDiffer(scope),
     browser: ProjectFileBrowser = ProjectFileBrowser(scope),
 ): HttpClient {

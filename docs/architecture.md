@@ -237,7 +237,7 @@ When an agent needs you and the app is closed, the bridge sends a push through U
 
 Agents sometimes need you to sign in to a provider. The bridge handles two kinds of flow:
 
-- **Device code.** The bridge detects the code and URL in the agent's output and emits an Auth required event. You enter the code in a browser.
+- **Device code.** While a shell command runs, the bridge looks in its output for a sign-in page and a code: GitHub, Microsoft, Google, AWS, or any page the output tells you to visit. For an ACP agent it reads the command's output as the agent reports it. For Claude Code in tmux it reads the pane below the running command, because the hooks carry the output only once the command ends. It emits one `auth_required` event per session, and the same code printed again is the same card. When the command finishes, or the turn or the session ends, it emits `auth_resolved` and the app removes the card. Only https pages on public host names count, never `localhost`, an IP address or a private name. A URL without a code nearby, a code without a URL, a line in a diff and a placeholder code are not a sign-in. Two limits: an agent that reports a command's output only when it ends shows no card, and neither does a command sent to the background.
 - **Localhost redirect.** The app opens the login page in an in-app browser. When the provider redirects to `http://localhost:PORT/...`, the app intercepts that final redirect and posts it to the bridge, which requests it locally so the agent receives it.
 
 ### Previews

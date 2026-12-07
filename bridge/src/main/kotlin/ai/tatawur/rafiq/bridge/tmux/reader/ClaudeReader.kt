@@ -1,5 +1,6 @@
 package ai.tatawur.rafiq.bridge.tmux.reader
 
+import ai.tatawur.rafiq.bridge.auth.AuthFlows
 import ai.tatawur.rafiq.bridge.hook.HookEnvelope
 import ai.tatawur.rafiq.bridge.hook.HookReply
 import ai.tatawur.rafiq.bridge.hook.HookSink
@@ -30,6 +31,7 @@ import java.util.concurrent.ConcurrentHashMap
  * @param devices the ids of the paired devices, for releasing approvals when one is revoked.
  * @param hooksInstalled whether a project has the Rafiq hooks, so a prompt to a project without them is refused.
  * @param projectsDir where Claude Code keeps session records, for panes found by the scan.
+ * @param signIns the bridge's sign-ins, through which a device-code card from a pane is opened.
  */
 @Suppress("LongParameterList", "TooManyFunctions") // Seams for tests; one function per HookSink/TmuxChat member.
 class ClaudeReader(
@@ -48,6 +50,7 @@ class ClaudeReader(
     private val timing: ReaderTiming = ReaderTiming(),
     private val present: (Session) -> Session = { it },
     private val homeDir: Path? = System.getProperty("user.home")?.let { Path.of(it) },
+    private val signIns: AuthFlows = AuthFlows(),
 ) : HookSink,
     TmuxChat {
     private val sessions = ConcurrentHashMap<String, TmuxChatSession>()
@@ -83,6 +86,7 @@ class ClaudeReader(
             homeDir,
             io,
             allows,
+            signIns,
         )
 
     override suspend fun onEvent(envelope: HookEnvelope) {

@@ -67,6 +67,19 @@ class LoggingAuditLog(
             "sha256=${fileSha256?.let(::clean) ?: "deleted"}",
     )
 
+    override fun authCallback(
+        deviceId: String,
+        sessionId: String?,
+        authId: String,
+        provider: String?,
+        port: Int?,
+        outcome: String,
+    ) = write(
+        "Sign-in callback: device=${clean(deviceId)} session=${sessionId?.let(::clean) ?: "-"} " +
+            "auth=${clean(authId)} provider=${provider?.let(::clean) ?: "-"} port=${port ?: "-"} " +
+            "outcome=${clean(outcome)}",
+    )
+
     companion object {
         private val logger = LoggerFactory.getLogger("ai.tatawur.rafiq.bridge.Audit")
         private const val MAX_FIELD = 128

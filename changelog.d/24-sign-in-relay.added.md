@@ -1,0 +1,1 @@
+When a command your agent runs waits for a browser sign-in to come back to `localhost` on your server, your phone can now finish it: the bridge checks the redirect your phone caught and sends it once to the waiting command, and only its status comes back. Set `RAFIQ_AUTH_RELAY=0` to turn it off.

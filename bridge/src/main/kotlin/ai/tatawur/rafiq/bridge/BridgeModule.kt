@@ -1,5 +1,7 @@
 package ai.tatawur.rafiq.bridge
 
+import ai.tatawur.rafiq.bridge.auth.AuthCallbacks
+import ai.tatawur.rafiq.bridge.auth.authRoutes
 import ai.tatawur.rafiq.bridge.files.GitDiffer
 import ai.tatawur.rafiq.bridge.files.ProjectFileBrowser
 import ai.tatawur.rafiq.bridge.hook.HookSetup
@@ -59,6 +61,7 @@ import kotlinx.coroutines.runBlocking
  * @param diffs runs git for `GET /git/diff`.
  * @param push the per-device push registrations, which add `/devices/me/push`. Null keeps them out.
  * @param audit where each Chat prompt and approval answer from a phone is recorded.
+ * @param signIns the sign-in relay, which adds `POST /auth/{id}/callback`. Null keeps it out (`RAFIQ_AUTH_RELAY=0`).
  * @param deviceOf names the device a call came from, for the connection registry and the per-device terminal
  *   limit. By default it is the device the security plugin authenticated the call as.
  */
@@ -77,6 +80,7 @@ fun Application.bridgeModule(
     files: ProjectFileBrowser = ProjectFileBrowser(),
     diffs: GitDiffer = GitDiffer(),
     audit: AuditLog = LoggingAuditLog(),
+    signIns: AuthCallbacks? = null,
     deviceOf: (ApplicationCall) -> String = { it.attributes.getOrNull(DevicePrincipalKey)?.deviceId ?: UNKNOWN_DEVICE },
 ) {
     install(ContentNegotiation) {
@@ -103,6 +107,7 @@ fun Application.bridgeModule(
         projects?.let { projectRoutes(it) }
         fileRoutes(sessions, files, diffs)
         push?.let { pushRoutes(it, deviceOf) }
+        signIns?.let { authRoutes(it, deviceOf) }
         if (devPage) devRoutes(sessions)
         // Open to any caller on purpose, though the host and origin checks still apply: it reveals only
         // liveness and version, and it is what you check first when the phone cannot connect.

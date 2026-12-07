@@ -8,7 +8,9 @@ import ai.tatawur.rafiq.bridge.hook.HookChannel
 import ai.tatawur.rafiq.bridge.hook.HookSettings
 import ai.tatawur.rafiq.bridge.hook.HookSetup
 import ai.tatawur.rafiq.bridge.hook.NoopHookSink
+import ai.tatawur.rafiq.bridge.net.BridgeSessionRoots
 import ai.tatawur.rafiq.bridge.net.SessionPorts
+import ai.tatawur.rafiq.bridge.net.SystemSessionPorts
 import ai.tatawur.rafiq.bridge.projects.FolderCatalog
 import ai.tatawur.rafiq.bridge.push.HttpPushSender
 import ai.tatawur.rafiq.bridge.push.PushNotifier
@@ -74,9 +76,8 @@ fun main(args: Array<String>) {
     val hookDir = terminal?.let { config.dataDir }
     val hooks = hookDir?.let { hookSetup(it, deviceStore) }
     // Built before the tmux source starts, so the reader sees the source's first scan.
-    // Sign-ins (ADR 0015): one registry for every session, so its rules and limits hold across the bridge.
-    val sessionPorts: SessionPorts? = null
-    val signIns = signInFlowsFor(config, eventLog, scope, sessionPorts)
+    // Sign-ins (ADR 0015): device-code cards from the start, redirect sign-ins once authRelay hands over the ports.
+    val signIns = signInFlowsFor(config, eventLog, scope)
     val claude = readerFor(terminal, eventLog, scope, config.dataDir, connections, devices, hooks, signIns)
     reader.set(claude)
     val sessions =
@@ -89,6 +90,16 @@ fun main(args: Array<String>) {
             tmuxChat = claude,
             present = terminal?.source?.let { source -> source::present } ?: { it },
             defaultModes = config.defaultModes,
+        )
+
+    // Sign-in relay and previews (ADR 0015): the ports a session's own processes listen on. The bridge port is
+    // Rafiq's own. The preview slot ports join through `reservedExtra`.
+    // One instance, so the relay and previews cannot disagree. It runs nothing until one of them asks.
+    @Suppress("UnusedPrivateProperty") // The relay and preview routes that take it are not registered yet.
+    val sessionPorts: SessionPorts =
+        SystemSessionPorts(
+            roots = BridgeSessionRoots(sessions::agentProcessId, terminal?.gate),
+            reserved = { setOf(config.port) },
         )
     // Project picker (#35): recent folders come from the sessions you can see, browsing from RAFIQ_PROJECT_ROOTS.
     val projects = FolderCatalog(config.projectRoots, recentPaths = { sessions.sessions().map { it.projectPath } })
@@ -120,7 +131,6 @@ fun main(args: Array<String>) {
                 push = push,
                 files = ProjectFileBrowser(fileScope),
                 diffs = GitDiffer(fileScope),
-                signIns = signInRelayFor(config, signIns, sessionPorts),
             )
             // After the token check, so a request with no token still gets 401 first.
             installIdentityCheck(config.tailscaleLogin)

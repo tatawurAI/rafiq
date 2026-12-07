@@ -148,6 +148,18 @@ class AuthFlowsTest {
         }
 
     @Test
+    fun redirect_flows_open_once_the_bridge_hands_over_its_port_detection() =
+        runTest {
+            ports.listen("ses_a", CALLBACK_PORT)
+            val flows = AuthFlows(scope = backgroundScope, nowMs = { testScheduler.currentTime })
+
+            assertNull(flows.openRedirect("ses_a", "example.com", signInUrl()))
+            flows.usePorts(ports)
+
+            assertNotNull(flows.openRedirect("ses_a", "example.com", signInUrl()))
+        }
+
+    @Test
     fun a_second_flow_in_a_session_supersedes_the_first_whose_callback_is_then_closed() =
         runTest {
             ports.listen("ses_a", CALLBACK_PORT)

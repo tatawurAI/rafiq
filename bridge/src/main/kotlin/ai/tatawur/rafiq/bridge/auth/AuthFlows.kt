@@ -45,7 +45,8 @@ import kotlin.time.Duration.Companion.minutes
  *
  * Thread-safe: every change happens under one lock, and nothing slow runs under it.
  *
- * @param ports the session's ports, or null when they cannot be known, which refuses every redirect flow.
+ * @param ports the session's ports, or null when they cannot be known yet, which refuses every redirect flow. The
+ *   bridge builds its port detection after the sessions that open sign-ins, so it hands it over with [usePorts].
  * @param redirects false when `RAFIQ_AUTH_RELAY=0`: no redirect flow opens, since nothing could finish it.
  * @param emit appends an event to a session's log.
  * @param scope runs the expiry timers and the port watches, or null for none (expiry is then checked only when a
@@ -54,7 +55,7 @@ import kotlin.time.Duration.Companion.minutes
  */
 @Suppress("LongParameterList", "TooManyFunctions") // Test seams; one function per step of the state machine.
 class AuthFlows(
-    private val ports: SessionPorts? = null,
+    ports: SessionPorts? = null,
     private val redirects: Boolean = true,
     private val emit: suspend (sessionId: String, payload: EventPayload) -> Unit = { _, _ -> },
     private val scope: CoroutineScope? = null,
@@ -80,6 +81,18 @@ class AuthFlows(
     }
 
     private val lock = Any()
+
+    @Volatile private var ports: SessionPorts? = ports
+
+    /**
+     * Gives the registry the bridge's port detection, once at start-up. Until then no redirect flow opens. The
+     * bridge builds its one [SessionPorts] from the session manager, which is built after the adapters that hold
+     * this registry, hence a setter and not a constructor parameter.
+     */
+    fun usePorts(ports: SessionPorts) {
+        this.ports = ports
+    }
+
     private val flows = mutableMapOf<String, Flow>()
 
     /** A flow that opened: its id and the events to log, an older flow's `auth_resolved` first when it replaced one. */
@@ -129,6 +142,7 @@ class AuthFlows(
         expiresIn: Duration = DEFAULT_EXPIRY,
     ): Opened? {
         val callback = if (isSignInUrl(url)) CallbackUrlPolicy.signInCallback(url) else null
+        val ports = ports
         val refusal =
             when {
                 !redirects -> "the sign-in relay is off (RAFIQ_AUTH_RELAY=0)"

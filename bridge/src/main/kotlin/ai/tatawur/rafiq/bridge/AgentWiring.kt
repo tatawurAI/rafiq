@@ -80,26 +80,30 @@ internal fun hooksInstalledBy(hooks: HookSetup?): suspend (projectPath: String) 
     { project -> hooks?.preview(project)?.installed ?: false }
 
 /**
- * The bridge's sign-ins. Their events go to the session's log. Without [ports] no redirect sign-in opens, since the
- * bridge could not tell whose port the callback is on. Device-code sign-ins do not need them.
+ * The bridge's sign-ins (ADR 0015), one registry for every session, so its rules and limits hold across the bridge.
+ * Their events go to the session's log. Device-code cards work at once. Redirect sign-ins open only once
+ * [authRelay] has handed over the port detection.
  */
 internal fun signInFlowsFor(
     config: BridgeConfig,
     eventLog: EventLog,
     scope: CoroutineScope,
-    ports: SessionPorts?,
 ): AuthFlows =
     AuthFlows(
-        ports = ports,
         redirects = config.authRelay,
         emit = { sessionId, payload -> eventLog.append(sessionId, payload) },
         scope = scope,
     )
 
-/** `POST /auth/{id}/callback`, or null with `RAFIQ_AUTH_RELAY=0` or without [ports], which leaves the route out. */
-internal fun signInRelayFor(
+/**
+ * Hands [sessionPorts] to the sign-ins and returns `POST /auth/{id}/callback` for `bridgeModule(signIns = ...)`, or
+ * null with `RAFIQ_AUTH_RELAY=0`, which leaves the route out.
+ */
+internal fun authRelay(
     config: BridgeConfig,
     flows: AuthFlows,
-    ports: SessionPorts?,
-): AuthCallbacks? =
-    ports?.takeIf { config.authRelay }?.let { AuthCallbacks(flows, it, LoopbackRelay(), LoggingAuditLog()) }
+    sessionPorts: SessionPorts,
+): AuthCallbacks? {
+    flows.usePorts(sessionPorts)
+    return if (config.authRelay) AuthCallbacks(flows, sessionPorts, LoopbackRelay(), LoggingAuditLog()) else null
+}

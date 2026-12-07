@@ -118,7 +118,7 @@ class BridgeConfig(
                 projectRoots = read(PROJECT_ROOTS)?.let(::parseRoots).orEmpty(),
                 push = read("RAFIQ_PUSH")?.let { parseFlag("RAFIQ_PUSH", it) } ?: true,
                 defaultModes = read(DEFAULT_MODES)?.let { parseDefaultModes(it, agents) }.orEmpty(),
-                authRelay = read(AUTH_RELAY)?.let { parseFlag(AUTH_RELAY, it) } ?: true,
+                authRelay = parseFlagOn(AUTH_RELAY, read(AUTH_RELAY)),
             )
         }
 
@@ -144,6 +144,12 @@ class BridgeConfig(
                 }
                 agent to mode
             }
+
+        /** Like [parseFlag], for a setting that is on when unset. */
+        private fun parseFlagOn(
+            name: String,
+            raw: String?,
+        ): Boolean = raw == null || parseFlag(name, raw)
 
         private fun parseFlag(
             name: String,

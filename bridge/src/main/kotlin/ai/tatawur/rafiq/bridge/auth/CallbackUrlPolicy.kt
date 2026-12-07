@@ -54,16 +54,19 @@ object CallbackUrlPolicy {
      * Rule 1 for the sign-in URL itself (https, public host name) is checked by [SignInPage.parse].
      */
     fun signInCallback(signInUrl: String): CallbackSpec? {
-        if (signInUrl.length > MAX_AUTH_CALLBACK_URL_CHARS || !isPrintableAscii(signInUrl)) return null
-        val query = signInUrl.substringBefore('#').substringAfter('?', "")
-        val params = queryParams(query) ?: return null
+        val params =
+            signInUrl
+                .takeIf { it.length <= MAX_AUTH_CALLBACK_URL_CHARS && isPrintableAscii(it) }
+                ?.let { queryParams(it.substringBefore('#').substringAfter('?', "")) }
+                .orEmpty()
         val redirect = params.singleOrNull { it.first == "redirect_uri" }?.second
-        val states = params.filter { it.first == "state" }
-        if (redirect == null || states.size > 1) return null
-        val decoded = percentDecode(redirect) ?: return null
-        val parsed = parseLoopback(decoded) ?: return null
-        val state = states.singleOrNull()?.let { percentDecode(it.second) ?: return null }
-        return CallbackSpec(parsed.host, parsed.port, parsed.path, state)
+        val states = params.filter { it.first == "state" }.map { percentDecode(it.second) }
+        val parsed = redirect?.let(::percentDecode)?.let(::parseLoopback)
+        return if (parsed != null && states.size <= 1 && states.none { it == null }) {
+            CallbackSpec(parsed.host, parsed.port, parsed.path, states.singleOrNull())
+        } else {
+            null
+        }
     }
 
     /**
@@ -79,17 +82,19 @@ object CallbackUrlPolicy {
         url: String,
         spec: CallbackSpec,
     ): CallbackRequest? {
-        if (url.length > MAX_AUTH_CALLBACK_URL_CHARS || !isPrintableAscii(url)) return null
-        val parsed = parseLoopback(url) ?: return null
-        if (parsed.port != spec.port || parsed.path != spec.path) return null
-        val params = queryParams(parsed.query.orEmpty()) ?: return null
-        if (spec.state != null) {
-            val states = params.filter { it.first == "state" }
-            val sent = states.singleOrNull()?.second?.let(::percentDecode)
-            if (sent != spec.state) return null
+        val parsed =
+            url
+                .takeIf { it.length <= MAX_AUTH_CALLBACK_URL_CHARS }
+                ?.let(::parseLoopback)
+                ?.takeIf { it.port == spec.port && it.path == spec.path }
+        val params = parsed?.let { queryParams(it.query.orEmpty()) }
+        val states = params.orEmpty().filter { it.first == "state" }
+        val stateMatches = spec.state == null || states.singleOrNull()?.second?.let(::percentDecode) == spec.state
+        return if (parsed != null && params != null && stateMatches) {
+            CallbackRequest(parsed.path + (parsed.query?.let { "?$it" } ?: ""))
+        } else {
+            null
         }
-        val target = parsed.path + (parsed.query?.let { "?$it" } ?: "")
-        return CallbackRequest(target)
     }
 
     private class Loopback(
@@ -105,44 +110,49 @@ object CallbackUrlPolicy {
      * `127.1`, `localhost.`, `[::ffff:127.0.0.1]`) fails here without being interpreted.
      */
     private fun parseLoopback(url: String): Loopback? {
-        if (!isPrintableAscii(url) || '#' in url || !url.startsWith(SCHEME) || hasEncodedControl(url)) return null
-        val rest = url.substring(SCHEME.length)
+        val wellFormed =
+            isPrintableAscii(url) && '#' !in url && url.startsWith(SCHEME) &&
+                !ENCODED_CONTROL.containsMatchIn(url) && !BAD_ESCAPE.containsMatchIn(url)
+        val rest = url.removePrefix(SCHEME)
         val authorityEnd = rest.indexOfFirst { it == '/' || it == '?' }.let { if (it < 0) rest.length else it }
-        val authority = rest.substring(0, authorityEnd)
         val afterAuthority = rest.substring(authorityEnd)
-        val (host, port) = hostAndPort(authority) ?: return null
-        val rawPath = afterAuthority.substringBefore('?')
-        val query = if ('?' in afterAuthority) afterAuthority.substringAfter('?') else null
-        val path = rawPath.ifEmpty { "/" }
-        return if (validPercentEscapes(path) && (query == null || validPercentEscapes(query))) {
-            Loopback(host, port, path, query)
-        } else {
-            null
+        val hostPort = if (wellFormed) hostAndPort(rest.substring(0, authorityEnd)) else null
+        return hostPort?.let { (host, port) ->
+            val query = if ('?' in afterAuthority) afterAuthority.substringAfter('?') else null
+            Loopback(host, port, afterAuthority.substringBefore('?').ifEmpty { "/" }, query)
         }
     }
 
     /** The lower-case host and the port of `host:port`, or null for user info, a bad host or a missing port. */
     private fun hostAndPort(authority: String): Pair<String, Int>? {
-        if ('@' in authority || '%' in authority) return null
         val separator = if (authority.startsWith("[")) authority.indexOf("]:") + 1 else authority.indexOf(':')
-        if (separator <= 0) return null
-        val host = authority.substring(0, separator).lowercase()
+        val host = authority.substring(0, separator.coerceAtLeast(0)).lowercase()
         val portText = authority.substring(separator + 1)
-        val port = portText.takeIf { PORT.matches(it) }?.toIntOrNull()?.takeIf { it in 1..MAX_PORT }
-        // The port is compared as text too, so `:08080` is not taken for 8080.
-        return if (host in LOOPBACK_HOSTS && port != null && port.toString() == portText) host to port else null
+        // The port is compared as text too, so `:08085` is not taken for 8085.
+        val port =
+            portText
+                .takeIf { PORT.matches(it) }
+                ?.toIntOrNull()
+                ?.takeIf { it in 1..MAX_PORT && it.toString() == portText }
+        // A host in the list has no `@` or `%`, so user info and escapes fail here.
+        return if (separator > 0 && host in LOOPBACK_HOSTS && port != null) {
+            host to port
+        } else {
+            null
+        }
     }
 
     /** The query's `name=value` pairs, raw, or null for a malformed percent escape. Names are not decoded. */
-    private fun queryParams(query: String): List<Pair<String, String>>? {
-        if (query.isEmpty()) return emptyList()
-        if (!validPercentEscapes(query)) return null
-        return query.split('&').filter(String::isNotEmpty).map { it.substringBefore('=') to it.substringAfter('=', "") }
-    }
+    private fun queryParams(query: String): List<Pair<String, String>>? =
+        if (BAD_ESCAPE.containsMatchIn(query)) {
+            null
+        } else {
+            query.split('&').filter(String::isNotEmpty).map { it.substringBefore('=') to it.substringAfter('=', "") }
+        }
 
     /** Decodes `%XX` escapes. `+` stays as it is. Null for a malformed escape or a decoded control character. */
     private fun percentDecode(text: String): String? {
-        if (!validPercentEscapes(text)) return null
+        if (BAD_ESCAPE.containsMatchIn(text)) return null
         val bytes = java.io.ByteArrayOutputStream()
         var index = 0
         while (index < text.length) {
@@ -155,22 +165,8 @@ object CallbackUrlPolicy {
                 index++
             }
         }
-        val decoded = bytes.toString(Charsets.UTF_8)
-        return decoded.takeIf { value -> value.none { it.isISOControl() } }
+        return bytes.toString(Charsets.UTF_8).takeIf { value -> value.none { it.isISOControl() } }
     }
-
-    private fun validPercentEscapes(text: String): Boolean {
-        var index = text.indexOf('%')
-        while (index >= 0) {
-            if (index + ESCAPE_LENGTH > text.length) return false
-            if (!text.substring(index + 1, index + ESCAPE_LENGTH).all { it in HEX_DIGITS }) return false
-            index = text.indexOf('%', index + 1)
-        }
-        return true
-    }
-
-    /** A percent-encoded control character (`%00` to `%1f`, `%7f`), which no callback needs. */
-    private fun hasEncodedControl(text: String): Boolean = ENCODED_CONTROL.containsMatchIn(text)
 
     /** Visible ASCII only: no space, no control character, no backslash, nothing beyond ASCII. */
     private fun isPrintableAscii(text: String): Boolean = text.all { it in '!'..'~' && it != '\\' }
@@ -179,9 +175,13 @@ object CallbackUrlPolicy {
     private const val MAX_PORT = 65_535
     private const val HEX = 16
     private const val ESCAPE_LENGTH = 3
-    private const val HEX_DIGITS = "0123456789abcdefABCDEF"
     private val PORT = Regex("[0-9]{1,5}")
+
+    /** A percent-encoded control character (`%00` to `%1f`, `%7f`), which no callback needs. */
     private val ENCODED_CONTROL = Regex("(?i)%(?:[01][0-9a-f]|7f)")
+
+    /** A `%` not followed by two hex digits. */
+    private val BAD_ESCAPE = Regex("%(?![0-9a-fA-F]{2})")
 
     /** The only hosts a callback may name, compared as strings in lower case. */
     val LOOPBACK_HOSTS: Set<String> = setOf("localhost", "127.0.0.1", "[::1]")

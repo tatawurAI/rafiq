@@ -80,24 +80,43 @@ class LoopbackRelay(
         left: () -> Duration,
     ): String? {
         val line = StringBuilder()
-        while (line.length < MAX_STATUS_LINE) {
-            val remaining = left()
-            if (remaining <= Duration.ZERO) return null
-            socket.soTimeout = remaining.millis()
-            val byte =
-                try {
-                    input.read()
-                } catch (_: SocketTimeoutException) {
-                    return null
+        var status: String? = null
+        var reading = true
+        while (reading && line.length < MAX_STATUS_LINE) {
+            when (val byte = readByte(socket, input, left())) {
+                -1 -> {
+                    reading = false
                 }
-            when (byte) {
-                -1 -> return null
-                '\n'.code -> return line.toString().removeSuffix("\r")
-                else -> line.append(byte.toChar())
+
+                '\n'.code -> {
+                    status = line.toString().removeSuffix("\r")
+                    reading = false
+                }
+
+                else -> {
+                    line.append(byte.toChar())
+                }
             }
         }
-        return null
+        return status
     }
+
+    /** One byte, or -1 at the end of the stream or when [remaining] runs out first. */
+    private fun readByte(
+        socket: Socket,
+        input: InputStream,
+        remaining: Duration,
+    ): Int =
+        if (remaining <= Duration.ZERO) {
+            -1
+        } else {
+            socket.soTimeout = remaining.millis()
+            try {
+                input.read()
+            } catch (_: SocketTimeoutException) {
+                -1
+            }
+        }
 
     private fun statusOf(line: String): Int? =
         STATUS_LINE

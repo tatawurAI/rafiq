@@ -6,6 +6,7 @@ import ai.tatawur.rafiq.protocol.AuthOutcome
 import ai.tatawur.rafiq.protocol.EventPayload
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
@@ -26,6 +27,7 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /** The sign-in state machine: what opens, what a callback may claim, and every way a flow closes exactly once. */
+@OptIn(ExperimentalCoroutinesApi::class)
 class AuthFlowsTest {
     private val ports = FakeSessionPorts(reserved = setOf(BRIDGE_PORT))
     private val emitted = CopyOnWriteArrayList<Pair<String, EventPayload>>()

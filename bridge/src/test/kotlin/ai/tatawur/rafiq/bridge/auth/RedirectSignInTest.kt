@@ -5,6 +5,7 @@ import ai.tatawur.rafiq.bridge.net.FakeSessionPorts
 import ai.tatawur.rafiq.protocol.AuthKind
 import ai.tatawur.rafiq.protocol.AuthOutcome
 import ai.tatawur.rafiq.protocol.EventPayload
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -18,6 +19,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Finding a localhost-redirect sign-in in an ACP command's output, and opening it once through [AuthFlows]. */
+@OptIn(ExperimentalCoroutinesApi::class)
 class RedirectSignInTest {
     private val ports = FakeSessionPorts()
     private val emitted = CopyOnWriteArrayList<Pair<String, EventPayload>>()

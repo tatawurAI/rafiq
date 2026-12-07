@@ -24,8 +24,9 @@ import kotlinx.serialization.SerializationException
  * 5. The flow's port is still eligible for the flow's session, checked now ([SessionPorts.check]).
  * 6. The flow moves from open to used in one step ([AuthFlows.claim]).
  *
- * Then [LoopbackRelay] sends the request. A connection that does not open puts the flow back ([AuthFlows.connectFailed]).
- * Anything else spends it, and `auth_resolved` is `completed` for a 2xx or 3xx answer and `failed` otherwise.
+ * Then [LoopbackRelay] sends the request. A connection that does not open puts the flow back
+ * ([AuthFlows.connectFailed]). Anything else spends it, and `auth_resolved` is `completed` for a 2xx or 3xx
+ * answer and `failed` otherwise.
  *
  * The URL is never logged, audited, stored or put in a message. Every call leaves one audit line with the device,
  * the flow, its session, provider and port, and how it ended.
@@ -79,44 +80,90 @@ class AuthCallbacks(
         authId: String,
         body: ByteArray,
     ): Outcome {
-        val found =
-            when (val lookup = flows.inspect(authId)) {
-                is AuthFlows.Lookup.Found -> lookup
-                else -> return refusedFor(lookup).also { audited(deviceId, authId, null, it) }
-            }
-        val url = urlOf(body) ?: return invalidBody.also { audited(deviceId, authId, found, it) }
-        val request =
-            CallbackUrlPolicy.check(url, found.callback)
-                ?: return invalidUrl.also { audited(deviceId, authId, found, it) }
-        val port = ports.check(found.sessionId, found.callback.port)
-        if (port !is PortCheck.Eligible) return refusedTarget.also { audited(deviceId, authId, found, it) }
-        val claimed =
-            when (val lookup = flows.claim(authId)) {
-                is AuthFlows.Lookup.Found -> lookup
-                else -> return refusedFor(lookup).also { audited(deviceId, authId, found, it) }
-            }
-        val target = RelayTarget(port.port.address, claimed.callback.port, hostHeader(claimed.callback), request)
+        val step = prepare(authId, body)
         val outcome =
-            when (val result = relay.send(target)) {
-                is LoopbackRelay.Result.Answered -> {
-                    val ok = result.status in SUCCESS_OR_REDIRECT
-                    flows.finished(authId, if (ok) AuthOutcome.COMPLETED else AuthOutcome.FAILED)
-                    Outcome.Delivered(AuthCallbackResponse(delivered = true, upstreamStatus = result.status))
-                }
-
-                LoopbackRelay.Result.NotConnected -> {
-                    flows.connectFailed(authId)
-                    unreachable
-                }
-
-                LoopbackRelay.Result.NoAnswer -> {
-                    flows.finished(authId, AuthOutcome.FAILED)
-                    unreachable
-                }
+            when (step) {
+                is Step.Stop -> step.refused
+                is Step.Go -> send(authId, step.target)
             }
-        audited(deviceId, authId, claimed, outcome)
+        audited(deviceId, authId, step.flow, outcome)
         return outcome
     }
+
+    /** Where a callback stands after the checks: refused, or claimed and ready to send. */
+    private sealed interface Step {
+        val flow: AuthFlows.Lookup.Found?
+
+        class Stop(
+            override val flow: AuthFlows.Lookup.Found?,
+            val refused: Outcome.Refused,
+        ) : Step
+
+        class Go(
+            override val flow: AuthFlows.Lookup.Found,
+            val target: RelayTarget,
+        ) : Step
+    }
+
+    /** Steps 3 to 6, in order. Each runs only when the one before it passed, and only the last changes the flow. */
+    private suspend fun prepare(
+        authId: String,
+        body: ByteArray,
+    ): Step {
+        val flow = flows.inspect(authId)
+        if (flow !is AuthFlows.Lookup.Found) return Step.Stop(null, refusedFor(flow))
+        val url = urlOf(body)
+        val request = url?.let { CallbackUrlPolicy.check(it, flow.callback) }
+        val port = request?.let { ports.check(flow.sessionId, flow.callback.port) }
+        val claimed = (port as? PortCheck.Eligible)?.let { flows.claim(authId) }
+        return when {
+            url == null -> {
+                Step.Stop(flow, invalidBody)
+            }
+
+            request == null -> {
+                Step.Stop(flow, invalidUrl)
+            }
+
+            port !is PortCheck.Eligible -> {
+                Step.Stop(flow, refusedTarget)
+            }
+
+            claimed !is AuthFlows.Lookup.Found -> {
+                Step.Stop(flow, refusedFor(claimed ?: AuthFlows.Lookup.Unknown))
+            }
+
+            else -> {
+                Step.Go(
+                    claimed,
+                    RelayTarget(port.port.address, claimed.callback.port, hostHeader(claimed.callback), request),
+                )
+            }
+        }
+    }
+
+    /** Sends the claimed flow's request and settles the flow by how it went. */
+    private suspend fun send(
+        authId: String,
+        target: RelayTarget,
+    ): Outcome =
+        when (val result = relay.send(target)) {
+            is LoopbackRelay.Result.Answered -> {
+                val ok = result.status in SUCCESS_OR_REDIRECT
+                flows.finished(authId, if (ok) AuthOutcome.COMPLETED else AuthOutcome.FAILED)
+                Outcome.Delivered(AuthCallbackResponse(delivered = true, upstreamStatus = result.status))
+            }
+
+            LoopbackRelay.Result.NotConnected -> {
+                flows.connectFailed(authId)
+                unreachable
+            }
+
+            LoopbackRelay.Result.NoAnswer -> {
+                flows.finished(authId, AuthOutcome.FAILED)
+                unreachable
+            }
+        }
 
     private fun urlOf(body: ByteArray): String? =
         try {

@@ -7,6 +7,7 @@ package ai.tatawur.rafiq.bridge.agent.acp
 import ai.tatawur.rafiq.bridge.auth.AuthFlows
 import ai.tatawur.rafiq.bridge.auth.DeviceCodeDetector
 import ai.tatawur.rafiq.bridge.auth.DeviceCodeWatch
+import ai.tatawur.rafiq.bridge.auth.RedirectSighting
 import ai.tatawur.rafiq.bridge.auth.RedirectSignInDetector
 import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.ApprovalOption
@@ -299,13 +300,15 @@ internal class AcpEventMapper(
         out: MutableList<EventPayload>,
     ) {
         out += signIns.watchFor(call)
-        val running = call.status == ToolCallStatus.PENDING || call.status == ToolCallStatus.IN_PROGRESS
-        val output = call.output
-        if (call.kind != ToolCallKind.COMMAND || !running || output == null) return
-        val redirect = RedirectSignInDetector.detect(output) ?: return
-        if (redirect.url == offeredRedirect) return
+        val redirect = redirectIn(call)?.takeIf { it.url != offeredRedirect } ?: return
         offeredRedirect = redirect.url
         flows.offerRedirect(rafiqSessionId, redirect.provider, redirect.url)
+    }
+
+    /** A localhost-redirect sign-in in the output of [call], a command still running, or null. */
+    private fun redirectIn(call: EventPayload.ToolCall): RedirectSighting? {
+        val running = call.status == ToolCallStatus.PENDING || call.status == ToolCallStatus.IN_PROGRESS
+        return call.output?.takeIf { running && call.kind == ToolCallKind.COMMAND }?.let(RedirectSignInDetector::detect)
     }
 
     private fun streamChunk(

@@ -2,9 +2,13 @@ package ai.tatawur.rafiq.bridge
 
 import ai.tatawur.rafiq.bridge.agent.AgentAdapter
 import ai.tatawur.rafiq.bridge.agent.acp.AcpAgentAdapter
+import ai.tatawur.rafiq.bridge.auth.AuthCallbacks
 import ai.tatawur.rafiq.bridge.auth.AuthFlows
+import ai.tatawur.rafiq.bridge.auth.LoopbackRelay
 import ai.tatawur.rafiq.bridge.hook.HookSetup
+import ai.tatawur.rafiq.bridge.net.SessionPorts
 import ai.tatawur.rafiq.bridge.server.ConnectionRegistry
+import ai.tatawur.rafiq.bridge.server.LoggingAuditLog
 import ai.tatawur.rafiq.bridge.store.EventLog
 import ai.tatawur.rafiq.bridge.tmux.TerminalService
 import ai.tatawur.rafiq.bridge.tmux.reader.ClaudeAgentsCommand
@@ -74,3 +78,28 @@ internal fun claudeReaderFor(
  */
 internal fun hooksInstalledBy(hooks: HookSetup?): suspend (projectPath: String) -> Boolean =
     { project -> hooks?.preview(project)?.installed ?: false }
+
+/**
+ * The bridge's sign-ins. Their events go to the session's log. Without [ports] no redirect sign-in opens, since the
+ * bridge could not tell whose port the callback is on. Device-code sign-ins do not need them.
+ */
+internal fun signInFlowsFor(
+    config: BridgeConfig,
+    eventLog: EventLog,
+    scope: CoroutineScope,
+    ports: SessionPorts?,
+): AuthFlows =
+    AuthFlows(
+        ports = ports,
+        redirects = config.authRelay,
+        emit = { sessionId, payload -> eventLog.append(sessionId, payload) },
+        scope = scope,
+    )
+
+/** `POST /auth/{id}/callback`, or null with `RAFIQ_AUTH_RELAY=0` or without [ports], which leaves the route out. */
+internal fun signInRelayFor(
+    config: BridgeConfig,
+    flows: AuthFlows,
+    ports: SessionPorts?,
+): AuthCallbacks? =
+    ports?.takeIf { config.authRelay }?.let { AuthCallbacks(flows, it, LoopbackRelay(), LoggingAuditLog()) }

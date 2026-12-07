@@ -15,7 +15,7 @@ import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.post
-import io.ktor.utils.io.readRemaining
+import io.ktor.utils.io.readBuffer
 import kotlinx.io.readByteArray
 
 /**
@@ -53,7 +53,7 @@ private suspend fun ApplicationCall.receiveCapped(
         onTooLarge()
         throw PayloadTooLargeException(limit.toLong())
     }
-    val bytes = receiveChannel().readRemaining(limit + 1L).readByteArray()
+    val bytes = receiveChannel().readBuffer(limit + 1L).readByteArray()
     if (bytes.size > limit) {
         onTooLarge()
         throw PayloadTooLargeException(limit.toLong())

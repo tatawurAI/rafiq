@@ -37,11 +37,12 @@ class DeviceCodeWatch(
         source: String,
         sighting: DeviceCodeSighting?,
     ): List<EventPayload> {
-        if (sighting == null || card?.sighting == sighting) return emptyList()
         val opened =
-            flows.openDeviceCode(sessionId, sighting.provider, sighting.url, sighting.code) ?: return emptyList()
-        card = Card(opened.id, source, sighting)
-        return opened.events
+            sighting
+                ?.takeIf { it != card?.sighting }
+                ?.let { flows.openDeviceCode(sessionId, it.provider, it.url, it.code) }
+        if (opened != null && sighting != null) card = Card(opened.id, source, sighting)
+        return opened?.events.orEmpty()
     }
 
     /** The command [source] finished, ending as [outcome]. Its card, if it has one, goes away. */

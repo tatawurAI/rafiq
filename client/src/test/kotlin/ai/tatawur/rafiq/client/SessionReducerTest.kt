@@ -216,6 +216,32 @@ class SessionReducerTest {
     }
 
     @Test
+    fun a_sign_in_notice_carries_the_host_and_callback_port_the_browser_needs() {
+        val redirect =
+            EventPayload.AuthRequired(
+                id = "au_2",
+                provider = "Example",
+                kind = AuthKind.REDIRECT,
+                url = "https://Login.Example.com/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A49152%2Fcb",
+                callbackPort = 49152,
+            )
+        val disguised = redirect.copy(id = "au_3", url = "https://login.example.com@evil.test/authorize")
+
+        val notices =
+            fold(opening + redirect + disguised)
+                .timelines
+                .getValue("main")
+                .filterIsInstance<TimelineItem.Notice>()
+
+        assertEquals(
+            NoticeDetail.SignIn("au_2", "Example", AuthKind.REDIRECT, "login.example.com", null, 49152),
+            notices[0].detail,
+        )
+        // A URL with user info names no host the card could show, so the card offers nothing to open.
+        assertEquals(null, (notices[1].detail as NoticeDetail.SignIn).host)
+    }
+
+    @Test
     fun a_preview_stays_as_a_line_but_can_no_longer_be_opened_once_it_ends() {
         val preview =
             EventPayload.PreviewAvailable(

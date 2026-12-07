@@ -97,6 +97,39 @@ class FileScopeTest {
     }
 
     @Test
+    fun folders_for_libraries_runtime_state_crash_dumps_and_apps_are_system_folders() {
+        val scope = FileScope(home)
+
+        listOf("/run/user", "/lib/modules", "/lib64/security", "/cores/dumps", "/Applications/Editor.app").forEach {
+            assertFalse(scope.allows(Path.of(it)), it)
+        }
+    }
+
+    @Test
+    fun home_slash_allows_system_folders() {
+        val scope = FileScope(home = Path.of("/"))
+        val etc = Path.of("/etc").toRealPath()
+        assertFalse(scope.allows(etc), "HOME=/ allows $etc")
+    }
+
+    @Test
+    fun a_home_that_is_the_root_or_a_system_folder_serves_nothing_without_roots() {
+        val project = folder("code/weather-app")
+
+        // With a home of / every folder would be inside it, and a home that is a system folder vouches for none.
+        assertEquals(
+            FileErrorCodes.NO_PROJECT,
+            refusal(FileScope(Path.of("/"), systemFolders = listOf(system)), project),
+        )
+        assertEquals(FileErrorCodes.NO_PROJECT, refusal(FileScope(Path.of("/"), systemFolders = emptyList()), project))
+        assertEquals(FileErrorCodes.NO_PROJECT, refusal(FileScope(home, systemFolders = listOf(home)), project))
+        assertEquals(FileErrorCodes.NO_PROJECT, refusal(FileScope(dir, systemFolders = listOf(system)), project))
+        // Roots still work.
+        val withRoots = FileScope(Path.of("/"), projectRoots = listOf(home), systemFolders = listOf(system))
+        assertEquals(Path.of(project).toRealPath(), withRoots.folder(project).root)
+    }
+
+    @Test
     fun with_project_roots_set_only_folders_inside_them_are_served() {
         val code = Files.createDirectories(home.resolve("code"))
         val scope = scope(roots = listOf(code))

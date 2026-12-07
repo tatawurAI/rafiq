@@ -4,6 +4,7 @@ import ai.tatawur.rafiq.bridge.projects.PathScope
 import ai.tatawur.rafiq.bridge.projects.realPathOrNull
 import ai.tatawur.rafiq.bridge.sessions.SessionException
 import ai.tatawur.rafiq.protocol.api.FileErrorCodes
+import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
@@ -15,7 +16,10 @@ import java.nio.file.Path
  * refused when it is the file system root, your home folder or a folder above it, when it is inside a folder of
  * your home that holds keys and credentials ([PRIVATE_HOME_FOLDERS]), or when it is inside or holds one of
  * [privateFolders]. With [projectRoots] set, it must also be inside one of them. With none set, it must also stay
- * out of the [systemFolders] and out of the home folders of other users, the folders next to yours.
+ * out of the [systemFolders] and out of the home folders of other users, the folders next to yours. A folder inside
+ * your own home is never a system folder, so a home such as `/var/lib/agent` still serves its projects. But a home
+ * that is `/`, a system folder, or a folder above one cannot vouch for anything: with it and no [projectRoots],
+ * every folder is refused, and the bridge says so once when it starts.
  *
  * @param home your home folder.
  * @param projectRoots the roots from `RAFIQ_PROJECT_ROOTS`. Empty allows any folder the other rules allow.
@@ -29,6 +33,22 @@ class FileScope(
     private val systemFolders: List<Path> = SYSTEM_FOLDERS.map(Path::of),
 ) {
     private val roots = projectRoots.takeIf { it.isNotEmpty() }?.let(::PathScope)
+
+    /** Your home, when it can be told apart from the system's folders. Null for `/`, `/root` or `/usr`, say. */
+    private val ownHome: Path? =
+        realPathOrNull(home)?.takeIf { real ->
+            val system = systemFolders.map { realPathOrNull(it) ?: it }
+            real.parent != null && system.none { it.startsWith(real) }
+        }
+
+    init {
+        if (ownHome == null && roots == null) {
+            LoggerFactory.getLogger(FileScope::class.java).warn(
+                "File access needs RAFIQ_PROJECT_ROOTS when the home folder is / or a system folder. " +
+                    "Until it is set, your phone cannot read files or diffs.",
+            )
+        }
+    }
 
     /**
      * The project folder at [projectPath], a session's folder.
@@ -63,22 +83,22 @@ class FileScope(
             privateHome.any(real::startsWith) -> false
             private.any { real.startsWith(it) || it.startsWith(real) } -> false
             roots != null -> roots.containsReal(real)
-            else -> !isSystemOrOtherHome(real, realHome)
+            ownHome == null -> false
+            else -> !isSystemOrOtherHome(real, ownHome)
         }
     }
 
     /**
      * True when [real] is in a system folder, or in a folder next to your home, which is another user's. A folder
-     * inside your own home is neither, also when your home is in a system folder, as `/root` is.
+     * inside your own home is neither, also when your home is inside a system folder.
      */
     private fun isSystemOrOtherHome(
         real: Path,
-        realHome: Path?,
+        ownHome: Path,
     ): Boolean {
-        if (realHome != null && real.startsWith(realHome)) return false
+        if (real.startsWith(ownHome)) return false
         val system = systemFolders.map { realPathOrNull(it) ?: it }
-        val homes = realHome?.parent
-        return system.any(real::startsWith) || (homes != null && real.startsWith(homes))
+        return system.any(real::startsWith) || real.startsWith(ownHome.parent)
     }
 
     private fun existingFolder(projectPath: String): Path? =
@@ -128,6 +148,11 @@ class FileScope(
                 "/dev",
                 "/boot",
                 "/root",
+                "/run",
+                "/lib",
+                "/lib64",
+                "/cores",
+                "/Applications",
             )
     }
 }

@@ -52,10 +52,17 @@ fun interface ProcessSource {
     fun table(): Map<Long, ProcessEntry>?
 }
 
-/** The process table from one `ps -A -o pid=,ppid=,comm=`. `-A` means every process on both macOS and Linux. */
-internal class PsProcessSource : ProcessSource {
+/**
+ * The process table from one `ps -A -o pid=,ppid=,comm=`. `-A` means every process on both macOS and Linux.
+ *
+ * @param ps the absolute path of `ps`, or null when this machine has none, which reads no table.
+ */
+internal class PsProcessSource(
+    private val ps: String? = locateTool(PS_PATHS),
+    private val run: (List<String>) -> ProcessOutcome = ::runTool,
+) : ProcessSource {
     override fun table(): Map<Long, ProcessEntry>? =
-        (runTool(listOf("ps", "-A", "-o", "pid=,ppid=,comm=")) as? ProcessOutcome.Finished)
+        (ps?.let { run(listOf(it, "-A", "-o", "pid=,ppid=,comm=")) } as? ProcessOutcome.Finished)
             ?.takeIf { it.exit == 0 && !it.overflowed }
             ?.let { ProcessTree.parse(it.out.toString(Charsets.UTF_8)) }
 }
@@ -63,13 +70,18 @@ internal class PsProcessSource : ProcessSource {
 /**
  * Listeners from `lsof -nP -iTCP -sTCP:LISTEN -F ptn`, for macOS. `-n` and `-P` keep lsof from resolving names
  * and ports. lsof exits 1 when it finds nothing, which is an empty list, not a failure.
+ *
+ * @param lsof the absolute path of `lsof`, or null when this machine has none.
  */
 internal class LsofListeners(
+    private val lsof: String? = locateTool(LSOF_PATHS),
     private val run: (List<String>) -> ProcessOutcome = ::runTool,
 ) : ListenerSource {
     override fun list(tree: Set<Long>): ListenerSnapshot =
-        when (val outcome = run(listOf("lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-F", "ptn"))) {
-            ProcessOutcome.NotStarted -> {
+        when (val outcome = lsof?.let { run(listOf(it, "-nP", "-iTCP", "-sTCP:LISTEN", "-F", "ptn")) }) {
+            null,
+            ProcessOutcome.NotStarted,
+            -> {
                 ListenerSnapshot.Unavailable("lsof")
             }
 
@@ -90,13 +102,16 @@ internal class LsofListeners(
 /**
  * Listeners on Linux: `ss -H -ltnp`, and when `ss` is missing or does not work, `/proc/net/tcp` and
  * `/proc/net/tcp6` with the owners found in `/proc/<pid>/fd`.
+ *
+ * @param ss the absolute path of `ss`, or null when this machine has none.
  */
 internal class LinuxListeners(
+    private val ss: String? = locateTool(SS_PATHS),
     private val run: (List<String>) -> ProcessOutcome = ::runTool,
     private val proc: ProcListeners = ProcListeners(),
 ) : ListenerSource {
     override fun list(tree: Set<Long>): ListenerSnapshot {
-        val ss = ss()
+        val ss = fromSs()
         if (ss is ListenerSnapshot.Listed) return ss
         return when (val fallback = proc.list(tree)) {
             is ListenerSnapshot.Unavailable -> {
@@ -109,9 +124,11 @@ internal class LinuxListeners(
         }
     }
 
-    private fun ss(): ListenerSnapshot =
-        when (val outcome = run(listOf("ss", "-H", "-ltnp"))) {
-            ProcessOutcome.NotStarted -> {
+    private fun fromSs(): ListenerSnapshot =
+        when (val outcome = ss?.let { run(listOf(it, "-H", "-ltnp")) }) {
+            null,
+            ProcessOutcome.NotStarted,
+            -> {
                 ListenerSnapshot.Unavailable("ss")
             }
 
@@ -199,6 +216,19 @@ internal fun runTool(command: List<String>): ProcessOutcome =
         cleanEnvironment(environment)
         environment["LC_ALL"] = "C"
     }
+
+/**
+ * The first of [candidates] that is an executable file, or null when none is. The bridge runs its listing tools by
+ * absolute path, found once at start, so a directory early on `PATH` cannot stand in for them.
+ */
+internal fun locateTool(
+    candidates: List<String>,
+    isExecutable: (Path) -> Boolean = Files::isExecutable,
+): String? = candidates.firstOrNull { isExecutable(Path.of(it)) }
+
+internal val PS_PATHS = listOf("/bin/ps", "/usr/bin/ps")
+internal val LSOF_PATHS = listOf("/usr/sbin/lsof", "/usr/bin/lsof", "/sbin/lsof")
+internal val SS_PATHS = listOf("/usr/bin/ss", "/bin/ss", "/usr/sbin/ss", "/sbin/ss")
 
 private const val MAX_OUTPUT_BYTES = 1024 * 1024
 private val TOOL_TIMEOUT = 3.seconds

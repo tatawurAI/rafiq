@@ -41,6 +41,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
  * [startUrl] loads only when [policy] says [WebDecision.Load] for it as a navigation. `loadUrl` does not pass
  * through `shouldOverrideUrlLoading`, so this is the policy's only chance to see the first page.
  *
+ * Leaving the screen ends the page for good. Another screen on top, or a fold that recreates the activity, takes
+ * the browser out of the composition, and the wipe on release takes the page's cookies and storage with it. On
+ * return the browser starts again from [startUrl]: a sign-in starts over at the provider's first page, and a
+ * preview needs a new ticket. This is on purpose. Keeping the WebView alive off screen would keep a provider's
+ * session cookies past the screen they belong to.
+ *
  * @param serviceWorkers see [LockedWebView.create].
  * @param onLeave called when system back has no page left to go back to.
  */

@@ -348,7 +348,7 @@ self.addEventListener('fetch', function () {});
 | PV-13 | While a preview page is open on your phone, stop its dev server. | The page stops updating. Reloading it shows an error, or the card reports it ended. The app does not crash. | [ ] pass [ ] fail |
 | PV-14 | With the preview open, revoke the phone from your server (`rafiq-bridge revoke <id>`). | The preview closes, or its next request is refused (403). The app shows the pairing screen. | [ ] pass [ ] fail |
 | PV-15 | Pair the phone again and open a preview of a running dev server. | Previews work again after a revoke, with a fresh ticket. | [ ] pass [ ] fail |
-| PV-16 | Question: stop every dev server, then open a slot URL (`https://box.example.ts.net:8443/`) in your phone's own browser. What does an idle slot answer? | The proxy for a slot runs only while a preview holds it, so nothing listens, and `tailscale serve` is expected to answer 502 ([setup.md](../setup.md#live-previews)). The proxy's own 503 means "too many connections". Note what you see. | [ ] pass [ ] fail |
+| PV-16 | Stop every dev server, then open a slot URL (`https://box.example.ts.net:8443/`) in your phone's own browser. | An empty 503. Your server holds every slot port from start-up, so an idle slot answers itself and nothing else can take the port. | [ ] pass [ ] fail |
 | PV-17 | Question: with a preview open, open the same slot URL in your phone's own browser. | 403: the browser has no cookie. Note what you see. | [ ] pass [ ] fail |
 | PV-18 | Start a dev server in Docker, or one that detaches from the session. | No card. | [ ] pass [ ] fail |
 

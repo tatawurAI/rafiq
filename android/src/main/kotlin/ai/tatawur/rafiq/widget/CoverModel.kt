@@ -367,9 +367,16 @@ data class CoverShown(
 ) {
     companion object {
         /**
-         * What to remember after the cover screen drew [view] at [nowMs]. A card you acted on stays the answer
-         * while the cover screen still shows it. Otherwise the top card is, since that is the one you saw first.
-         * A locked or empty cover screen showed no session, so [previous] stands.
+         * How long a card you acted on stays the answer, from the tap: as long as an unfold still continues from
+         * it. After that the top card is again, so an old tap cannot outlive that unfold.
+         */
+        const val TAP_HOLDS_FOR_MS = CoverMemoryWrite.FRESH_FOR_MS
+
+        /**
+         * What to remember after the cover screen drew [view] at [nowMs]. A card you acted on stays the answer,
+         * with the time of the tap, while the cover screen still shows it and for at most [TAP_HOLDS_FOR_MS].
+         * Otherwise the top card is, since that is the one you saw first. A locked or empty cover screen showed
+         * no session, so [previous] stands.
          */
         fun afterRender(
             previous: CoverShown?,
@@ -377,10 +384,14 @@ data class CoverShown(
             nowMs: Long,
         ): CoverShown? {
             val cards = (view as? CoverView.Cards)?.cards.orEmpty()
-            val tappedStillShown = previous?.tapped == true && cards.any { it.sessionId == previous.sessionId }
+            val tapHolds =
+                previous != null &&
+                    previous.tapped &&
+                    nowMs - previous.atMs in 0..TAP_HOLDS_FOR_MS &&
+                    cards.any { it.sessionId == previous.sessionId }
             val top = cards.firstOrNull()
             return when {
-                tappedStillShown -> previous?.copy(atMs = nowMs)
+                tapHolds -> previous
                 top != null -> CoverShown(top.sessionId, nowMs, tapped = false)
                 else -> previous
             }
@@ -391,5 +402,52 @@ data class CoverShown(
             action: CoverAction,
             nowMs: Long,
         ): CoverShown? = action.session?.let { CoverShown(it, nowMs, tapped = true) }
+    }
+}
+
+/**
+ * When the widget next checks the lock while it shows cards. A check redraws the widget for the current lock
+ * state, so cards left on a phone that locked while the app was stopped go away. Checks wake the phone, and
+ * Android caps how often an app may do that while idle, so a quiet cover screen is checked less often.
+ */
+sealed interface Recheck {
+    /** Check again in [delayMs]. */
+    data class Arm(
+        val delayMs: Long,
+    ) : Recheck
+
+    /** Leave the check already set as it is. */
+    data object Keep : Recheck
+
+    /** No cards show, so no check is needed. */
+    data object Cancel : Recheck
+
+    companion object {
+        /** After a render that changed what the widget draws. */
+        const val SOON_MS = 20_000L
+
+        /** After a check that found the same cards still showing. */
+        const val CALM_MS = 60_000L
+
+        /**
+         * What to do with the check after a render that drew [next] where [previous] was drawn before.
+         *
+         * @param fromRecheck true when the check itself caused this render.
+         */
+        fun after(
+            previous: CoverView,
+            next: CoverView,
+            fromRecheck: Boolean,
+        ): Recheck =
+            when {
+                next !is CoverView.Cards -> Cancel
+
+                next != previous -> Arm(SOON_MS)
+
+                fromRecheck -> Arm(CALM_MS)
+
+                // An unchanged render from anything else, such as the widget host asking, keeps the check set.
+                else -> Keep
+            }
     }
 }

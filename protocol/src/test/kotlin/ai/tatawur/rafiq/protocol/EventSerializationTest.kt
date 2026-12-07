@@ -41,16 +41,16 @@ class EventSerializationTest {
         val required =
             EventPayload.AuthRequired(
                 id = "au-1",
-                provider = "GitHub",
+                provider = "Example",
                 kind = AuthKind.DEVICE_CODE,
-                url = "https://github.com/login/device",
-                code = "WDJB-MJHT",
+                url = "https://login.example.com/device",
+                code = "ABCD-1234",
             )
 
         assertEquals(
             """{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"auth_required","id":"au-1",""" +
-                """"provider":"GitHub","kind":"device_code","url":"https://github.com/login/device",""" +
-                """"code":"WDJB-MJHT"}}""",
+                """"provider":"Example","kind":"device_code","url":"https://login.example.com/device",""" +
+                """"code":"ABCD-1234"}}""",
             encode(event(required)),
         )
         assertEquals(
@@ -96,7 +96,7 @@ class EventSerializationTest {
         val older =
             decode(
                 """{"session_id":"s-1","seq":8,"ts_ms":0,"payload":{"type":"auth_required","id":"au-1",""" +
-                    """"provider":"GitHub","kind":"redirect","url":"https://github.com/login"}}""",
+                    """"provider":"Example","kind":"redirect","url":"https://login.example.com/authorize"}}""",
             )
 
         assertEquals(null, (older.payload as EventPayload.AuthRequired).callbackPort)

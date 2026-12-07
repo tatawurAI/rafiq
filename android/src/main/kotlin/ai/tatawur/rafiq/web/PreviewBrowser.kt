@@ -46,6 +46,8 @@ fun PreviewBrowserRoute(
         onBrowserFailed = viewModel::onBrowserFailed,
         onOpenOutside = { url -> uriHandler.openUri(url) },
         onClose = onClose,
+        onHttpError = viewModel::onMainFrameHttpError,
+        onRetry = viewModel::retry,
     )
 }
 
@@ -55,6 +57,8 @@ fun PreviewBrowserRoute(
  * dialog shows the real address and offers your phone's own browser.
  *
  * @param onOpenOutside opens an `https` address in the system browser, after you confirmed it.
+ * @param onHttpError the main frame's load of a URL got an HTTP error status.
+ * @param onRetry asks for a new ticket after a failure that allows one.
  */
 @Composable
 fun PreviewBrowserScreen(
@@ -63,6 +67,8 @@ fun PreviewBrowserScreen(
     onOpenOutside: (String) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    onHttpError: (url: String) -> Unit = {},
+    onRetry: () -> Unit = {},
 ) {
     var pageUrl by remember { mutableStateOf<String?>(null) }
     var outside by remember { mutableStateOf<String?>(null) }
@@ -87,6 +93,8 @@ fun PreviewBrowserScreen(
                         override fun onLoadFailed(reason: LoadFailure) = onBrowserFailed()
 
                         override fun onRendererGone() = onBrowserFailed()
+
+                        override fun onMainFrameHttpError(url: String) = onHttpError(url)
                     }
                 LockedBrowser(
                     startUrl = state.ticketUrl,
@@ -100,7 +108,7 @@ fun PreviewBrowserScreen(
             }
 
             is PreviewState.Closed -> {
-                Outcome(closedText(state.reason), onClose)
+                Outcome(closedText(state.reason), onClose, onRetry.takeIf { state.reason.retryable })
             }
         }
     }
@@ -156,6 +164,16 @@ private fun PreviewEndedPreview() {
     RafiqTheme {
         Surface(color = MaterialTheme.colorScheme.background) {
             PreviewBrowserScreen(PreviewState.Closed(PreviewClosed.ENDED), {}, {}, {})
+        }
+    }
+}
+
+@Preview(name = "Preview, failed with retry", widthDp = 360, heightDp = 400)
+@Composable
+private fun PreviewFailedPreview() {
+    RafiqTheme {
+        Surface(color = MaterialTheme.colorScheme.background) {
+            PreviewBrowserScreen(PreviewState.Closed(PreviewClosed.FAILED), {}, {}, {})
         }
     }
 }

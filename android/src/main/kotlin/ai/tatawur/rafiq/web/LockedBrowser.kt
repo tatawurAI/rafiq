@@ -69,6 +69,8 @@ internal fun LockedBrowser(
                 override fun onLoadFailed(reason: LoadFailure) = current.onLoadFailed(reason)
 
                 override fun onRendererGone() = current.onRendererGone()
+
+                override fun onMainFrameHttpError(url: String) = current.onMainFrameHttpError(url)
             }
         }
     val webView = remember { LockedWebView.create(context, policy, forwarding, autofill, serviceWorkers) }

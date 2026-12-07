@@ -83,6 +83,7 @@
   <string name="web_secure">Secure connection</string>
   <string name="web_loading">Loading</string>
   <string name="web_back_to_session">Back to the session</string>
+  <string name="web_try_again">Try again</string>
   <string name="web_not_paired">This phone is not paired with your server, so nothing opens here.</string>
   <string name="sign_in_loading">Opening the sign-in page</string>
   <string name="sign_in_for_provider">Sign-in for %1$s, asked by your server</string>

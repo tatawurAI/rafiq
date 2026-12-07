@@ -278,7 +278,7 @@ internal fun SessionHeader(
                 )
             }
         }
-        ProjectFilesButton()
+        actions.onOpenFiles?.let { ProjectFilesButton(it) }
         actions.onOpenHooks?.let { SessionMenu(it) }
     }
 }

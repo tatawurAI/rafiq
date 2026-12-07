@@ -116,9 +116,6 @@ class AppContainer(
             lock = security.terminalLock,
         )
 
-    /** A session's project files and changes, read from the paired bridge (#22). */
-    val files: ProjectFiles = BridgeProjectFiles(BridgeApi(transport) { storedPairing.credentials.value })
-
     /** Sessions from the cache and the paired bridge. */
     val sessions: SessionRepository =
         SyncingSessionRepository(
@@ -132,6 +129,10 @@ class AppContainer(
             onApplied = if (application.isDebuggable()) { event -> logApplied(event) } else { _ -> },
             onRejected = if (application.isDebuggable()) { status -> logRejected(status) } else { _ -> },
         )
+
+    /** A session's project files and changes, read from the paired bridge (#22). Refusals reach [sessions]. */
+    val files: ProjectFiles =
+        BridgeProjectFiles(BridgeApi(transport) { storedPairing.credentials.value }, onResult = sessions::noteResult)
 
     private companion object {
         // The airplane-mode check compares this log with the bridge's: `adb logcat -s RafiqSeq`.

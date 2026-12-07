@@ -53,6 +53,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 fun ProjectRoute(
     viewModel: ProjectViewModel,
     onBack: () -> Unit,
+    onPairAgain: () -> Unit,
     hinge: Hinge?,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -62,7 +63,7 @@ fun ProjectRoute(
     val inside = state.viewer != null || (state.tab == ProjectTab.FILES && state.folder.path.isNotEmpty())
     BackHandler(enabled = inside) { model.back() }
     val actions =
-        remember(model, onBack) {
+        remember(model, onBack, onPairAgain) {
             ProjectActions(
                 onBack = { if (!model.back()) onBack() },
                 onTab = model::selectTab,
@@ -77,6 +78,7 @@ fun ProjectRoute(
                 onRetryViewer = model::retryViewer,
                 onCloseViewer = model::closeViewer,
                 onWrap = { wrap = it },
+                onPairAgain = onPairAgain,
             )
         }
     ProjectScreen(state, actions, wrap, hinge = hinge)

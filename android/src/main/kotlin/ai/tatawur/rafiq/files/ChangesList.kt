@@ -47,7 +47,7 @@ internal fun ChangesList(
         ScopeSwitch(changes.scope, actions.onScope)
         when (val diff = changes.diff) {
             Loadable.Loading -> ListNote(stringResource(R.string.changes_loading))
-            is Loadable.Failed -> ProblemNote(diff.problem, actions.onRetryChanges)
+            is Loadable.Failed -> ProblemNote(diff, actions.onRetryChanges, actions.onPairAgain)
             is Loadable.Ready -> ChangedFiles(diff.value, actions)
         }
     }

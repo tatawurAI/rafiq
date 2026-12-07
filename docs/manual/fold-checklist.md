@@ -81,7 +81,7 @@ Unfold the phone flat, in portrait.
 |---|---|---|---|
 | O-1 | Open the session list. | One list with the heading, the filter chips (All, Needs you, Working, Done, each with a count), and a "New session" button at the bottom right with its label. Scroll down: the label folds to an icon. | [ ] pass [ ] fail |
 | O-2 | Tap the Needs you chip. | Only sessions waiting on you show. | [ ] pass [ ] fail |
-| O-3 | Open the session with the helper thread. | The header, the tab strip, the timeline, a divider, then the pinned approval (if one is pending), the quick replies and the composer. | [ ] pass [ ] fail |
+| O-3 | Open the session with the helper thread. | The header, the tab strip, the timeline, a divider, then the pinned approval if one is pending, or else the quick replies, and the composer. Quick replies never show while an approval waits. | [ ] pass [ ] fail |
 | O-4 | Scroll the timeline up a screen, while the agent is working. | The timeline stays where you put it. A "New messages" or "Jump to latest" button shows. Tap it: the timeline goes to the latest item. | [ ] pass [ ] fail |
 | O-5 | Open the session with only one thread (start a New session and send nothing). | No tab strip. | [ ] pass [ ] fail |
 | O-6 | With an approval pending, tap one of its options in the tool card in the timeline. | With the approval lock on, a fingerprint prompt appears first. After you pass it the card shows "Sending" and then the answer. The pinned card never shows the same request twice: it hides while its tool card is on screen. | [ ] pass [ ] fail |
@@ -105,7 +105,7 @@ In every row below, the hinge band is a dark band over the crease. Check each ti
 | H-2 | Scroll the list in the top pane. | The list scrolls. The bottom pane does not move. | [ ] pass [ ] fail |
 | H-3 | Tap a filter chip in the bottom pane. | The list in the top pane filters. | [ ] pass [ ] fail |
 | H-4 | With an approval waiting, tap Approve in the bottom pane. | With the approval lock on, a fingerprint prompt appears. After you pass it, the card shows that it is sending, and the answer shows on the session. | [ ] pass [ ] fail |
-| H-5 | Open the session with the helper thread. | Above the hinge: the header, a divider and the timeline. Below: the thread tabs, then the pinned approval (if any), the quick replies, and the composer on the bottom edge. The tabs are not above the hinge. | [ ] pass [ ] fail |
+| H-5 | Open the session with the helper thread. | Above the hinge: the header, a divider and the timeline. Below: the thread tabs, then the pinned approval if one is pending, or else the quick replies, and the composer on the bottom edge. Quick replies never show while an approval waits. The tabs are not above the hinge. | [ ] pass [ ] fail |
 | H-6 | Tap a helper's tab in the bottom pane. | The timeline above the hinge switches to that thread. | [ ] pass [ ] fail |
 | H-7 | With an approval pending, look at the bottom pane. | The pinned approval at full size, with every option on a button at least 56dp tall. A request too long for the card shows up to three lines and "See full command". You must open the full command before you can answer it. Tap the request: the timeline above jumps to its tool card. | [ ] pass [ ] fail |
 | H-8 | Tap the composer. | The keyboard opens. Only the bottom pane moves up. The bottom pane shrinks to the feedback line and the composer, and the top pane takes the rest. The thread tabs and the pinned approval hide while you type. The composer keeps focus and the keyboard stays up. | [ ] pass [ ] fail |

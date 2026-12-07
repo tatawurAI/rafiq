@@ -224,7 +224,9 @@ export RAFIQ_PROJECT_ROOTS=/srv/projects,/srv/sandbox
 - Hidden folders are not listed, and a folder shows at most 500 folders.
 - Without the setting, nothing can be browsed. Recent projects and a typed path still work.
 - The roots are a browsing aid, not a boundary. A typed path to any existing folder on your server still starts a session.
-- The roots do limit the file and diff views. With roots set, your phone can read files and diffs only of a session whose folder is inside one. Without them, the bridge still refuses system folders such as `/etc`, `/var` and `/opt`, and the home folders of other users. Set roots if your projects live in such a folder, for example `/srv` or `/var/www`.
+- The roots do limit the file and diff views. With roots set, your phone can read files and diffs only of a session whose folder is inside one.
+- Setting `RAFIQ_PROJECT_ROOTS` is recommended. Without it, your phone can browse the files of any session folder that is not a system folder or a private folder. The bridge refuses system folders such as `/etc`, `/var`, `/opt` and `/Applications`, private folders such as `~/.ssh`, and the home folders of other users. Folders such as `/srv`, `/tmp`, `/mnt` and `/Volumes` are allowed. Set roots if your projects live in a system folder, for example `/var/www`.
+- If the bridge's home folder is `/` or a system folder, as it can be for a container or a system service, file access needs `RAFIQ_PROJECT_ROOTS`. Without it, every session's files and diffs are refused, and the bridge logs this once when it starts.
 
 `RAFIQ_DEFAULT_MODES` sets the permission mode a session starts in when you do not pick one, as `agent=mode` pairs separated by commas. Set it so sessions from your phone ask before edits and commands, whatever your server's own agent settings say:
 

@@ -23,7 +23,12 @@ private val killer =
  * of the processes the bridge starts for tmux and for the agent list: they have no use for it.
  */
 internal fun cleanEnvironment(builder: ProcessBuilder) {
-    builder.environment().keys.removeIf { it == "TMUX" || it.startsWith("RAFIQ_") }
+    cleanEnvironment(builder.environment())
+}
+
+/** The same rule as for a [ProcessBuilder], for a runner that hands out the environment map itself. */
+internal fun cleanEnvironment(environment: MutableMap<String, String>) {
+    environment.keys.removeIf { it == "TMUX" || it.startsWith("RAFIQ_") }
 }
 
 /**

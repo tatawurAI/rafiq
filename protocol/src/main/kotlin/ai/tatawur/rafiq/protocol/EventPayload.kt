@@ -144,6 +144,10 @@ sealed interface EventPayload {
      *
      * @property code the code to enter, for a device-code flow.
      * @property expiresAtMs when the sign-in lapses, in milliseconds since the Unix epoch.
+     * @property callbackPort for a [AuthKind.REDIRECT] flow, the port of the tool waiting on your server for the
+     *   final redirect. The sign-in browser intercepts a top-level navigation to a loopback host on exactly this
+     *   port and posts its URL to `POST /auth/{id}/callback`, so the app never parses the sign-in URL. Null for
+     *   every other kind, and from a bridge that does not relay.
      */
     @Serializable
     @SerialName("auth_required")
@@ -154,9 +158,34 @@ sealed interface EventPayload {
         @SerialName("url") val url: String,
         @SerialName("code") val code: String? = null,
         @SerialName("expires_at_ms") val expiresAtMs: Long? = null,
+        @SerialName("callback_port") val callbackPort: Int? = null,
     ) : Known
 
-    /** A process in the session started listening on a port that your phone can open. */
+    /**
+     * A sign-in from an [AuthRequired] is no longer waiting on you. The app removes its card when this
+     * arrives. The bridge sends one per [AuthRequired]: when the flow completes or fails, when the turn or
+     * the session ends, or when a different code takes the card's place.
+     *
+     * @property id the [AuthRequired.id] it clears.
+     * @property outcome why the card went away. The app removes the card whatever the outcome.
+     */
+    @Serializable
+    @SerialName("auth_resolved")
+    data class AuthResolved(
+        @SerialName("id") val id: String,
+        @SerialName("outcome") val outcome: AuthOutcome = AuthOutcome.UNKNOWN,
+    ) : Known
+
+    /**
+     * A process in the session started listening on a port that your phone can open.
+     *
+     * @property url the preview's public origin on your server. It carries no ticket and must not be opened
+     *   directly: the proxy refuses it without a cookie. The app calls `POST /previews/{id}/open` and loads the
+     *   URL that answer returns.
+     * @property label what is listening, as `<command name> on port <n>`. It comes from the process name, so it is
+     *   untrusted text and the app shows it as plain text.
+     * @property port the port the dev server listens on, on your server.
+     */
     @Serializable
     @SerialName("preview_available")
     data class PreviewAvailable(
@@ -164,6 +193,18 @@ sealed interface EventPayload {
         @SerialName("url") val url: String,
         @SerialName("label") val label: String,
         @SerialName("port") val port: Int,
+    ) : Known
+
+    /**
+     * A preview from a [PreviewAvailable] is gone: its port stopped listening, its session ended, or the bridge
+     * restarted. The app removes the card's open action when this arrives. Its URL no longer works.
+     *
+     * @property id the [PreviewAvailable.id] it ends.
+     */
+    @Serializable
+    @SerialName("preview_ended")
+    data class PreviewEnded(
+        @SerialName("id") val id: String,
     ) : Known
 
     /**

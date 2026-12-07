@@ -2,6 +2,7 @@
 
 package ai.tatawur.rafiq.client
 
+import ai.tatawur.rafiq.client.web.WebUrl
 import ai.tatawur.rafiq.protocol.AgentThread
 import ai.tatawur.rafiq.protocol.ApprovalOutcome
 import ai.tatawur.rafiq.protocol.ContentBlock
@@ -83,8 +84,45 @@ private fun SessionScreenState.apply(event: Event): SessionScreenState =
         is EventPayload.TurnProgress -> trackProgress(payload)
         is EventPayload.PromptDelivery -> copy(deliveries = deliveries + (payload.clientId to payload))
         is EventPayload.ChatIncomplete -> putChatIncomplete(payload, event.seq)
+        is EventPayload.AuthResolved, is EventPayload.PreviewEnded -> settleNotice(payload)
         else -> putNotice(noticeFor(payload, event.seq))
     }
+
+/**
+ * An event that ends what an earlier notice offered. A sign-in that is over leaves nothing to act on, so its card
+ * goes, and its outcome is kept for a sign-in browser still open on it. A preview that ended stays in the history
+ * as a line that no longer opens anything.
+ */
+private fun SessionScreenState.settleNotice(payload: EventPayload): SessionScreenState =
+    when (payload) {
+        is EventPayload.AuthResolved -> {
+            removeNotice("auth:${payload.id}").copy(authOutcomes = authOutcomes + (payload.id to payload.outcome))
+        }
+
+        is EventPayload.PreviewEnded -> {
+            closeNotice("preview:${payload.id}")
+        }
+
+        else -> {
+            this
+        }
+    }
+
+/** Keeps a notice where it is but takes away what tapping it opened. */
+private fun SessionScreenState.closeNotice(key: String): SessionScreenState =
+    copy(
+        timelines =
+            timelines.mapValues { (_, items) ->
+                items.map { if (it is TimelineItem.Notice && it.key == key) it.copy(url = null) else it }
+            },
+    )
+
+/** Takes a notice off whichever timeline holds it. */
+private fun SessionScreenState.removeNotice(key: String): SessionScreenState =
+    copy(
+        timelines =
+            timelines.mapValues { (_, items) -> items.filterNot { it is TimelineItem.Notice && it.key == key } },
+    )
 
 /** A turn that ends, or one whose phase this build does not know, leaves no progress line. */
 private fun SessionScreenState.trackProgress(payload: EventPayload.TurnProgress): SessionScreenState =
@@ -121,11 +159,26 @@ private fun noticeFor(
                 NoticeKind.AUTH_REQUIRED,
                 payload.code?.let { "${payload.provider}: $it" } ?: payload.provider,
                 payload.url,
+                NoticeDetail.SignIn(
+                    authId = payload.id,
+                    provider = payload.provider,
+                    kind = payload.kind,
+                    host = WebUrl.parse(payload.url)?.takeIf { !it.hasUserInfo }?.host,
+                    code = payload.code,
+                    callbackPort = payload.callbackPort,
+                ),
             )
         }
 
         is EventPayload.PreviewAvailable -> {
-            TimelineItem.Notice("preview:${payload.id}", seq, NoticeKind.PREVIEW, payload.label, payload.url)
+            TimelineItem.Notice(
+                "preview:${payload.id}",
+                seq,
+                NoticeKind.PREVIEW,
+                payload.label,
+                payload.url,
+                NoticeDetail.Preview(payload.id, payload.label, payload.port),
+            )
         }
 
         is EventPayload.FileChanged -> {

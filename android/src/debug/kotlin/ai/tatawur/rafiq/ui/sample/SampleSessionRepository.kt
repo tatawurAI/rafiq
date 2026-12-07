@@ -18,7 +18,9 @@ import ai.tatawur.rafiq.protocol.SessionMode
 import ai.tatawur.rafiq.protocol.ThreadKind
 import ai.tatawur.rafiq.protocol.ToolCallKind
 import ai.tatawur.rafiq.protocol.ToolCallStatus
+import ai.tatawur.rafiq.protocol.api.AuthCallbackResponse
 import ai.tatawur.rafiq.protocol.api.HookSetupPreview
+import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
 import ai.tatawur.rafiq.protocol.api.ProjectFolderListing
 import ai.tatawur.rafiq.protocol.api.ProjectsOverview
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
@@ -233,6 +235,14 @@ class SampleSessionRepository(
         window: Int?,
         lines: Int,
     ): CommandResult<TerminalHistory> = CommandResult.NotFound
+
+    // The sample has no server behind it, so there is no sign-in to relay and no preview to open.
+    override suspend fun postAuthCallback(
+        authId: String,
+        url: String,
+    ): CommandResult<AuthCallbackResponse> = CommandResult.NotFound
+
+    override suspend fun openPreview(previewId: String): CommandResult<PreviewOpenResponse> = CommandResult.NotFound
 
     private suspend fun resolve(
         card: ApprovalCard,

@@ -7,6 +7,8 @@ import ai.tatawur.rafiq.client.pairing.DevicePairingApi
 import ai.tatawur.rafiq.client.sync.BridgeApi
 import ai.tatawur.rafiq.client.sync.PairingProbe
 import ai.tatawur.rafiq.client.sync.SyncingSessionRepository
+import ai.tatawur.rafiq.files.BridgeProjectFiles
+import ai.tatawur.rafiq.files.ProjectFiles
 import ai.tatawur.rafiq.pairing.DevicePairing
 import ai.tatawur.rafiq.pairing.OkHttpDeviceRevoker
 import ai.tatawur.rafiq.pairing.StoredPairingRepository
@@ -127,6 +129,10 @@ class AppContainer(
             onApplied = if (application.isDebuggable()) { event -> logApplied(event) } else { _ -> },
             onRejected = if (application.isDebuggable()) { status -> logRejected(status) } else { _ -> },
         )
+
+    /** A session's project files and changes, read from the paired bridge (#22). Refusals reach [sessions]. */
+    val files: ProjectFiles =
+        BridgeProjectFiles(BridgeApi(transport) { storedPairing.credentials.value }, onResult = sessions::noteResult)
 
     private companion object {
         // The airplane-mode check compares this log with the bridge's: `adb logcat -s RafiqSeq`.

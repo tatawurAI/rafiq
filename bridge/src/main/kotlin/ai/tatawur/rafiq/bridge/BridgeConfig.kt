@@ -1,5 +1,6 @@
 package ai.tatawur.rafiq.bridge
 
+import ai.tatawur.rafiq.bridge.preview.PreviewSettings
 import ai.tatawur.rafiq.bridge.tmux.TerminalSettings
 import java.nio.file.Path
 
@@ -28,6 +29,9 @@ import java.nio.file.Path
  * @property defaultModes from `RAFIQ_DEFAULT_MODES`, as `agent=mode` pairs separated by commas: the permission mode
  *   a session of that agent starts in when the phone does not choose one. An agent with no entry starts in
  *   whatever mode the agent itself defaults to.
+ * @property authRelay from `RAFIQ_AUTH_RELAY`: whether the bridge relays a localhost-redirect sign-in from your phone
+ *   to the tool waiting on your server (ADR 0015). On by default; `0` leaves out the route and opens no such sign-in.
+ * @property previews live previews, from `RAFIQ_PREVIEW_SLOTS` and `RAFIQ_PREVIEW_HOST`. Off unless slots are set.
  */
 class BridgeConfig(
     val bindAddress: String,
@@ -42,6 +46,8 @@ class BridgeConfig(
     val projectRoots: List<Path> = emptyList(),
     val push: Boolean = true,
     val defaultModes: Map<String, String> = emptyMap(),
+    val authRelay: Boolean = true,
+    val previews: PreviewSettings = PreviewSettings.OFF,
 ) {
     // Configuration objects end up in logs. The token must never be one of the things printed.
     override fun toString(): String =
@@ -49,7 +55,7 @@ class BridgeConfig(
             "deviceToken=${if (deviceToken == null) "unset" else "set"}, agents=${agents.map(AgentSpec::id)}, " +
             "devPage=$devPage, allowedHosts=$allowedHosts, tmux=${terminal.enabled}, terminal=${terminal.terminal}, " +
             "tailscaleLogin=${if (tailscaleLogin == null) "unset" else "set"}, projectRoots=$projectRoots, " +
-            "push=$push, defaultModes=$defaultModes)"
+            "push=$push, defaultModes=$defaultModes, authRelay=$authRelay, previews=$previews)"
 
     companion object {
         const val DEFAULT_BIND_ADDRESS = "127.0.0.1"
@@ -97,6 +103,12 @@ class BridgeConfig(
                 "$TAILSCALE_LOGIN is set, so RAFIQ_BIND_ADDRESS must be a loopback address, got '$bindAddress'. " +
                     "The identity header can be trusted only from tailscale serve on the same machine."
             }
+            val allowedHosts =
+                read("RAFIQ_ALLOWED_HOSTS")
+                    ?.split(',')
+                    ?.map { it.trim().lowercase() }
+                    .orEmpty()
+                    .filter(String::isNotEmpty)
             return BridgeConfig(
                 bindAddress = bindAddress,
                 port = port,
@@ -104,17 +116,14 @@ class BridgeConfig(
                 deviceToken = token,
                 agents = agents,
                 devPage = parseFlag("RAFIQ_DEV_PAGE", read("RAFIQ_DEV_PAGE")),
-                allowedHosts =
-                    read("RAFIQ_ALLOWED_HOSTS")
-                        ?.split(',')
-                        ?.map { it.trim().lowercase() }
-                        .orEmpty()
-                        .filter(String::isNotEmpty),
+                allowedHosts = allowedHosts,
                 terminal = TerminalSettings.fromEnvironment(::read, bindAddress),
                 tailscaleLogin = tailscaleLogin,
                 projectRoots = read(PROJECT_ROOTS)?.let(::parseRoots).orEmpty(),
                 push = read("RAFIQ_PUSH")?.let { parseFlag("RAFIQ_PUSH", it) } ?: true,
                 defaultModes = read(DEFAULT_MODES)?.let { parseDefaultModes(it, agents) }.orEmpty(),
+                authRelay = parseFlagOn(AUTH_RELAY, read(AUTH_RELAY)),
+                previews = PreviewSettings.fromEnvironment(::read, allowedHosts, port),
             )
         }
 
@@ -140,6 +149,12 @@ class BridgeConfig(
                 }
                 agent to mode
             }
+
+        /** Like [parseFlag], for a setting that is on when unset. */
+        private fun parseFlagOn(
+            name: String,
+            raw: String?,
+        ): Boolean = raw == null || parseFlag(name, raw)
 
         private fun parseFlag(
             name: String,
@@ -176,6 +191,7 @@ class BridgeConfig(
 
         private const val PROJECT_ROOTS = "RAFIQ_PROJECT_ROOTS"
         private const val DEFAULT_MODES = "RAFIQ_DEFAULT_MODES"
+        private const val AUTH_RELAY = "RAFIQ_AUTH_RELAY"
 
         /** The variable that turns on the Tailscale identity check. */
         const val TAILSCALE_LOGIN = "RAFIQ_TAILSCALE_LOGIN"

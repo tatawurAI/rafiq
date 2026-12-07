@@ -171,11 +171,12 @@ fun TestScope.reader(
     projectsDir: java.nio.file.Path? = null,
     present: (Session) -> Session = { it },
     homeDir: java.nio.file.Path? = null,
+    allows: (String) -> Boolean = { it == "weather-app" },
 ) = ClaudeReader(
     log = log,
     io = io,
     statuses = statuses,
-    allows = { it == "weather-app" },
+    allows = allows,
     scope = backgroundScope,
     registry = registry,
     devices = devices,

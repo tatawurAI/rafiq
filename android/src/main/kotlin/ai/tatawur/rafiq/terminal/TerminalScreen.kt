@@ -8,6 +8,7 @@ import ai.tatawur.rafiq.client.terminal.TerminalPort
 import ai.tatawur.rafiq.client.terminal.TerminalStatus
 import ai.tatawur.rafiq.client.terminal.viewportCells
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
+import ai.tatawur.rafiq.ui.components.SecureWindow
 import ai.tatawur.rafiq.ui.fold.FoldSplit
 import ai.tatawur.rafiq.ui.fold.Hinge
 import ai.tatawur.rafiq.ui.fold.previewHalfFoldHinge
@@ -21,8 +22,6 @@ import android.net.Uri
 import android.text.TextPaint
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
-import android.view.WindowManager
-import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -232,14 +231,10 @@ private fun clipboardText(context: Context): String {
 /** Blocks screenshots while Terminal shows, and the pinch gesture with it. */
 @Composable
 private fun GuardWindow() {
-    val window = LocalActivity.current?.window
-    DisposableEffect(window) {
-        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    SecureWindow()
+    DisposableEffect(Unit) {
         MultiTouchGate.active = true
-        onDispose {
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            MultiTouchGate.active = false
-        }
+        onDispose { MultiTouchGate.active = false }
     }
 }
 

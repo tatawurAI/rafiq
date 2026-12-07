@@ -55,13 +55,14 @@ Read [docs/architecture.md](docs/architecture.md) for the full picture.
 
 ## Status
 
-Rafiq is pre-alpha. The bridge runs Claude Code sessions over ACP and in tmux, and the app pairs with it by QR code, lists your sessions, streams their threads, and lets you answer approvals and send prompts. Pushes tell you when an agent needs you, and you can deny, approve or reply from the notification. On a Galaxy Z Flip, the screen splits at the hinge in Flex Mode, a cover-screen widget shows your sessions, and unfolding the phone opens the session you last saw on the cover screen. To install the bridge without a JDK, see [docs/install.md](docs/install.md). To set it up, run `rafiq-bridge setup`; see [docs/setup.md](docs/setup.md). Plans and progress are on the [GitHub milestones page](https://github.com/tatawurAI/rafiq/milestones).
+Rafiq is pre-alpha. The bridge runs Claude Code sessions over ACP and in tmux, and the app pairs with it by QR code, lists your sessions, streams their threads, and lets you answer approvals and send prompts. Pushes tell you when an agent needs you, and you can deny, approve or reply from the notification. On a Galaxy Z Flip, the screen splits at the hinge in Flex Mode, a cover-screen widget shows your sessions, and unfolding the phone opens the session you last saw on the cover screen. You can read a session's project files and git changes from your phone, sign an agent in through a browser inside the app, and open a dev server the agent started as a live preview. To install the bridge without a JDK, see [docs/install.md](docs/install.md). To set it up, run `rafiq-bridge setup`; see [docs/setup.md](docs/setup.md). Plans and progress are on the [GitHub milestones page](https://github.com/tatawurAI/rafiq/milestones).
 
 ## Requirements
 
 - JDK 21, only to build from source. The release download of the bridge brings its own Java runtime; see [docs/install.md](docs/install.md).
 - The Android SDK, to build the app. The app needs Android 12 (API 31) or newer.
 - [Tailscale](https://tailscale.com) on your server and on your phone
+- git 2.31 or newer on your server, for diffs
 - An ACP adapter for your agent, installed on your server. For Claude Code that is `claude-agent-acp`, from npm, and Claude Code itself must be signed in on the server:
 
   ```sh

@@ -133,7 +133,7 @@ internal fun Timeline(
         ) {
             items(items, key = { it.key }, contentType = { it::class }) { item ->
                 val answerBelow = answersBelow(pinnedAnsweredBelow, item, state.pinned?.id)
-                TimelineEntry(item, state.answering, actions.onApprove, answerBelow, actions.openTerminal())
+                TimelineEntry(item, state.answering, answerBelow, actions)
             }
             items(echoes, key = { "echo:${it.clientId}" }) { echo -> PromptEchoItem(echo) }
             if (progress != null) item(key = "progress") { ProgressLine(progress) }
@@ -151,9 +151,8 @@ internal fun Timeline(
 private fun TimelineEntry(
     item: TimelineItem,
     answering: Set<String>,
-    onApprove: (approvalId: String, optionId: String) -> Unit,
     answerBelow: Boolean,
-    onOpenTerminal: (() -> Unit)?,
+    actions: SessionActions,
 ) {
     when (item) {
         is TimelineItem.Message -> {
@@ -167,13 +166,19 @@ private fun TimelineEntry(
                 expanded = expanded,
                 onToggle = { expanded = !expanded },
                 answering = item.approval?.id in answering,
-                onAnswer = { optionId -> item.approval?.let { onApprove(it.id, optionId) } },
+                onAnswer = { optionId -> item.approval?.let { actions.onApprove(it.id, optionId) } },
                 answerBelow = answerBelow,
+                onShowChange = actions.onShowChange,
             )
         }
 
         is TimelineItem.Notice -> {
-            NoticeLine(item, onOpenTerminal = onOpenTerminal)
+            NoticeLine(
+                item,
+                onOpenTerminal = actions.openTerminal(),
+                onOpenSignIn = actions.onOpenSignIn,
+                onOpenPreview = actions.onOpenPreview,
+            )
         }
     }
 }

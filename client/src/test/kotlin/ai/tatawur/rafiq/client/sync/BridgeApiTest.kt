@@ -2,6 +2,14 @@ package ai.tatawur.rafiq.client.sync
 
 import ai.tatawur.rafiq.client.CommandResult
 import ai.tatawur.rafiq.client.ConnectionState
+import ai.tatawur.rafiq.protocol.FileChangeKind
+import ai.tatawur.rafiq.protocol.api.AuthCallbackResponse
+import ai.tatawur.rafiq.protocol.api.AuthErrorCodes
+import ai.tatawur.rafiq.protocol.api.AuthRelayErrorCodes
+import ai.tatawur.rafiq.protocol.api.DiffScope
+import ai.tatawur.rafiq.protocol.api.FileErrorCodes
+import ai.tatawur.rafiq.protocol.api.PreviewErrorCodes
+import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
 import kotlinx.coroutines.test.runTest
 import java.io.IOException
 import kotlin.random.Random
@@ -54,6 +62,31 @@ class BridgeApiTest {
         }
 
     @Test
+    fun a_refusal_noted_from_a_call_made_elsewhere_shows_in_the_connection() =
+        runTest {
+            // File reads go through their own BridgeApi and report back with noteResult.
+            val repository =
+                SyncingSessionRepository(
+                    http = { throw IOException("This test sends nothing.") },
+                    source = { _, _ -> throw IOException("This test opens no sockets.") },
+                    store = InMemoryEventStore(),
+                    conditions = FakeConditions(),
+                    credentials = pairedWith(),
+                    scope = backgroundScope,
+                    nowMs = { testScheduler.currentTime },
+                    random = Random(seed = 1),
+                )
+
+            repository.noteResult(CommandResult.Failed(AuthErrorCodes.IDENTITY_MISMATCH, "x"))
+            testScheduler.runCurrent()
+            assertEquals(ConnectionState.IdentityRefused, repository.connection.value)
+
+            repository.noteResult(CommandResult.Unauthorized)
+            testScheduler.runCurrent()
+            assertEquals(ConnectionState.Unauthorized, repository.connection.value)
+        }
+
+    @Test
     fun the_wave_two_routes_send_what_the_bridge_reads() =
         runTest {
             val requests = mutableListOf<HttpRequest>()
@@ -73,6 +106,128 @@ class BridgeApiTest {
                 "https://bridge.example.ts.net/terminal/history?session=tmux-weather-app&window=2&lines=5000",
                 requests[2].url,
             )
+        }
+
+    @Test
+    fun the_file_routes_encode_paths_and_cursors_as_query_values() =
+        runTest {
+            val requests = mutableListOf<HttpRequest>()
+            val api =
+                BridgeApi({ request -> HttpResponse(200, """{"path":""}""").also { requests += request } }) {
+                    BridgeCredentials("https://bridge.example.ts.net", "test-token")
+                }
+
+            api.files("tmux-weather-app")
+            api.files("tmux-weather-app", "src/main app", after = "b&c.kt")
+            api.fileContent("tmux-weather-app", "docs/read me#1.md")
+            api.gitDiff("tmux-weather-app")
+            api.gitDiff("tmux-weather-app", DiffScope.STAGED, path = "src/a+b.kt")
+
+            val base = "https://bridge.example.ts.net"
+            assertEquals(
+                listOf(
+                    "$base/files?session=tmux-weather-app&path=",
+                    "$base/files?session=tmux-weather-app&path=src%2Fmain%20app&after=b%26c.kt",
+                    "$base/files/content?session=tmux-weather-app&path=docs%2Fread%20me%231.md",
+                    "$base/git/diff?session=tmux-weather-app&scope=head",
+                    "$base/git/diff?session=tmux-weather-app&scope=staged&path=src%2Fa%2Bb.kt",
+                ),
+                requests.map { it.url },
+            )
+            assertEquals(List(5) { HttpMethod.GET }, requests.map { it.method })
+        }
+
+    @Test
+    fun a_diff_answer_decodes_with_its_files_and_a_refusal_keeps_its_code() =
+        runTest {
+            val body =
+                """{"scope":"head","files":[{"path":"b.kt","old_path":"a.kt","change":"renamed",""" +
+                    """"additions":1,"deletions":0},{"path":".env","change":"modified","withheld":true}],""" +
+                    """"patch":"diff --git a/b.kt b/b.kt\n","untracked":["notes.md"]}"""
+            val ok =
+                BridgeApi({ HttpResponse(200, body) }) { BridgeCredentials("https://bridge.example.ts.net", "t") }
+            val diff = (ok.gitDiff("tmux-weather-app") as CommandResult.Ok).value
+            assertEquals(DiffScope.HEAD, diff.scope)
+            assertEquals(FileChangeKind.RENAMED, diff.files[0].change)
+            assertEquals("a.kt", diff.files[0].oldPath)
+            assertEquals(true, diff.files[1].withheld)
+            assertEquals(listOf("notes.md"), diff.untracked)
+
+            val refused =
+                BridgeApi({ HttpResponse(409, error(FileErrorCodes.NOT_A_REPO)) }) {
+                    BridgeCredentials("https://bridge.example.ts.net", "t")
+                }
+            assertEquals(
+                CommandResult.Failed(FileErrorCodes.NOT_A_REPO, "Not now."),
+                refused.gitDiff("tmux-weather-app"),
+            )
+        }
+
+    @Test
+    fun a_sign_in_callback_posts_the_redirect_and_reads_back_only_the_status() =
+        runTest {
+            val requests = mutableListOf<HttpRequest>()
+            val api =
+                BridgeApi({ request ->
+                    requests += request
+                    HttpResponse(200, """{"delivered":true,"upstream_status":302}""")
+                }) { BridgeCredentials("https://bridge.example.ts.net", "test-token") }
+
+            val result = api.postAuthCallback("au/1", "http://localhost:53682/callback?code=placeholder&state=s1")
+
+            assertEquals(CommandResult.Ok(AuthCallbackResponse(delivered = true, upstreamStatus = 302)), result)
+            assertEquals(HttpMethod.POST, requests.single().method)
+            assertEquals("https://bridge.example.ts.net/auth/au%2F1/callback", requests.single().url)
+            assertEquals(
+                """{"url":"http://localhost:53682/callback?code=placeholder&state=s1"}""",
+                requests.single().jsonBody,
+            )
+        }
+
+    @Test
+    fun sign_in_and_preview_refusals_keep_the_code_the_screen_branches_on() =
+        runTest {
+            fun api(transport: HttpTransport) =
+                BridgeApi(transport) { BridgeCredentials("https://bridge.example.ts.net", "test-token") }
+
+            assertEquals(
+                CommandResult.Failed(AuthRelayErrorCodes.AUTH_ALREADY_USED, "Not now."),
+                api(answer(409, error(AuthRelayErrorCodes.AUTH_ALREADY_USED))).postAuthCallback("au_1", "http://x"),
+            )
+            assertEquals(
+                CommandResult.Failed(AuthRelayErrorCodes.AUTH_EXPIRED, "Not now."),
+                api(answer(410, error(AuthRelayErrorCodes.AUTH_EXPIRED))).postAuthCallback("au_1", "http://x"),
+            )
+            assertEquals(
+                CommandResult.NotFound,
+                api(answer(404, error(AuthRelayErrorCodes.UNKNOWN_AUTH))).postAuthCallback("au_1", "http://x"),
+            )
+            assertEquals(
+                CommandResult.Failed(PreviewErrorCodes.PREVIEW_ENDED, "Not now."),
+                api(answer(410, error(PreviewErrorCodes.PREVIEW_ENDED))).openPreview("pv_1"),
+            )
+        }
+
+    @Test
+    fun opening_a_preview_posts_to_its_route_and_returns_the_ticket_address() =
+        runTest {
+            val requests = mutableListOf<HttpRequest>()
+            val body = """{"url":"https://server.example.ts.net:8443/__rafiq/enter?ticket=t","expires_at_ms":60000}"""
+            val api =
+                BridgeApi({ request -> HttpResponse(200, body).also { requests += request } }) {
+                    BridgeCredentials("https://bridge.example.ts.net", "test-token")
+                }
+
+            val result = api.openPreview("pv_1")
+
+            assertEquals(
+                CommandResult.Ok(
+                    PreviewOpenResponse("https://server.example.ts.net:8443/__rafiq/enter?ticket=t", 60_000),
+                ),
+                result,
+            )
+            assertEquals(HttpMethod.POST, requests.single().method)
+            assertEquals("https://bridge.example.ts.net/previews/pv_1/open", requests.single().url)
         }
 
     private fun answer(

@@ -60,6 +60,13 @@ interface AgentSession {
     val mainThreadId: String
 
     /**
+     * The pid of the agent process the bridge started for this session, while it runs. It is the root of the
+     * session's process tree, whose listening ports the sign-in relay and previews may reach. Null for an agent
+     * that has no process of the bridge's, and once the process has exited, so a reused pid is never taken for it.
+     */
+    val processId: Long? get() = null
+
+    /**
      * Everything the agent reports, in the order it happened, without `seq` or a timestamp: the event
      * log assigns those. The flow is hot, so the bridge collects it once, as soon as the session
      * exists, and keeps collecting until [close]. It completes when the agent process exits.

@@ -1,7 +1,9 @@
 package ai.tatawur.rafiq.bridge.setup
 
 import ai.tatawur.rafiq.bridge.BridgeConfig
+import ai.tatawur.rafiq.bridge.preview.PreviewSlot
 import ai.tatawur.rafiq.bridge.server.DeviceAdminServer
+import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -63,12 +65,10 @@ class SetupCli(
         val fileHosts = runCatching { ConfigFile.read(file)[ALLOWED_HOSTS] }.getOrNull()
         val changes =
             askForChanges(proposedSettings(environment, loaded, agentFound, tailscale?.dnsName, fileHosts), loaded)
-        if (changes.isNotEmpty()) {
-            ConfigFile.write(file, ConfigFile.update(fileText, changes))
-            out.println("Wrote $file. Only you can read it.")
-        }
+        if (changes.isNotEmpty()) writeChecked(environment, file, fileText, changes, out)
         val settings = load()
         if (tailscale?.running == true) offerTailscaleServe(settings)
+        previewServeLines(settings).forEach(out::println)
         out.println()
         out.println("Where each setting comes from")
         originLines(settings).forEach { out.println("  $it") }
@@ -150,14 +150,13 @@ class SetupCli(
                 if (loaded.origins[proposal.name] == SettingOrigin.ENVIRONMENT) {
                     out.println("  Your environment sets ${proposal.name}, which wins over the file while it is set.")
                 }
+                val what = proposal.writes.entries.joinToString(" and ") { (name, value) -> "$name=$value" }
                 console
-                    .confirm(
-                        "  Write ${proposal.name}=${proposal.value} to bridge.conf?",
-                        proposal.defaultYes,
-                    ).also { yes ->
+                    .confirm("  Write $what to bridge.conf?", proposal.defaultYes)
+                    .also { yes ->
                         if (yes) accepted += proposal.name
                     }
-            }.associate { it.name to it.value }
+            }.fold(emptyMap()) { all, proposal -> all + proposal.writes }
     }
 
     private fun offerTailscaleServe(settings: LoadedSettings) {
@@ -225,12 +224,6 @@ class SetupCli(
         return started
     }
 
-    /** Ends the run with [message], which says what to do. */
-    private class Stop(
-        message: String,
-        cause: Throwable? = null,
-    ) : Exception(message, cause)
-
     companion object {
         /** The first argument that means "run setup". */
         const val COMMAND = "setup"
@@ -249,3 +242,46 @@ class SetupCli(
         private const val WAIT_STEP_MS = 500L
     }
 }
+
+/** Ends a setup run with [message], which says what to do. */
+private class Stop(
+    message: String,
+    cause: Throwable? = null,
+) : Exception(message, cause)
+
+/**
+ * Writes [changes] into [file], whose text is [fileText]. The settings the bridge would read, with [environment]
+ * laid over the new file, are checked first, so setup never leaves a file the bridge would refuse to start with:
+ * then nothing is written and setup stops, saying why.
+ */
+private fun writeChecked(
+    environment: Map<String, String>,
+    file: Path,
+    fileText: String,
+    changes: Map<String, String>,
+    out: PrintStream,
+) {
+    val newText = ConfigFile.update(fileText, changes)
+    val would = LoadedSettings.of(environment, ConfigFile.parse(newText, file), file)
+    runCatching { would.config() }.exceptionOrNull()?.let { problem ->
+        throw Stop("\nThe bridge would not start with these settings, so $file is unchanged: ${problem.message}")
+    }
+    ConfigFile.write(file, newText)
+    out.println("Wrote $file. Only you can read it.")
+}
+
+/**
+ * The `tailscale serve` command of each preview slot, to print, or nothing without slots. Setup does not run them:
+ * each publishes a port you chose, and the bridge itself never runs `tailscale` (ADR 0015).
+ */
+internal fun previewServeLines(settings: LoadedSettings): List<String> {
+    val slots = runCatching { settings.config().previews.slots }.getOrNull().orEmpty()
+    if (slots.isEmpty()) return emptyList()
+    return listOf("", "Publish each preview slot to your tailnet over HTTPS, once, with:") +
+        slots.map { "  ${previewServeCommand(it).joinToString(" ")}" } +
+        "They stay in place across restarts. Until they run, previews open to an error page."
+}
+
+/** The `tailscale serve` command that publishes [slot]: its public HTTPS port in front of its loopback port. */
+internal fun previewServeCommand(slot: PreviewSlot): List<String> =
+    listOf("tailscale", "serve", "--bg", "--https=${slot.publicPort}", "http://127.0.0.1:${slot.localPort}")

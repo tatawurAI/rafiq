@@ -6,6 +6,8 @@ import ai.tatawur.rafiq.protocol.ApprovalDetail
 import ai.tatawur.rafiq.protocol.ApprovalOption
 import ai.tatawur.rafiq.protocol.ApprovalOptionKind
 import ai.tatawur.rafiq.protocol.ApprovalOutcome
+import ai.tatawur.rafiq.protocol.AuthKind
+import ai.tatawur.rafiq.protocol.AuthOutcome
 import ai.tatawur.rafiq.protocol.ContentBlock
 import ai.tatawur.rafiq.protocol.Event
 import ai.tatawur.rafiq.protocol.EventPayload
@@ -189,6 +191,80 @@ class SessionReducerTest {
 
         val notice = state.timelines.getValue("main").single()
         assertEquals(TimelineItem.Notice("event:3", 3, NoticeKind.UNKNOWN_EVENT, "terminal_output", null), notice)
+    }
+
+    @Test
+    fun a_sign_in_card_goes_away_when_its_auth_resolved_arrives() {
+        val signIn =
+            EventPayload.AuthRequired(
+                id = "au_1",
+                provider = "Example",
+                kind = AuthKind.DEVICE_CODE,
+                url = "https://login.example.com/device",
+                code = "ABCD-1234",
+            )
+        val open = fold(opening + signIn)
+        assertEquals(listOf("auth:au_1"), open.timelines.getValue("main").map { it.key })
+
+        val cleared =
+            fold(
+                opening + signIn + agentMessage("msg_1", "Signed in.") +
+                    EventPayload.AuthResolved("au_1", AuthOutcome.COMPLETED),
+            )
+
+        assertEquals(listOf("msg_1"), cleared.timelines.getValue("main").map { it.key })
+        // The card is gone, but a sign-in browser still open on it learns how it ended.
+        assertEquals(mapOf("au_1" to AuthOutcome.COMPLETED), cleared.authOutcomes)
+    }
+
+    @Test
+    fun a_sign_in_notice_carries_the_host_and_callback_port_the_browser_needs() {
+        val redirect =
+            EventPayload.AuthRequired(
+                id = "au_2",
+                provider = "Example",
+                kind = AuthKind.REDIRECT,
+                url = "https://Login.Example.com/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A49152%2Fcb",
+                callbackPort = 49152,
+            )
+        val disguised = redirect.copy(id = "au_3", url = "https://login.example.com@evil.test/authorize")
+
+        val notices =
+            fold(opening + redirect + disguised)
+                .timelines
+                .getValue("main")
+                .filterIsInstance<TimelineItem.Notice>()
+
+        assertEquals(
+            NoticeDetail.SignIn("au_2", "Example", AuthKind.REDIRECT, "login.example.com", null, 49152),
+            notices[0].detail,
+        )
+        // A URL with user info names no host the card could show, so the card offers nothing to open.
+        assertEquals(null, (notices[1].detail as NoticeDetail.SignIn).host)
+    }
+
+    @Test
+    fun a_preview_stays_as_a_line_but_can_no_longer_be_opened_once_it_ends() {
+        val preview =
+            EventPayload.PreviewAvailable(
+                "pv_1",
+                "https://server.example.ts.net:8443/",
+                "vite on port 5173",
+                5173,
+            )
+        val other =
+            EventPayload.PreviewAvailable(
+                "pv_2",
+                "https://server.example.ts.net:8444/",
+                "node on port 3000",
+                3000,
+            )
+
+        val ended = fold(opening + preview + other + EventPayload.PreviewEnded("pv_1"))
+
+        val notices = ended.timelines.getValue("main").filterIsInstance<TimelineItem.Notice>()
+        assertEquals(listOf("preview:pv_1", "preview:pv_2"), notices.map { it.key })
+        assertEquals(listOf(null, "https://server.example.ts.net:8444/"), notices.map { it.url })
     }
 
     @Test

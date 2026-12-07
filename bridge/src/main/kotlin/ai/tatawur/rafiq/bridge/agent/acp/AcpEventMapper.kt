@@ -4,11 +4,18 @@
 
 package ai.tatawur.rafiq.bridge.agent.acp
 
+import ai.tatawur.rafiq.bridge.auth.AuthFlows
+import ai.tatawur.rafiq.bridge.auth.DeviceCodeDetector
+import ai.tatawur.rafiq.bridge.auth.DeviceCodeWatch
+import ai.tatawur.rafiq.bridge.auth.RedirectSighting
+import ai.tatawur.rafiq.bridge.auth.RedirectSignInDetector
 import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.ApprovalOption
+import ai.tatawur.rafiq.protocol.AuthOutcome
 import ai.tatawur.rafiq.protocol.ContentBlock
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
+import ai.tatawur.rafiq.protocol.ToolCallKind
 import ai.tatawur.rafiq.protocol.ToolCallStatus
 import com.agentclientprotocol.annotations.UnstableApi
 import com.agentclientprotocol.model.PlanEntryStatus
@@ -44,6 +51,10 @@ import com.agentclientprotocol.model.ContentBlock as AcpContentBlock
  *   sends one at the end of every model cycle, including a follow-up the agent starts on its own
  *   after a turn, which has no `session/prompt` answer to end it. The end can be resumed, see
  *   [MessageStreams], in case another agent sends cost at other times.
+ * - A command's output that holds a device-code sign-in also becomes [EventPayload.AuthRequired], while the
+ *   command runs. The card is cleared when the command finishes or the turn or session ends, see [DeviceCodeWatch].
+ * - A running command's output that holds a localhost-redirect sign-in is offered to [AuthFlows.offerRedirect], which
+ *   checks it and logs its card on its own. Each sign-in URL is offered once.
  * - Thoughts, commands, modes, config, session info and other usage are not part of the conversation
  *   the app shows, so they map to nothing.
  * - Anything else, or a known update that fails to decode, becomes a plain system message.
@@ -53,13 +64,18 @@ import com.agentclientprotocol.model.ContentBlock as AcpContentBlock
  */
 @Suppress("TooManyFunctions") // One entry point per thing a session reports, plus the helpers they share.
 internal class AcpEventMapper(
-    rafiqSessionId: String,
+    private val rafiqSessionId: String,
     projectPath: Path,
     private val newId: () -> String,
+    private val flows: AuthFlows = AuthFlows(),
 ) {
     val threads = ThreadRegistry(rafiqSessionId)
     private val tools = ToolCallTracker(projectPath)
     private val messages = MessageStreams(newId)
+    private val signIns = DeviceCodeWatch(rafiqSessionId, flows)
+
+    // The redirect sign-in URL last offered, so output that grows does not offer the same one again.
+    private var offeredRedirect: String? = null
 
     /** What a permission request maps to, and the thread it belongs to. */
     data class Approval(
@@ -144,6 +160,8 @@ internal class AcpEventMapper(
     ): List<EventPayload> {
         val out = mutableListOf<EventPayload>()
         messages.endAll(out)
+        // A command still running when its turn ends was cut off with it.
+        out += signIns.clear(AuthOutcome.CANCELLED)
         if (threadId == MAIN_THREAD_ID) threads.finishGroupedAtTurnEnd(out)
         out +=
             if (failure != null) {
@@ -184,6 +202,7 @@ internal class AcpEventMapper(
                     SessionUpdate.ToolCallUpdate(toolCallId = ToolCallId(toolCallId)),
                 )
         out += toolCall
+        watchForSignIn(toolCall, out)
         out +=
             EventPayload.ApprovalRequest(
                 id = approvalId,
@@ -203,7 +222,12 @@ internal class AcpEventMapper(
         mutableListOf<EventPayload>().also { messages.end(threadId, it, canResume = true) }
 
     /** The agent process is gone. Ends the messages that were still streaming. */
-    fun sessionEnded(): List<EventPayload> = mutableListOf<EventPayload>().also(messages::endAll)
+    fun sessionEnded(): List<EventPayload> =
+        mutableListOf<EventPayload>().also {
+            messages.endAll(it)
+            it += signIns.clear(AuthOutcome.CANCELLED)
+            it += flows.closeSession(rafiqSessionId, AuthOutcome.CANCELLED)
+        }
 
     /** You chose an option, so the thread is working again. */
     fun approvalAnswered(threadId: String): List<EventPayload> =
@@ -245,12 +269,14 @@ internal class AcpEventMapper(
             "tool_call" -> {
                 val call = decode(SessionUpdate.ToolCall.serializer(), update)
                 messages.end(threadId, out)
-                out +=
+                val started =
                     tools.started(
                         tools.rafiqId(acpSessionId, threads.rootAcpSessionId, call.toolCallId.value),
                         threadId,
                         call,
                     )
+                out += started
+                watchForSignIn(started, out)
             }
 
             "tool_call_update" -> {
@@ -267,6 +293,22 @@ internal class AcpEventMapper(
                 out += plainMessage(newId(), threadId, unrecognised(type, update))
             }
         }
+    }
+
+    private fun watchForSignIn(
+        call: EventPayload.ToolCall,
+        out: MutableList<EventPayload>,
+    ) {
+        out += signIns.watchFor(call)
+        val redirect = redirectIn(call)?.takeIf { it.url != offeredRedirect } ?: return
+        offeredRedirect = redirect.url
+        flows.offerRedirect(rafiqSessionId, redirect.provider, redirect.url)
+    }
+
+    /** A localhost-redirect sign-in in the output of [call], a command still running, or null. */
+    private fun redirectIn(call: EventPayload.ToolCall): RedirectSighting? {
+        val running = call.status == ToolCallStatus.PENDING || call.status == ToolCallStatus.IN_PROGRESS
+        return call.output?.takeIf { running && call.kind == ToolCallKind.COMMAND }?.let(RedirectSignInDetector::detect)
     }
 
     private fun streamChunk(
@@ -302,6 +344,7 @@ internal class AcpEventMapper(
         val id = tools.rafiqId(acpSessionId, threads.rootAcpSessionId, update.toolCallId.value)
         val call = tools.updated(id, tools.origin(id)?.threadId ?: threadId, update)
         out += call
+        watchForSignIn(call, out)
         // A helper launched in the foreground ends with the tool call that launched it. One launched in
         // the background shows activity after this, which marks it working again.
         when (call.status) {
@@ -311,6 +354,36 @@ internal class AcpEventMapper(
         }
     }
 }
+
+/**
+ * Looks for a device-code sign-in in a running command's output, and clears the card of one that stopped. Output
+ * that first arrives with the command already finished is not shown as a card: the code waits on a process that
+ * is gone.
+ */
+private fun DeviceCodeWatch.watchFor(call: EventPayload.ToolCall): List<EventPayload> =
+    when (call.status) {
+        ToolCallStatus.PENDING, ToolCallStatus.IN_PROGRESS -> {
+            if (call.kind ==
+                ToolCallKind.COMMAND
+            ) {
+                seen(call.id, call.output?.let(DeviceCodeDetector::detect))
+            } else {
+                emptyList()
+            }
+        }
+
+        ToolCallStatus.COMPLETED -> {
+            finished(call.id, AuthOutcome.COMPLETED)
+        }
+
+        ToolCallStatus.FAILED -> {
+            finished(call.id, AuthOutcome.FAILED)
+        }
+
+        ToolCallStatus.UNKNOWN -> {
+            finished(call.id, AuthOutcome.UNKNOWN)
+        }
+    }
 
 private fun plan(
     threadId: String,

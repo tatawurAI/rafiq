@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Files and changes of a session's project (#22). Read only. -->
+  <string name="files_open">Files and changes</string>
+  <string name="tool_show_change">See the changes to %1$s</string>
+  <string name="files_title">Files and changes</string>
+  <string name="files_tab_changes">Changes</string>
+  <string name="files_tab_files">Files</string>
+  <string name="files_project_folder">Project</string>
+  <string name="files_close">Close</string>
+  <string name="files_try_again">Try again</string>
+  <string name="files_pair_again">Pair again</string>
+  <string name="files_pick_below">Pick a change or a file below to read it here.</string>
+  <string name="files_wrap_on">Wrap long lines</string>
+  <string name="files_wrap_off">Scroll long lines sideways</string>
+  <string name="code_line_added">Added line</string>
+  <string name="code_line_removed">Removed line</string>
+
+  <!-- Changes -->
+  <string name="changes_scope_head">Since last commit</string>
+  <string name="changes_scope_staged">Staged</string>
+  <string name="changes_scope_unstaged">Not staged</string>
+  <string name="changes_loading">Loading changes</string>
+  <string name="changes_none_head">Nothing changed since the last commit.</string>
+  <string name="changes_none_staged">Nothing is staged.</string>
+  <string name="changes_none_unstaged">Nothing changed that is not staged.</string>
+  <string name="changes_untracked">New files git does not track yet</string>
+  <string name="change_added">Added</string>
+  <string name="change_modified">Changed</string>
+  <string name="change_deleted">Deleted</string>
+  <string name="change_renamed">Renamed</string>
+  <string name="change_unknown">Changed</string>
+  <string name="change_untracked">New</string>
+  <string name="change_binary">Binary</string>
+  <string name="change_withheld">Hidden</string>
+  <string name="change_renamed_from">From %1$s</string>
+  <string name="change_patch_truncated">This patch is longer than your server sends, so it ends early.</string>
+  <string name="change_no_lines">No lines changed. Only the file\'s name or mode changed.</string>
+  <string name="change_binary_body">git sees this file as binary, so there are no lines to show.</string>
+  <string name="change_withheld_body">This file\'s name says it may hold secrets, such as keys or passwords. Your server leaves it out of the changes it sends to your phone.</string>
+  <string name="change_unchanged_body">This file has no changes here. It may be committed already, or its changes may be in the other list.</string>
+  <string name="change_open_file">Open the whole file</string>
+
+  <!-- Files -->
+  <string name="folder_loading">Loading the folder</string>
+  <string name="folder_empty">This folder is empty.</string>
+  <string name="folder_truncated">This folder holds more entries than your server reads, so some are not listed.</string>
+  <string name="folder_loading_more">Loading more</string>
+  <string name="folder_not_git">This folder is not in a git repository, so only its files show.</string>
+  <string name="entry_folder">Folder</string>
+  <string name="entry_link">Link</string>
+  <string name="entry_withheld">Hidden, may hold secrets</string>
+  <string name="entry_other">Cannot be opened</string>
+  <string name="entry_size_and_link">%1$s, link</string>
+  <string name="file_loading">Loading the file</string>
+  <string name="file_empty">This file is empty.</string>
+  <string name="file_truncated">Showing the first %1$s of %2$s.</string>
+  <string name="file_binary">This file looks binary, so there is no text to show. It is %1$s.</string>
+  <string name="file_withheld">This file\'s name says it may hold secrets, such as keys or passwords. Your server does not send it to your phone.</string>
+
+  <!-- Why something cannot show. Never the bridge's error code. -->
+  <string name="files_problem_offline">Your phone cannot reach your server right now.</string>
+  <string name="files_problem_unauthorized">Your server no longer accepts this phone. Pair it again.</string>
+  <string name="files_problem_identity">Your server accepts only its owner\'s Tailscale login. Sign this phone in to your own tailnet.</string>
+  <string name="files_problem_rate_limited">Your server asked the app to slow down. Try again in a moment.</string>
+  <string name="files_problem_not_found">It is not there any more. The file may have moved, or the session may have ended.</string>
+  <string name="files_problem_no_project_title">No project folder to show</string>
+  <string name="files_problem_no_project">This session has no project folder your phone may read. Your server never shows your home folder, the root folder, or folders that hold settings and keys.</string>
+  <string name="files_problem_invalid_path">That path is not one your server can read.</string>
+  <string name="files_problem_outside_project">That path leads outside this session\'s project folder, so your server does not show it.</string>
+  <string name="files_problem_git_internals">Your server does not show what is inside the .git folder.</string>
+  <string name="files_problem_withheld">This file\'s name says it may hold secrets, so your server does not send it to your phone.</string>
+  <string name="files_problem_not_a_folder">This is not a folder.</string>
+  <string name="files_problem_not_a_file">This is not a regular file, so it cannot be shown.</string>
+  <string name="files_problem_not_a_repo">This project folder is not in a git repository, so there are no changes to show.</string>
+  <string name="files_problem_git_failed">git could not read the changes on your server. Check the repository there.</string>
+  <string name="files_problem_read_timed_out">The file took too long to read. Try again.</string>
+  <string name="files_problem_out_of_step">The app and your server do not agree on this request. Update both to the same version.</string>
+  <string name="files_problem_unexpected">Something went wrong on your server. Try again.</string>
+
+  <plurals name="changes_files_truncated">
+    <item quantity="one">Only the first %1$d changed file is listed.</item>
+    <item quantity="other">Only the first %1$d changed files are listed.</item>
+  </plurals>
+  <plurals name="changes_untracked_truncated">
+    <item quantity="one">Only the first %1$d new file is listed.</item>
+    <item quantity="other">Only the first %1$d new files are listed.</item>
+  </plurals>
+  <plurals name="change_lines_added">
+    <item quantity="one">%1$d line added</item>
+    <item quantity="other">%1$d lines added</item>
+  </plurals>
+  <plurals name="change_lines_removed">
+    <item quantity="one">%1$d line removed</item>
+    <item quantity="other">%1$d lines removed</item>
+  </plurals>
+  <string name="change_counts_description">%1$s, %2$s</string>
+  <plurals name="files_retry_in">
+    <item quantity="one">You can try again in %1$d second.</item>
+    <item quantity="other">You can try again in %1$d seconds.</item>
+  </plurals>
+</resources>

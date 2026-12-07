@@ -10,8 +10,10 @@ import ai.tatawur.rafiq.client.SessionScreenState
 import ai.tatawur.rafiq.client.toListItems
 import ai.tatawur.rafiq.protocol.Event
 import ai.tatawur.rafiq.protocol.Session
+import ai.tatawur.rafiq.protocol.api.AuthCallbackResponse
 import ai.tatawur.rafiq.protocol.api.AuthErrorCodes
 import ai.tatawur.rafiq.protocol.api.HookSetupPreview
+import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
 import ai.tatawur.rafiq.protocol.api.ProjectFolderListing
 import ai.tatawur.rafiq.protocol.api.ProjectsOverview
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
@@ -162,6 +164,18 @@ class SyncingSessionRepository(
         approvalId: String,
         optionId: String,
     ): CommandResult<Unit> = api.approve(approvalId, optionId).noting()
+
+    override suspend fun postAuthCallback(
+        authId: String,
+        url: String,
+    ): CommandResult<AuthCallbackResponse> = api.postAuthCallback(authId, url).noting()
+
+    override suspend fun openPreview(previewId: String): CommandResult<PreviewOpenResponse> =
+        api.openPreview(previewId).noting()
+
+    override fun noteResult(result: CommandResult<*>) {
+        result.noting()
+    }
 
     /** Runs [block] while the app is in the foreground and paired, restarting it when the pairing changes. */
     private suspend fun whileAllowed(block: suspend (BridgeCredentials) -> Unit) {

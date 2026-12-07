@@ -2,7 +2,9 @@ package ai.tatawur.rafiq.client
 
 import ai.tatawur.rafiq.client.sync.BridgeApi
 import ai.tatawur.rafiq.protocol.Session
+import ai.tatawur.rafiq.protocol.api.AuthCallbackResponse
 import ai.tatawur.rafiq.protocol.api.HookSetupPreview
+import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
 import ai.tatawur.rafiq.protocol.api.ProjectFolderListing
 import ai.tatawur.rafiq.protocol.api.ProjectsOverview
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
@@ -149,5 +151,12 @@ class HookSetupModelTest {
             window: Int?,
             lines: Int,
         ): CommandResult<TerminalHistory> = CommandResult.NotFound
+
+        override suspend fun postAuthCallback(
+            authId: String,
+            url: String,
+        ): CommandResult<AuthCallbackResponse> = CommandResult.NotFound
+
+        override suspend fun openPreview(previewId: String): CommandResult<PreviewOpenResponse> = CommandResult.NotFound
     }
 }

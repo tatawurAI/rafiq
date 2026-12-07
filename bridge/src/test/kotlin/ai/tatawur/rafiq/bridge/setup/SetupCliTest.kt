@@ -103,8 +103,8 @@ class SetupCliTest {
 
     @Test
     fun yes_writes_the_found_settings_runs_tailscale_serve_and_ends_by_pairing_with_the_merged_settings() {
-        // Data folder, agent, its default mode, host, tailscale serve, then the phone's name.
-        val console = ScriptedConsole(listOf("y", "y", "y", "y", "y", "pixel"))
+        // Data folder, agent, its default mode, host, preview slots (no), tailscale serve, then the phone's name.
+        val console = ScriptedConsole(listOf("y", "y", "y", "y", "n", "y", "pixel"))
 
         val exit = setup(console).run()
 
@@ -120,6 +120,59 @@ class SetupCliTest {
         val (settings, name) = paired.single()
         assertEquals("pixel", name)
         assertEquals(written["RAFIQ_DATA_DIR"], settings["RAFIQ_DATA_DIR"])
+    }
+
+    @Test
+    fun preview_slots_are_offered_with_the_host_and_their_serve_commands_are_printed_never_run() {
+        // Data folder, agent, its default mode, host, preview slots, tailscale serve, then the phone's name.
+        val console = ScriptedConsole(listOf("y", "y", "y", "y", "y", "y", "pixel"))
+
+        assertEquals(0, setup(console).run(), console.printed)
+
+        assertEquals("8443:18443,10000:18444", ConfigFile.read(file)["RAFIQ_PREVIEW_SLOTS"])
+        assertEquals("box.example.ts.net", ConfigFile.read(file)["RAFIQ_PREVIEW_HOST"])
+        assertTrue("  tailscale serve --bg --https=8443 http://127.0.0.1:18443\n" in console.printed, console.printed)
+        assertTrue("  tailscale serve --bg --https=10000 http://127.0.0.1:18444\n" in console.printed, console.printed)
+        assertTrue(commands.none { it.any { arg -> arg.startsWith("--https") } })
+    }
+
+    @Test
+    fun preview_slots_name_their_host_so_a_second_ts_net_name_in_the_allowed_hosts_still_starts() {
+        ConfigFile.write(
+            file,
+            "RAFIQ_DATA_DIR=/srv/rafiq\nRAFIQ_AGENTS=claude-code=claude-agent-acp\n" +
+                "RAFIQ_DEFAULT_MODES=claude-code=default\nRAFIQ_ALLOWED_HOSTS=laptop.example.ts.net\n",
+        )
+        // Host, preview slots, tailscale serve, then the phone's name.
+        val console = ScriptedConsole(listOf("y", "y", "n", "pixel"))
+
+        assertEquals(0, setup(console).run(), console.printed)
+
+        val written = ConfigFile.read(file)
+        assertEquals("laptop.example.ts.net,box.example.ts.net", written["RAFIQ_ALLOWED_HOSTS"])
+        assertEquals("box.example.ts.net", written["RAFIQ_PREVIEW_HOST"])
+        assertEquals(
+            "box.example.ts.net",
+            LoadedSettings
+                .load(mapOf("HOME" to home.toString()))
+                .config()
+                .previews.host,
+        )
+    }
+
+    @Test
+    fun settings_the_bridge_would_refuse_are_not_written_and_setup_fails() {
+        // The environment gives the bridge a port that the proposed preview slots also use.
+        val environment = mapOf("HOME" to home.toString(), "RAFIQ_PORT" to "18443")
+        // Data folder, agent, its default mode, host, preview slots.
+        val console = ScriptedConsole(listOf("y", "y", "y", "y", "y"))
+
+        assertEquals(1, setup(console, environment).run(), console.printed)
+
+        assertFalse(Files.exists(file))
+        assertTrue("would not start" in console.printed, console.printed)
+        assertTrue("18443" in console.printed, console.printed)
+        assertTrue(paired.isEmpty())
     }
 
     @Test
@@ -145,8 +198,8 @@ class SetupCliTest {
         assertTrue(Regex("RAFIQ_DATA_DIR +/srv/rafiq \\(bridge.conf\\)").containsMatchIn(summary), summary)
         assertTrue(Regex("RAFIQ_BIND_ADDRESS +127.0.0.1 \\(default\\)").containsMatchIn(summary), summary)
         assertFalse(token in console.printed)
-        // Only the agent's default mode is missing, then tailscale serve and the service.
-        assertEquals(3, console.questions.size, console.printed)
+        // Only the agent's default mode and preview slots are missing, then tailscale serve and the service.
+        assertEquals(4, console.questions.size, console.printed)
         assertEquals(0, servicesInstalled)
     }
 
@@ -165,8 +218,8 @@ class SetupCliTest {
     @Test
     fun a_yes_to_the_service_installs_it_and_setup_pairs_once_the_bridge_answers() {
         ConfigFile.write(file, "RAFIQ_DATA_DIR=/srv/rafiq\nRAFIQ_AGENTS=claude-code=claude-agent-acp\n")
-        // Default mode: no. tailscale serve: no. The service: yes. Then the phone's name.
-        val console = ScriptedConsole(listOf("n", "n", "y", "pixel"))
+        // Default mode: no. Preview slots: no. tailscale serve: no. The service: yes. Then the phone's name.
+        val console = ScriptedConsole(listOf("n", "n", "n", "y", "pixel"))
         var checks = 0
 
         val exit =
@@ -185,7 +238,7 @@ class SetupCliTest {
     fun an_empty_answer_writes_the_safe_default_mode_but_leaves_other_settings_alone() {
         ConfigFile.write(file, "RAFIQ_AGENTS=claude-code=claude-agent-acp\n")
         // Enter on every settings question, then no to tailscale serve.
-        val console = ScriptedConsole(listOf("", "", "", "n"))
+        val console = ScriptedConsole(listOf("", "", "", "", "n"))
 
         setup(console, bridgeRunning = { false }).run()
 

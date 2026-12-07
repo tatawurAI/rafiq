@@ -7,6 +7,7 @@ package ai.tatawur.rafiq.bridge.agent.acp
 import ai.tatawur.rafiq.bridge.agent.AgentAdapter
 import ai.tatawur.rafiq.bridge.agent.AgentSession
 import ai.tatawur.rafiq.bridge.agent.AgentUnavailableException
+import ai.tatawur.rafiq.bridge.auth.AuthFlows
 import com.agentclientprotocol.annotations.UnstableApi
 import com.agentclientprotocol.model.AcpMethod
 import com.agentclientprotocol.model.Implementation
@@ -73,6 +74,7 @@ import kotlin.time.Duration.Companion.seconds
  *   first, so the bridge's settings and device token never reach the agent or its tools.
  * @param maxLineChars the longest stdout line the bridge reads. A longer one is dropped as it is
  *   read, and the session reports that something was left out.
+ * @param signIns the bridge's sign-ins, through which every sign-in card a session finds is opened.
  */
 class AcpAgentAdapter(
     override val agentId: String,
@@ -84,6 +86,7 @@ class AcpAgentAdapter(
     private val newId: () -> String = { UUID.randomUUID().toString() },
     private val environment: Map<String, String> = System.getenv(),
     private val maxLineChars: Int = DEFAULT_MAX_LINE_CHARS,
+    private val signIns: AuthFlows = AuthFlows(),
 ) : AgentAdapter {
     init {
         require(command.isNotEmpty()) { "The ACP command for $agentId is empty." }
@@ -153,7 +156,7 @@ class AcpAgentAdapter(
             }
         val scope = CoroutineScope(SupervisorJob() + ioDispatcher + CoroutineName("acp-$agentId-$sessionId"))
         process.drainStderr(scope)
-        val mapper = AcpEventMapper(sessionId, projectPath, newId)
+        val mapper = AcpEventMapper(sessionId, projectPath, newId, signIns)
         val session = AcpAgentSession(sessionId, process, scope, ioDispatcher, mapper, newId, stopGracePeriod)
         session.attach()
         val protocol = session.protocol

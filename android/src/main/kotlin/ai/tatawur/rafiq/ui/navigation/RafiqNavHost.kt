@@ -3,6 +3,10 @@ package ai.tatawur.rafiq.ui.navigation
 import ai.tatawur.rafiq.R
 import ai.tatawur.rafiq.client.ConnectionState
 import ai.tatawur.rafiq.client.SessionRepository
+import ai.tatawur.rafiq.files.ProjectFiles
+import ai.tatawur.rafiq.files.filesAction
+import ai.tatawur.rafiq.files.filesRoutes
+import ai.tatawur.rafiq.files.showChangeAction
 import ai.tatawur.rafiq.sessions.ApprovalGate
 import ai.tatawur.rafiq.sessions.HookSetupRoute
 import ai.tatawur.rafiq.sessions.HookSetupViewModel
@@ -27,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,6 +74,8 @@ import kotlinx.coroutines.flow.StateFlow
  * @param coverReturn the app came back to the main screen, as after unfolding, and has not acted on it yet.
  *   [onCoverReturnHandled] says it did, with the session the cover memory must forget, if any.
  * @param nowMs the phone's clock in milliseconds since the Unix epoch.
+ * @param files a session's project files and changes, or null to offer none.
+ * @param bridgeUrl the paired server's URL, which the sign-in and preview browsers block. They open nothing without it.
  */
 @Suppress("LongMethod") // One destination per screen; splitting them would hide the graph.
 @Composable
@@ -87,6 +94,8 @@ fun RafiqNavHost(
     coverReturn: StateFlow<CoverReturn?> = MutableStateFlow(null),
     onCoverReturnHandled: (CoverReturn, forgetSessionId: String?) -> Unit = { _, _ -> },
     nowMs: () -> Long = System::currentTimeMillis,
+    files: ProjectFiles? = null,
+    bridgeUrl: () -> String? = { null },
 ) {
     val connection by sessions.connection.collectAsStateWithLifecycle()
     val start = remember { if (connection == ConnectionState.NotPaired) Routes.PAIRING else Routes.SESSIONS }
@@ -172,11 +181,12 @@ fun RafiqNavHost(
         ) { entry ->
             val sessionId = entry.arguments?.getString(Routes.SESSION_ID) ?: return@composable
             val viewModel = viewModel(key = sessionId) { SessionViewModel(sessions, sessionId) }
-            val hasDraft =
-                viewModel.state
-                    .collectAsStateWithLifecycle()
-                    .value.draft
-                    .isNotBlank()
+            // Read through derivedStateOf, so a streamed delta does not recompose this whole destination.
+            val uiState = viewModel.state.collectAsStateWithLifecycle()
+            val hasDraft = remember(uiState) { derivedStateOf { uiState.value.draft.isNotBlank() } }.value
+            // Remembered: new lambdas each pass would rebuild SessionActions and recompose every timeline item.
+            val openFiles = remember(files, sessionId) { navController.filesAction(files, sessionId) }
+            val showChange = remember(files, sessionId) { navController.showChangeAction(files, sessionId) }
             SideEffect { if (drafts.report(entry.id, hasDraft)) entry.forgetOnDestroy(drafts) }
             // A landing this screen did not take, as when it left first, must not fire on a later visit.
             DisposableEffect(entry.id) { onDispose { if (landAtLatest == sessionId) landAtLatest = null } }
@@ -189,6 +199,10 @@ fun RafiqNavHost(
                 terminal = terminal,
                 approvals = approvals,
                 onOpenHooks = { navController.navigate(Routes.hooks(sessionId)) },
+                onOpenFiles = openFiles,
+                onShowChange = showChange,
+                onOpenSignIn = { authId -> navController.openSignIn(sessionId, authId) },
+                onOpenPreview = { previewId -> navController.openPreview(sessionId, previewId) },
             )
         }
         composable(
@@ -199,6 +213,8 @@ fun RafiqNavHost(
             val viewModel = viewModel(key = "hooks:$sessionId") { HookSetupViewModel(sessions, sessionId) }
             HookSetupRoute(viewModel = viewModel, onBack = { navController.popBackStack() })
         }
+        if (files != null) filesRoutes(files, navController, onPairAgain)
+        webBrowsers(sessions, navController, bridgeUrl)
     }
 }
 

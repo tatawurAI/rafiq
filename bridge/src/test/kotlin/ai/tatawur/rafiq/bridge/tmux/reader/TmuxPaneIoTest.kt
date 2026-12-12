@@ -32,7 +32,8 @@ class TmuxPaneIoTest {
         // Reads what load-buffer is given, records every command, and takes its time over paste-buffer.
         Files.writeString(
             tmux,
-            "#!/bin/sh\ncase \"$1\" in load-buffer) cat > /dev/null ;; esac\necho \"$1\" >> '$calls'\n" +
+            "#!/bin/sh\n[ \"$1\" = -u ] && shift\n" +
+                "case \"$1\" in load-buffer) cat > /dev/null ;; esac\necho \"$1\" >> '$calls'\n" +
                 "case \"$1\" in paste-buffer) sleep 2 ;; esac\nexit 0\n",
         )
         tmux.toFile().setExecutable(true)

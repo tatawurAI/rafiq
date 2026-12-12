@@ -29,7 +29,7 @@ class TestTmux : AutoCloseable {
 
     /** Runs a tmux command on the throwaway server and returns what it printed. */
     fun tmux(vararg args: String): String {
-        val process = process("tmux", "-L", socket, *args)
+        val process = process("tmux", "-u", "-L", socket, *args)
         val out = process.text()
         check(process.waitFor() == 0) { "tmux ${args.joinToString(" ")} failed: $out" }
         return out
@@ -73,7 +73,16 @@ class TestTmux : AutoCloseable {
         rows: Int,
     ): Desk {
         val process =
-            ProcessBuilder("tmux", "-L", socket, "-C", "attach", "-t", "=$session").redirectErrorStream(true).start()
+            ProcessBuilder(
+                "tmux",
+                "-u",
+                "-L",
+                socket,
+                "-C",
+                "attach",
+                "-t",
+                "=$session",
+            ).redirectErrorStream(true).start()
         desks += process
         val desk = Desk(process, session)
         desk.send("refresh-client -C ${cols}x$rows")
@@ -104,7 +113,7 @@ class TestTmux : AutoCloseable {
 
     override fun close() {
         desks.forEach { it.destroyForcibly() }
-        runCatching { process("tmux", "-L", socket, "kill-server").waitFor(5, TimeUnit.SECONDS) }
+        runCatching { process("tmux", "-u", "-L", socket, "kill-server").waitFor(5, TimeUnit.SECONDS) }
         // A server that ended on its own can leave its socket file behind. This one is ours to remove.
         runCatching {
             val uid = process("id", "-u").text().trim()

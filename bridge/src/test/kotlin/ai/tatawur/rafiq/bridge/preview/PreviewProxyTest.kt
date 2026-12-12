@@ -1,5 +1,6 @@
 package ai.tatawur.rafiq.bridge.preview
 
+import ai.tatawur.rafiq.bridge.tmux.eventually
 import ai.tatawur.rafiq.protocol.EventPayload
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
@@ -319,6 +320,10 @@ class PreviewProxyTest {
         rig.ports.listenElsewhere(rig.dev.port)
         assertEquals(502, send(preview, browserRequest("/", cookie = cookie)).status)
         assertTrue(rig.dev.requests.isEmpty())
+        // The 502 is written before the preview ends, so the end can land just after the response.
+        eventually(
+            "the preview ended",
+        ) { rig.events.any { (it.second as? EventPayload.PreviewEnded)?.id == preview.id } }
         assertEquals(listOf(preview.id), rig.events.mapNotNull { (it.second as? EventPayload.PreviewEnded)?.id })
         assertEquals(OpenResult.Ended, rig.previews.open(preview.id, rig.deviceId))
     }

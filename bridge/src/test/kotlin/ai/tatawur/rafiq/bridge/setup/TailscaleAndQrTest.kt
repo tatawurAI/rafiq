@@ -17,6 +17,17 @@ class TailscaleAndQrTest {
     }
 
     @Test
+    fun a_version_warning_before_the_json_is_skipped() {
+        val status =
+            TailscaleStatus.parse(
+                "Warning: client version \"1.104.7-ta\" != tailscaled server version \"1.104.7-tb\"\n" +
+                    """{"BackendState":"Running","Self":{"DNSName":"box.example.ts.net."}}""",
+            )
+        assertEquals(true, status.running)
+        assertEquals("box.example.ts.net", status.dnsName)
+    }
+
+    @Test
     fun a_stopped_tailscale_or_output_that_is_not_json_gives_no_name_and_no_error() {
         assertEquals(false, TailscaleStatus.parse("""{"BackendState":"Stopped","Self":{"DNSName":""}}""").running)
         assertEquals(

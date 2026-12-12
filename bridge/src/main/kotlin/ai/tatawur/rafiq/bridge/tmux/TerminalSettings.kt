@@ -16,10 +16,13 @@ import kotlin.time.Duration.Companion.minutes
  *   false the bridge lists no tmux session, closes `WS /terminal` as "no such session" and never starts tmux.
  * @property sessions from `RAFIQ_TMUX_SESSIONS`: the exact names of the tmux sessions the phone may see. A grant
  *   covers every window and pane in the session.
+ * @property allSessions from `RAFIQ_TMUX_SESSIONS=*`: the phone may see every tmux session whose name is made of
+ *   letters, digits, `.`, `_` and `-`, including sessions started later. See ADR 0016.
  * @property socket from `RAFIQ_TMUX_SOCKET`: the tmux socket name (`tmux -L`), or null for the default server.
  * @property terminal from `RAFIQ_TERMINAL=1`: whether a listed session may be opened in Terminal.
  * @property shellSessions from `RAFIQ_TERMINAL_SHELLS`: listed sessions that open in Terminal even when no agent
  *   is detected in them. A session with an agent needs no entry here.
+ * @property allShells from `RAFIQ_TERMINAL_SHELLS=*`: every listed session opens in Terminal, agent or not.
  */
 data class TerminalSettings(
     val enabled: Boolean = false,
@@ -28,9 +31,17 @@ data class TerminalSettings(
     val limits: TerminalLimits = TerminalLimits(),
     val terminal: Boolean = false,
     val shellSessions: Set<String> = emptySet(),
+    val allSessions: Boolean = false,
+    val allShells: Boolean = false,
 ) {
-    /** True when the phone may see the tmux session called [name]. Exact match only. */
-    fun allows(name: String): Boolean = enabled && name in sessions && !name.startsWith(TmuxServer.VIEW_PREFIX)
+    /**
+     * True when the phone may see the tmux session called [name]: an exact match, or any well-formed name under
+     * the wildcard. The bridge's own views are never shown.
+     */
+    fun allows(name: String): Boolean =
+        enabled &&
+            !name.startsWith(TmuxServer.VIEW_PREFIX) &&
+            (name in sessions || (allSessions && NAME.matches(name)))
 
     /**
      * What the phone may do with the tmux session called [name], given whether an agent was detected in it.
@@ -42,7 +53,10 @@ data class TerminalSettings(
         agentDetected: Boolean,
     ): TmuxAccess {
         val listed = allows(name)
-        return TmuxAccess(listed = listed, terminal = listed && terminal && (agentDetected || name in shellSessions))
+        return TmuxAccess(
+            listed = listed,
+            terminal = listed && terminal && (agentDetected || allShells || name in shellSessions),
+        )
     }
 
     companion object {
@@ -54,6 +68,9 @@ data class TerminalSettings(
         const val SHELLS = "RAFIQ_TERMINAL_SHELLS"
         const val SOCKET = "RAFIQ_TMUX_SOCKET"
         const val ALLOW_REMOTE_BIND = "RAFIQ_TERMINAL_ALLOW_NON_LOOPBACK"
+
+        /** The whole value of `RAFIQ_TMUX_SESSIONS` or `RAFIQ_TERMINAL_SHELLS` that means every session. */
+        const val WILDCARD = "*"
 
         /** A session or socket name: letters, digits, dot, underscore and hyphen. No `*`, no space, no `;`. */
         private val NAME = Regex("[A-Za-z0-9._-]+")
@@ -72,20 +89,30 @@ data class TerminalSettings(
         ): TerminalSettings {
             val terminal = flag(SWITCH, read(SWITCH))
             val listing = flag(LISTING, read(LISTING)) || terminal
-            val sessions = read(SESSIONS)?.let { parseNames(SESSIONS, it) }.orEmpty()
-            val shells = read(SHELLS)?.let { parseNames(SHELLS, it) }.orEmpty()
+            val allSessions = read(SESSIONS) == WILDCARD
+            val allShells = read(SHELLS) == WILDCARD
+            val sessions = read(SESSIONS)?.takeUnless { allSessions }?.let { parseNames(SESSIONS, it) }.orEmpty()
+            val shells = read(SHELLS)?.takeUnless { allShells }?.let { parseNames(SHELLS, it) }.orEmpty()
             val socket = read(SOCKET)
             require(socket == null || NAME.matches(socket)) {
                 "$SOCKET must be a tmux socket name of letters, digits, '.', '_' and '-', got '$socket'."
             }
-            val stray = shells - sessions
+            val stray = if (allSessions) emptySet() else shells - sessions
             require(stray.isEmpty()) {
                 "$SHELLS names '${stray.first()}', which is not in $SESSIONS. A session must be listed to open."
             }
-            if (!listing) return OFF.copy(sessions = sessions, socket = socket, shellSessions = shells)
+            if (!listing) {
+                return OFF.copy(
+                    sessions = sessions,
+                    socket = socket,
+                    shellSessions = shells,
+                    allSessions = allSessions,
+                    allShells = allShells,
+                )
+            }
             val switch = if (terminal) SWITCH else LISTING
-            require(sessions.isNotEmpty()) {
-                "$switch is on, so $SESSIONS must name the tmux sessions the phone may see. There is no wildcard."
+            require(sessions.isNotEmpty() || allSessions) {
+                "$switch is on, so $SESSIONS must name the tmux sessions the phone may see, or be $WILDCARD for all."
             }
             require(isLoopback(bindAddress) || flag(ALLOW_REMOTE_BIND, read(ALLOW_REMOTE_BIND))) {
                 "$switch is on, so RAFIQ_BIND_ADDRESS must be a loopback address, got '$bindAddress'. " +
@@ -97,6 +124,8 @@ data class TerminalSettings(
                 socket = socket,
                 terminal = terminal,
                 shellSessions = shells,
+                allSessions = allSessions,
+                allShells = allShells,
             )
         }
 
@@ -111,7 +140,7 @@ data class TerminalSettings(
                 .onEach { name ->
                     require(NAME.matches(name)) {
                         "$variable entries must be exact tmux session names of letters, digits, '.', '_' and '-', " +
-                            "got '$name'. A wildcard is not allowed."
+                            "got '$name'. For every session, set the whole value to $WILDCARD."
                     }
                 }.toSet()
 

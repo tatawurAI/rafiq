@@ -252,7 +252,7 @@ Any other value than `0` or `1` stops the bridge at start, naming the variable. 
 
 ## Terminal
 
-Terminal shows a tmux session on your server in the app, and sends your keys to it. It is a remote shell. It is off until you turn it on, and it reaches only the sessions you name.
+Terminal shows a tmux session on your server in the app, and sends your keys to it. It is a remote shell. It is off until you turn it on, and it reaches only the sessions you name, or every session if you choose.
 
 **Changed, and it can break an existing setup:** a plain shell session, one with no agent in it, now opens in Terminal only if you list it in `RAFIQ_TERMINAL_SHELLS`. Before, `RAFIQ_TERMINAL=1` let your phone open every session in `RAFIQ_TMUX_SESSIONS`. If a session you used to open now shows no Terminal toggle, add its name to `RAFIQ_TERMINAL_SHELLS`.
 
@@ -271,18 +271,28 @@ A session with no agent in it, such as a plain shell, is listed but does not ope
 export RAFIQ_TERMINAL_SHELLS=docs-site
 ```
 
+To list every tmux session on your server, including ones you start later, set the whole value to `*`. Add `RAFIQ_TERMINAL_SHELLS=*` to open plain shells in Terminal too. This gives your phone every shell in tmux, so use it only on a server that is yours alone.
+
+```sh
+export RAFIQ_TERMINAL=1
+export RAFIQ_TMUX_SESSIONS='*'
+export RAFIQ_TERMINAL_SHELLS='*'
+```
+
+In `bridge.conf`, write the lines without `export` and without quotes.
+
 | Setting | Meaning |
 |---|---|
 | `RAFIQ_TMUX` | `1` lists the tmux sessions you name, without Terminal. Anything else, or unset, lists none unless `RAFIQ_TERMINAL` is on. |
 | `RAFIQ_TERMINAL` | `1` lists the tmux sessions you name and lets your phone open them in Terminal. Anything else, or unset, leaves Terminal off. |
-| `RAFIQ_TMUX_SESSIONS` | The exact names of the tmux sessions your phone may see. Letters, digits, `.`, `_` and `-` only. No `*`. The bridge will not start with a bad name, and says which variable it is. |
-| `RAFIQ_TERMINAL_SHELLS` | Sessions from `RAFIQ_TMUX_SESSIONS` that open in Terminal even when no agent runs in them. Same name rules. A session with an agent does not need to be here. A name that is not also in `RAFIQ_TMUX_SESSIONS` fails the start. |
+| `RAFIQ_TMUX_SESSIONS` | The exact names of the tmux sessions your phone may see, or `*` alone for every session. Letters, digits, `.`, `_` and `-` only. Under `*`, a session with any other character in its name is not shown. The bridge will not start with a bad name, and says which variable it is. |
+| `RAFIQ_TERMINAL_SHELLS` | Sessions from `RAFIQ_TMUX_SESSIONS` that open in Terminal even when no agent runs in them. Same name rules. A session with an agent does not need to be here. A name that is not also in `RAFIQ_TMUX_SESSIONS` fails the start. `*` alone opens every listed session. |
 | `RAFIQ_TMUX_SOCKET` | The tmux socket name, if your sessions run on a tmux server started with `tmux -L <name>`. Unset uses the default server. |
 | `RAFIQ_TERMINAL_ALLOW_NON_LOOPBACK` | `1` lets the bridge bind to an address other than `127.0.0.1` while tmux sessions are on. Leave it unset. |
 
 What to know before you turn it on:
 
-- Terminal reaches every window and pane of each session you list. Name only sessions you are happy to type into from your phone.
+- Terminal reaches every window and pane of each session you list. Name only sessions you are happy to type into from your phone. With `*`, that is every session.
 - With tmux sessions on, the bridge refuses to start on a non-loopback address. Keep `RAFIQ_BIND_ADDRESS` at its default and use `tailscale serve`, as above. Never use `tailscale funnel`.
 - Each phone can have 2 terminals open, and the bridge 4. A terminal closes after 10 minutes with no keys or resize from your phone and no output from the pane. A phone that is watching an agent work stays open. A terminal socket is closed after 8 hours whatever it is doing, so a forgotten phone does not stay attached. The app reconnects only if Terminal is on screen. A device may open at most 5 terminals a minute. Past that, the bridge answers "too many terminal opens, wait a moment". Fast size changes, such as a keyboard or fold animation, are merged into the newest size. More than 60 size changes in 10 seconds end the terminal.
 - While you have Terminal open, the window in tmux has the size of your phone. When you leave, it goes back to the size of your terminal at your desk. If nothing is attached at your desk, it goes back to the size it had before you opened Terminal.
@@ -291,7 +301,7 @@ What to know before you turn it on:
 - Rafiq can ask for your fingerprint or face before Terminal opens. Turn it on in the app's settings. It asks once when Terminal opens, and not for each key.
 - The bridge's own view sessions are named `rafiq-view-...`. Do not use that name for your own sessions. When the bridge starts, it ends only the `rafiq-view-` sessions that have no client attached, so two bridges do not close each other's live views.
 
-A listed session shows in your session list with the agent that runs in it. When Terminal may open it, its row has the Terminal toggle. When it may not, because `RAFIQ_TERMINAL` is off or no agent runs in it and it is not in `RAFIQ_TERMINAL_SHELLS`, the row says so and has no toggle. A session you did not list is not shown, and cannot be opened, even if its name starts with a listed name.
+A listed session shows in your session list with the agent that runs in it. When Terminal may open it, its row has the Terminal toggle. When it may not, because `RAFIQ_TERMINAL` is off or no agent runs in it and it is not in `RAFIQ_TERMINAL_SHELLS`, the row says so and has no toggle. A session you did not list is not shown, and cannot be opened, even if its name starts with a listed name. With `*`, a new session shows within a few seconds, with no restart.
 
 ## Chat for tmux sessions
 

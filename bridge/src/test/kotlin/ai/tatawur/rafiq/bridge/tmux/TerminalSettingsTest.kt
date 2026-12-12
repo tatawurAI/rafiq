@@ -27,7 +27,7 @@ class TerminalSettingsTest {
 
     @Test
     fun a_name_with_a_semicolon_a_star_or_a_space_is_rejected_and_the_message_names_the_variable() {
-        for (bad in listOf("weather;app", "*", "weather app", "a,b;c", "../x")) {
+        for (bad in listOf("weather;app", "weather app", "a,b;c", "../x", "weather-*", "*,dev", "**")) {
             val text = message { settings("RAFIQ_TERMINAL" to "1", "RAFIQ_TMUX_SESSIONS" to bad) }
             assertTrue("RAFIQ_TMUX_SESSIONS" in text, "$bad: $text")
         }
@@ -41,6 +41,61 @@ class TerminalSettingsTest {
         assertTrue(on.allows("docs-site"))
         assertFalse(on.allows("weather-app-2"))
         assertFalse(on.allows("weather"))
+    }
+
+    @Test
+    fun the_wildcard_lists_every_well_formed_session_but_never_the_bridges_own_views() {
+        val all = settings("RAFIQ_TERMINAL" to "1", "RAFIQ_TMUX_SESSIONS" to "*")
+
+        assertTrue(all.allows("weather-app"))
+        assertTrue(all.allows("started-later"))
+        assertFalse(all.allows("rafiq-view-0a1b2c-0a1b2c3d"))
+        // A name the bridge could not pass to tmux safely stays hidden.
+        assertFalse(all.allows("weather app"))
+        assertFalse(all.allows("weather;app"))
+        assertFalse(all.allows(""))
+    }
+
+    @Test
+    fun the_wildcard_still_needs_the_switch() {
+        val off = settings("RAFIQ_TMUX_SESSIONS" to "*")
+
+        assertFalse(off.enabled)
+        assertFalse(off.allows("weather-app"))
+    }
+
+    @Test
+    fun under_the_wildcard_a_plain_shell_opens_only_when_shells_are_granted_too() {
+        val agentsOnly = settings("RAFIQ_TERMINAL" to "1", "RAFIQ_TMUX_SESSIONS" to "*")
+        assertTrue(agentsOnly.access("weather-app", agentDetected = true).terminal)
+        assertFalse(agentsOnly.access("scratch", agentDetected = false).terminal)
+        assertTrue(agentsOnly.access("scratch", agentDetected = false).listed)
+
+        val named =
+            settings("RAFIQ_TERMINAL" to "1", "RAFIQ_TMUX_SESSIONS" to "*", "RAFIQ_TERMINAL_SHELLS" to "scratch")
+        assertTrue(named.access("scratch", agentDetected = false).terminal)
+        assertFalse(named.access("other", agentDetected = false).terminal)
+
+        val shells = settings("RAFIQ_TERMINAL" to "1", "RAFIQ_TMUX_SESSIONS" to "*", "RAFIQ_TERMINAL_SHELLS" to "*")
+        assertTrue(shells.access("scratch", agentDetected = false).terminal)
+        assertFalse(shells.access("rafiq-view-0a1b2c-0a1b2c3d", agentDetected = false).terminal)
+    }
+
+    @Test
+    fun all_shells_with_named_sessions_opens_only_the_named_ones() {
+        val on =
+            settings("RAFIQ_TERMINAL" to "1", "RAFIQ_TMUX_SESSIONS" to "weather-app", "RAFIQ_TERMINAL_SHELLS" to "*")
+
+        assertTrue(on.access("weather-app", agentDetected = false).terminal)
+        assertFalse(on.access("docs-site", agentDetected = false).terminal)
+    }
+
+    @Test
+    fun the_wildcard_for_chat_only_never_opens_terminal() {
+        val chat = settings("RAFIQ_TMUX" to "1", "RAFIQ_TMUX_SESSIONS" to "*", "RAFIQ_TERMINAL_SHELLS" to "*")
+
+        assertTrue(chat.access("scratch", agentDetected = false).listed)
+        assertFalse(chat.access("scratch", agentDetected = false).terminal)
     }
 
     @Test

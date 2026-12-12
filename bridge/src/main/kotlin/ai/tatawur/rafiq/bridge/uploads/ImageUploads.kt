@@ -97,7 +97,7 @@ class ImageUploads(
         val type = typeOf(bytes)
         sweep()
         // Made before the lock: decoding is the slow part, and the thumbnail is of these bytes whatever happens.
-        val small = withContext(ioDispatcher) { thumbnail(bytes, type) }
+        val small = withContext(ioDispatcher) { thumbnailOrNull(bytes, type) }
         return lock.withLock {
             if (images.values.sumOf { it.stored.sizeBytes } + bytes.size > maxTotalBytes) {
                 throw ImageRefused(
@@ -114,6 +114,25 @@ class ImageUploads(
             stored
         }
     }
+
+    /**
+     * The thumbnail, or null when it cannot be made. A runtime without `javax.imageio` fails with a
+     * [LinkageError], not an exception; that must cost the thumbnail only, never the upload.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    private fun thumbnailOrNull(
+        bytes: ByteArray,
+        type: ImageType,
+    ): ContentBlock.Image? =
+        try {
+            thumbnail(bytes, type)
+        } catch (failure: Exception) {
+            logger.warn("No thumbnail for an uploaded image: {}", failure.toString())
+            null
+        } catch (failure: LinkageError) {
+            logger.warn("No thumbnail for an uploaded image: {}", failure.toString())
+            null
+        }
 
     /**
      * The images [ids] names, in order, read back and checked, for a prompt to [sessionId].

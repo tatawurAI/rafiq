@@ -173,6 +173,9 @@ Set `RAFIQ_TERMINAL=1` and `RAFIQ_TMUX_SESSIONS=dev`, restart the bridge, and st
 | TW-28 | In a full-screen program in the pane, for example `less` or `vim`, swipe down. | The program scrolls. No history view opens. | [ ] pass [ ] fail |
 | TW-29 | Turn Tailscale off and swipe down in Terminal. | "Your phone cannot reach your server, so the history is not available." | [ ] pass [ ] fail |
 | TW-30 | Question: what does Chat show for a tmux session after Claude Code is updated to a newer release than the one in [setup.md](../setup.md#chat-for-tmux-sessions)? | The app should say Chat "may be missing part of this turn" if the hooks changed. Note what you see. | [ ] pass [ ] fail |
+| TW-31 | Set `RAFIQ_TMUX_SESSIONS=*` and restart the bridge. | Every tmux session on your server is listed. No `rafiq-view-` session is. Plain shells say "No Terminal". | [ ] pass [ ] fail |
+| TW-32 | With `*` set, start a new tmux session at your desk. | It shows in the list within a few seconds, with no restart. | [ ] pass [ ] fail |
+| TW-33 | Add `RAFIQ_TERMINAL_SHELLS=*` and restart the bridge. Open a plain shell session. | It has the Terminal toggle and opens in Terminal. | [ ] pass [ ] fail |
 
 ## 4. Milestone 4: the fold
 

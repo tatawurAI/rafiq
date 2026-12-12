@@ -125,12 +125,14 @@ tasks.register<Test>("recordEventFixtures") {
 // The modules the bridge needs at run time. Start from `jdeps --print-module-deps` over the installed
 // bridge's lib folder, then add what it cannot see: java.net.http and java.logging (push and logback),
 // java.xml (logback's configuration), jdk.crypto.ec (P-256 keys for push) and java.naming (SQLite and JNDI
-// lookups in logging). java.desktop is left out on purpose: only the bean mapping in Typesafe Config
-// (ConfigBeanImpl) uses it, and the bridge never calls that. A missing module shows up as NoClassDefFoundError, so the release build starts the
-// image and checks /health before it uploads anything.
+// lookups in logging), and java.desktop (javax.imageio, for the thumbnails of images sent from your phone; the
+// bridge runs it headless). A missing module shows up as NoClassDefFoundError only when the code that needs it
+// runs, so the release build checks the runtime's modules (scripts/check-jlink-runtime.sh), then starts the image
+// and checks /health before it uploads anything.
 val bridgeImageModules =
     listOf(
         "java.base",
+        "java.desktop",
         "java.instrument",
         "java.logging",
         "java.management",

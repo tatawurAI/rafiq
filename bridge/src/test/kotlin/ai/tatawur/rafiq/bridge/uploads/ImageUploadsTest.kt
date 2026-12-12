@@ -49,6 +49,23 @@ class ImageUploadsTest {
             assertEquals(ImageErrorCodes.UNKNOWN_IMAGE, refused.code)
         }
 
+    // The release bridge once shipped a Java runtime without javax.imageio: the thumbnail threw
+    // NoClassDefFoundError, an Error, and every upload from the phone failed with a 500.
+    @Test
+    fun a_runtime_that_cannot_make_thumbnails_still_takes_the_upload() =
+        runTest {
+            val uploads =
+                ImageUploads(dir, Dispatchers.IO, nowMs = { nowMs }, thumbnail = { _, _ ->
+                    throw NoClassDefFoundError("javax/imageio/ImageIO")
+                }).also { it.prepare() }
+
+            val stored = uploads.store("ses_1", PNG)
+
+            assertTrue(stored.path.exists())
+            assertEquals(null, stored.thumbnail)
+            assertEquals(listOf(stored.id), uploads.resolve("ses_1", listOf(stored.id)).map { it.stored.id })
+        }
+
     // The sweep runs hourly, so an image can outlive its day by up to an hour on disk. It is refused all the same.
     @Test
     fun an_expired_upload_is_refused_before_the_next_sweep_deletes_it() =

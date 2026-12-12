@@ -385,6 +385,7 @@ Preview URLs use your `*.ts.net` name. The bridge takes it from `RAFIQ_ALLOWED_H
 Things to know:
 
 - Only ports that the session's own processes listen on, on loopback or all addresses, become previews. A server started in Docker, or one that detaches from the session, does not show up.
+- A port the agent itself listens on, such as Claude Code's own local port, is never a preview. A server the agent starts is.
 - A dev server that binds to `0.0.0.0` can already be reached from your local network. Previews do not change that.
 - Anyone on your tailnet who reaches a slot port without the cookie gets 403. A revoked phone's next request gets 403, and its open preview sockets close.
 - If a preview opens to an error page, check that the slot's `tailscale serve` command ran, with `tailscale serve status`.

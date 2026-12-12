@@ -239,9 +239,3 @@ private fun HalfFoldedEmptyPreview() {
         ProjectScreen(changesState(), ProjectActions(), wrap = true, hinge = previewHalfFoldHinge)
     }
 }
-
-@Preview(name = "Files button")
-@Composable
-private fun FilesButtonPreview() {
-    PreviewSurface { ProjectFilesButton(onClick = {}) }
-}

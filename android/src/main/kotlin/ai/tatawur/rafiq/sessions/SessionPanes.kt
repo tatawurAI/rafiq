@@ -7,7 +7,6 @@ import ai.tatawur.rafiq.client.SessionScreenState
 import ai.tatawur.rafiq.client.ThreadTab
 import ai.tatawur.rafiq.client.TimelineItem
 import ai.tatawur.rafiq.client.terminal.MirroredWindow
-import ai.tatawur.rafiq.files.ProjectFilesButton
 import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.ContentBlock
 import ai.tatawur.rafiq.protocol.MessageRole
@@ -49,8 +48,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -265,43 +262,17 @@ internal fun SessionHeader(
         }
         HeaderTitle(state, windowLabel, Modifier.weight(1f), onWindowLabelClick, actions.onSetMode)
         actions.viewToggle?.let { ChatTerminalToggle(it) }
-        if (actions.viewToggle?.terminal != true && thread != null && thread.status == AgentState.WORKING) {
-            IconButton(onClick = { actions.onCancel(thread.id) }) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_stop),
-                    contentDescription = stringResource(R.string.cancel_turn),
-                    modifier = Modifier.size(spacing.icon),
-                    tint = RafiqTheme.colors.text,
-                )
-            }
-        }
-        actions.onOpenFiles?.let { ProjectFilesButton(it) }
-        actions.onOpenHooks?.let { SessionMenu(it) }
-    }
-}
-
-/** The header's menu, for a session in tmux: the hook setup, where you can also remove the hooks. */
-@Composable
-private fun SessionMenu(onOpenHooks: () -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { open = true }) {
-            Icon(
-                painter = painterResource(R.drawable.ic_more),
-                contentDescription = stringResource(R.string.session_menu),
-                modifier = Modifier.size(RafiqTheme.spacing.icon),
-                tint = RafiqTheme.colors.text,
-            )
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.session_menu_hooks)) },
-                onClick = {
-                    open = false
-                    onOpenHooks()
-                },
-            )
-        }
+        val canStop = actions.viewToggle?.terminal != true && thread != null && thread.status == AgentState.WORKING
+        SessionMenu(
+            items = sessionMenuItems(canStop, actions.onOpenFiles != null, actions.onOpenHooks != null),
+            onSelect = { item ->
+                when (item) {
+                    SessionMenuItem.STOP_THREAD -> thread?.let { actions.onCancel(it.id) }
+                    SessionMenuItem.FILES -> actions.onOpenFiles?.invoke()
+                    SessionMenuItem.HOOKS -> actions.onOpenHooks?.invoke()
+                }
+            },
+        )
     }
 }
 

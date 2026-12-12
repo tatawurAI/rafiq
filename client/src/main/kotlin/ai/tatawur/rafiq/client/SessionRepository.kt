@@ -7,6 +7,7 @@ import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
 import ai.tatawur.rafiq.protocol.api.ProjectFolderListing
 import ai.tatawur.rafiq.protocol.api.ProjectsOverview
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
+import ai.tatawur.rafiq.protocol.api.UploadedImage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -60,15 +61,26 @@ interface SessionRepository {
     suspend fun projectFolders(path: String): CommandResult<ProjectFolderListing>
 
     /**
-     * Sends a prompt to the session's main thread. The bridge logs it as a user message, so the
-     * screen shows it when that event arrives. For a session in tmux the bridge also sends
-     * `prompt_delivery` events carrying [clientId], until the agent has the prompt.
+     * Sends a prompt to the session's main thread, with the images [imageIds] names from [uploadImage]. The bridge
+     * logs it as a user message, so the screen shows it when that event arrives. For a session in tmux the bridge
+     * also sends `prompt_delivery` events carrying [clientId], until the agent has the prompt.
      */
     suspend fun prompt(
         sessionId: String,
         text: String,
         clientId: String? = null,
+        imageIds: List<String> = emptyList(),
     ): CommandResult<Unit>
+
+    /**
+     * Uploads one image of type [mimeType] to your server for the session's next [prompt]. Your server keeps it for a
+     * day and checks its type from the bytes.
+     */
+    suspend fun uploadImage(
+        sessionId: String,
+        bytes: ByteArray,
+        mimeType: String,
+    ): CommandResult<UploadedImage>
 
     /** What installing or removing the reader's hooks in the session's project would write. Writes nothing. */
     suspend fun hookSetup(sessionId: String): CommandResult<HookSetupPreview>

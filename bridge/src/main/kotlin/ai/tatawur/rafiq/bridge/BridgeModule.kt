@@ -5,7 +5,6 @@ import ai.tatawur.rafiq.bridge.auth.authRoutes
 import ai.tatawur.rafiq.bridge.files.GitDiffer
 import ai.tatawur.rafiq.bridge.files.ProjectFileBrowser
 import ai.tatawur.rafiq.bridge.hook.HookSetup
-import ai.tatawur.rafiq.bridge.preview.OpenRateLimit
 import ai.tatawur.rafiq.bridge.preview.Previews
 import ai.tatawur.rafiq.bridge.preview.previewRoutes
 import ai.tatawur.rafiq.bridge.projects.ProjectCatalog
@@ -18,19 +17,23 @@ import ai.tatawur.rafiq.bridge.server.DeviceService
 import ai.tatawur.rafiq.bridge.server.EventStreamer
 import ai.tatawur.rafiq.bridge.server.InMemoryConnectionRegistry
 import ai.tatawur.rafiq.bridge.server.LoggingAuditLog
+import ai.tatawur.rafiq.bridge.server.PerDeviceRateLimit
 import ai.tatawur.rafiq.bridge.server.devRoutes
 import ai.tatawur.rafiq.bridge.server.deviceRoutes
 import ai.tatawur.rafiq.bridge.server.eventsRoute
 import ai.tatawur.rafiq.bridge.server.fileRoutes
 import ai.tatawur.rafiq.bridge.server.hookRoutes
+import ai.tatawur.rafiq.bridge.server.imageRoutes
 import ai.tatawur.rafiq.bridge.server.installErrorShape
 import ai.tatawur.rafiq.bridge.server.installSecurity
+import ai.tatawur.rafiq.bridge.server.isImageUpload
 import ai.tatawur.rafiq.bridge.server.projectRoutes
 import ai.tatawur.rafiq.bridge.server.pushRoutes
 import ai.tatawur.rafiq.bridge.server.sessionRoutes
 import ai.tatawur.rafiq.bridge.sessions.SessionManager
 import ai.tatawur.rafiq.bridge.store.EventLog
 import ai.tatawur.rafiq.bridge.tmux.TerminalService
+import ai.tatawur.rafiq.bridge.uploads.ImageUploads
 import ai.tatawur.rafiq.protocol.api.Health
 import ai.tatawur.rafiq.protocol.protocolJson
 import io.ktor.serialization.kotlinx.json.json
@@ -66,6 +69,7 @@ import kotlinx.coroutines.runBlocking
  * @param audit where each Chat prompt and approval answer from a phone is recorded.
  * @param signIns the sign-in relay, which adds `POST /auth/{id}/callback`. Null keeps it out (`RAFIQ_AUTH_RELAY=0`).
  * @param previews live previews, which add `POST /previews/{id}/open`. Null, with no preview slots, keeps it out.
+ * @param uploads where images from your phone are kept, which adds `POST /sessions/{id}/images`. Null keeps it out.
  * @param deviceOf names the device a call came from, for the connection registry and the per-device terminal
  *   limit. By default it is the device the security plugin authenticated the call as.
  */
@@ -86,6 +90,7 @@ fun Application.bridgeModule(
     audit: AuditLog = LoggingAuditLog(),
     signIns: AuthCallbacks? = null,
     previews: Previews? = null,
+    uploads: ImageUploads? = null,
     deviceOf: (ApplicationCall) -> String = { it.attributes.getOrNull(DevicePrincipalKey)?.deviceId ?: UNKNOWN_DEVICE },
 ) {
     install(ContentNegotiation) {
@@ -98,7 +103,9 @@ fun Application.bridgeModule(
         maxFrameSize = MAX_FRAME_BYTES
     }
     install(RequestBodyLimit) {
-        bodyLimit { MAX_BODY_BYTES }
+        // The upload route reads at most one byte past its own cap and answers with its own error and audit line,
+        // so this plugin leaves its body alone. Every other body is JSON and far smaller.
+        bodyLimit { call -> if (uploads != null && isImageUpload(call)) Long.MAX_VALUE else MAX_BODY_BYTES }
     }
     installErrorShape()
     installSecurity(security)
@@ -113,7 +120,8 @@ fun Application.bridgeModule(
         fileRoutes(sessions, files, diffs)
         push?.let { pushRoutes(it, deviceOf) }
         signIns?.let { authRoutes(it, deviceOf) }
-        previews?.let { previewRoutes(it, OpenRateLimit(), audit, deviceOf) }
+        previews?.let { previewRoutes(it, PerDeviceRateLimit(), audit, deviceOf) }
+        uploads?.let { imageRoutes(it, sessions, PerDeviceRateLimit(), audit, deviceOf) }
         if (devPage) devRoutes(sessions)
         // Open to any caller on purpose, though the host and origin checks still apply: it reveals only
         // liveness and version, and it is what you check first when the phone cannot connect.

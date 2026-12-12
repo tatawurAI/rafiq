@@ -112,13 +112,7 @@ private fun MessageBlocks(
                 }
 
                 is ContentBlock.Image -> {
-                    Text(
-                        text =
-                            block.altText?.let { stringResource(R.string.image_placeholder, it) }
-                                ?: stringResource(R.string.image_placeholder_no_alt),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = RafiqTheme.colors.textMuted,
-                    )
+                    MessageImage(block)
                 }
 
                 is ContentBlock.Unknown -> {

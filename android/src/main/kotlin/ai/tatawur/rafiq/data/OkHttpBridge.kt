@@ -106,6 +106,8 @@ class OkHttpTransport(
 ) : HttpTransport {
     override suspend fun execute(request: HttpRequest): HttpResponse {
         val call = client.newCall(request.toOkHttp())
+        // An image can take longer to send than a JSON call over a slow link.
+        if (request.fileBody != null) call.timeout().timeout(UPLOAD_TIMEOUT_S, TimeUnit.SECONDS)
         return suspendCancellableCoroutine { continuation ->
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(
@@ -148,9 +150,10 @@ class OkHttpTransport(
                 throw IOException("Not a valid URL.", invalid)
             }
         token?.let { builder.header("Authorization", "Bearer $it") }
+        val body = fileBody?.let { it.bytes.toRequestBody(it.contentType.toMediaType()) }
         return when (method) {
             HttpMethod.GET -> builder.get()
-            HttpMethod.POST -> builder.post(jsonBody.orEmpty().toRequestBody(JSON))
+            HttpMethod.POST -> builder.post(body ?: jsonBody.orEmpty().toRequestBody(JSON))
             HttpMethod.PUT -> builder.put(jsonBody.orEmpty().toRequestBody(JSON))
             HttpMethod.DELETE -> builder.delete(jsonBody.orEmpty().toRequestBody(JSON))
         }.build()
@@ -158,6 +161,7 @@ class OkHttpTransport(
 
     private companion object {
         val JSON = "application/json".toMediaType()
+        const val UPLOAD_TIMEOUT_S = 60L
     }
 }
 

@@ -8,6 +8,7 @@ import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
 import ai.tatawur.rafiq.protocol.api.ProjectFolderListing
 import ai.tatawur.rafiq.protocol.api.ProjectsOverview
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
+import ai.tatawur.rafiq.protocol.api.UploadedImage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -134,7 +135,14 @@ class HookSetupModelTest {
             sessionId: String,
             text: String,
             clientId: String?,
+            imageIds: List<String>,
         ): CommandResult<Unit> = CommandResult.NotFound
+
+        override suspend fun uploadImage(
+            sessionId: String,
+            bytes: ByteArray,
+            mimeType: String,
+        ): CommandResult<UploadedImage> = CommandResult.NotFound
 
         override suspend fun cancel(
             sessionId: String,

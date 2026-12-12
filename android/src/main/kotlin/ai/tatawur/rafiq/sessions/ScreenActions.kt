@@ -102,6 +102,7 @@ import kotlinx.coroutines.launch
  * @property onOpenSignIn opens the sign-in browser for a sign-in card, or null where none can open.
  * @property onOpenPreview opens the preview browser for a preview card, or null where none can open.
  * @property onSetMode switches the permission mode, to one of the session's available modes.
+ * @property images attaching an image to the next prompt, or null where the composer takes text only.
  */
 @Immutable
 data class SessionActions(
@@ -125,6 +126,7 @@ data class SessionActions(
     val onDismissHooksOffer: () -> Unit = {},
     val onDismissRefusal: () -> Unit = {},
     val onSetMode: (modeId: String) -> Unit = {},
+    val images: ImageActions? = null,
 )
 
 /**
@@ -173,4 +175,16 @@ data class NewSessionActions(
     val onTitleChange: (String) -> Unit = {},
     val onCreate: () -> Unit = {},
     val onDismissFeedback: () -> Unit = {},
+)
+
+/**
+ * Attaching an image to the next prompt.
+ *
+ * @property onAttach attaches the image at a content URI, picked or pasted, in place of any attached before.
+ * @property onRemove takes the attached image off the next prompt.
+ */
+@Immutable
+data class ImageActions(
+    val onAttach: (uri: String) -> Unit,
+    val onRemove: () -> Unit,
 )

@@ -30,6 +30,8 @@ import androidx.compose.ui.unit.dp
  * @property fadingEdge how far a sideways-scrolling row fades out at an edge with more content.
  * @property tableColumnMax the widest a markdown table column grows before its text wraps, so one
  *   long cell cannot push the other columns off screen.
+ * @property attachmentThumbnail the square preview of an image attached in the composer.
+ * @property messageImageMax the tallest and widest an image in a message is drawn.
  */
 @Immutable
 data class RafiqSpacing(
@@ -50,6 +52,8 @@ data class RafiqSpacing(
     val tabIndicator: Dp = 2.dp,
     val fadingEdge: Dp = 32.dp,
     val tableColumnMax: Dp = 240.dp,
+    val attachmentThumbnail: Dp = 64.dp,
+    val messageImageMax: Dp = 220.dp,
 )
 
 /**

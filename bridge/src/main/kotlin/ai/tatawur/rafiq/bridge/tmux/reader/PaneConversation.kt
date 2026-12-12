@@ -103,14 +103,18 @@ internal class PaneConversation(
         lastWriteAtMs = null
     }
 
-    /** Your prompt as a message. An id already written is not written again, so a backfill never doubles it. */
+    /**
+     * Your prompt as a message: [text], or [content] when the prompt came from your phone with images. An id already
+     * written is not written again, so a backfill never doubles it.
+     */
     suspend fun userMessage(
         text: String,
         id: String = "user:" + UUID.randomUUID(),
+        content: List<ContentBlock>? = null,
     ) {
         if (id in shownPrompts) return
         remember(shownPrompts, id)
-        out(EventPayload.Message(id, threadId, MessageRole.USER, listOf(ContentBlock.Text(text))))
+        out(EventPayload.Message(id, threadId, MessageRole.USER, content ?: listOf(ContentBlock.Text(text))))
     }
 
     /**

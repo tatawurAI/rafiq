@@ -5,6 +5,7 @@ import ai.tatawur.rafiq.bridge.seed
 import ai.tatawur.rafiq.bridge.server.BridgeSecurity
 import ai.tatawur.rafiq.bridge.server.DevicePrincipalKey
 import ai.tatawur.rafiq.bridge.server.LoggingAuditLog
+import ai.tatawur.rafiq.bridge.server.PerDeviceRateLimit
 import ai.tatawur.rafiq.bridge.server.installSecurity
 import ai.tatawur.rafiq.bridge.store.EventLog
 import ai.tatawur.rafiq.protocol.EventPayload
@@ -46,7 +47,7 @@ class PreviewRoutesTest {
             install(ContentNegotiation) { json(protocolJson) }
             installSecurity(BridgeSecurity("127.0.0.1", emptyList(), rig.devices.service))
             routing {
-                previewRoutes(rig.previews, OpenRateLimit(now = { rig.nowMs }), LoggingAuditLog(audit::add)) {
+                previewRoutes(rig.previews, PerDeviceRateLimit(now = { rig.nowMs }), LoggingAuditLog(audit::add)) {
                     it.attributes[DevicePrincipalKey].deviceId
                 }
             }

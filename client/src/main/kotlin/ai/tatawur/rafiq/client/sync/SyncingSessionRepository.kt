@@ -17,6 +17,7 @@ import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
 import ai.tatawur.rafiq.protocol.api.ProjectFolderListing
 import ai.tatawur.rafiq.protocol.api.ProjectsOverview
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
+import ai.tatawur.rafiq.protocol.api.UploadedImage
 import ai.tatawur.rafiq.protocol.protocolJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -133,7 +134,14 @@ class SyncingSessionRepository(
         sessionId: String,
         text: String,
         clientId: String?,
-    ): CommandResult<Unit> = api.prompt(sessionId, text, clientId).noting()
+        imageIds: List<String>,
+    ): CommandResult<Unit> = api.prompt(sessionId, text, clientId, imageIds).noting()
+
+    override suspend fun uploadImage(
+        sessionId: String,
+        bytes: ByteArray,
+        mimeType: String,
+    ): CommandResult<UploadedImage> = api.uploadImage(sessionId, bytes, mimeType).noting()
 
     override suspend fun hookSetup(sessionId: String): CommandResult<HookSetupPreview> =
         api.hookSetup(sessionId).noting()

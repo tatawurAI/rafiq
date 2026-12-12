@@ -104,25 +104,50 @@ private fun boxLines(screen: String): List<String>? {
  * This is how the bridge knows, before Enter, that the box holds its paste and not a dialog or Claude's own
  * suggestion. A long paste shows as `[Pasted text #N +M lines]`, which counts too. A `!` line shows without its
  * `!` once the box is in shell mode.
+ *
+ * Each of [images] was pasted as its own path before the text. Claude Code shows an image it attached as
+ * `[Image #N]`, so the box must start with one such mark per image, then the text. A path Claude did not turn into
+ * an image stays as typed, so a box that starts with the first path counts too.
  */
 @Suppress("ReturnCount") // One early answer per sign that the paste is not in the box.
 internal fun boxShowsPaste(
     screen: String,
     text: String,
+    images: List<String> = emptyList(),
 ): Boolean {
-    val first = boxLines(screen)?.firstOrNull() ?: return false
+    val typed = typedInBox(screen, shellAllowed = images.isEmpty()) ?: return false
+    if (images.isNotEmpty() && typed.startsWith(squash(images.first()).take(PASTE_PREFIX_CHARS))) return true
+    // One `[Image #N]` mark per image, then the text.
+    val marks = Regex("^(?:\\[Image #\\d+]\\s*){${images.size}}").find(typed) ?: return false
+    val content = typed.substring(marks.range.last + 1)
+    if (images.isNotEmpty() && text.isBlank()) return content.isEmpty()
+    return startsWithText(content, text)
+}
+
+/** What the input box's first line holds after its prompt mark, or shell mark when [shellAllowed], squashed. */
+private fun typedInBox(
+    screen: String,
+    shellAllowed: Boolean,
+): String? {
+    val first = boxLines(screen)?.firstOrNull() ?: return null
     val shown = stripEscapes(first).replace('\u00a0', ' ').trim()
-    val content =
-        when {
-            shown.startsWith(PROMPT_MARK) -> shown.removePrefix(PROMPT_MARK)
-            shown.startsWith(SHELL_MARK) -> shown.removePrefix(SHELL_MARK)
-            else -> return false
-        }.let(::squash)
+    return when {
+        shown.startsWith(PROMPT_MARK) -> shown.removePrefix(PROMPT_MARK)
+        shown.startsWith(SHELL_MARK) && shellAllowed -> shown.removePrefix(SHELL_MARK)
+        else -> null
+    }?.let(::squash)
+}
+
+/** Whether [content] starts as [text] does, or is Claude's placeholder for a long paste. */
+private fun startsWithText(
+    content: String,
+    text: String,
+): Boolean {
     if (PASTED_PLACEHOLDER.containsMatchIn(content)) return true
     // A prompt can start with blank lines, for example from dictation. Claude shows its first line with text.
     val start = squash(text.lineSequence().firstOrNull(String::isNotBlank).orEmpty()).take(PASTE_PREFIX_CHARS)
-    if (start.isEmpty()) return false
-    return content.startsWith(start) || (start.startsWith(SHELL_MARK) && content.startsWith(squash(start.drop(1))))
+    return start.isNotEmpty() &&
+        (content.startsWith(start) || (start.startsWith(SHELL_MARK) && content.startsWith(squash(start.drop(1)))))
 }
 
 private fun squash(text: String): String = text.trim().replace(Regex("\\s+"), " ")
@@ -279,24 +304,46 @@ internal class SendGuard(
         target: PaneTarget,
         text: String,
         approvalOpen: () -> Boolean = { false },
+        images: List<String> = emptyList(),
         beforeEnter: suspend () -> Unit = {},
     ): Refusal? {
         val notTyped =
             when {
                 !io.runsAgent(target.paneId, target.agentPid) -> Refusal.NOT_RUNNING
-                !io.paste(target.paneId, text) -> Refusal.UNKNOWN
+                !pasteAll(target.paneId, text, images) -> Refusal.UNKNOWN
                 else -> null
             }
         if (notTyped != null) return notTyped
         delay(settle)
-        val refusal = beforeEnterCheck(target, text, approvalOpen) ?: enter(target, beforeEnter)
+        val refusal = beforeEnterCheck(target, text, images, approvalOpen) ?: enter(target, beforeEnter)
         return refusal?.let(Refusal::leftInBox)
+    }
+
+    /**
+     * Pastes each image path on its own, then the text. Claude Code attaches an image only when a paste is exactly
+     * one image file's path, and keeps a path inside a longer paste as text. Each image gets [settle] to load.
+     */
+    private suspend fun pasteAll(
+        paneId: String,
+        text: String,
+        images: List<String>,
+    ): Boolean {
+        for (path in images) {
+            if (!io.paste(paneId, path)) return false
+            delay(settle)
+        }
+        return when {
+            images.isEmpty() -> io.paste(paneId, text)
+            text.isBlank() -> true
+            else -> io.paste(paneId, " $text")
+        }
     }
 
     /** The checks right before Enter. Null when Enter may be pressed. */
     private suspend fun beforeEnterCheck(
         target: PaneTarget,
         text: String,
+        images: List<String>,
         approvalOpen: () -> Boolean,
     ): Refusal? {
         val stillRuns = io.runsAgent(target.paneId, target.agentPid)
@@ -308,7 +355,7 @@ internal class SendGuard(
             status == AgentStatus.WAITING || approvalOpen() -> Refusal.WAITING
             status != AgentStatus.IDLE -> Refusal.UNKNOWN
             box == InputBox.ABSENT -> Refusal.WAITING
-            box != InputBox.DRAFT || !boxShowsPaste(screen.orEmpty(), text) -> Refusal.UNKNOWN
+            box != InputBox.DRAFT || !boxShowsPaste(screen.orEmpty(), text, images) -> Refusal.UNKNOWN
             else -> null
         }
     }

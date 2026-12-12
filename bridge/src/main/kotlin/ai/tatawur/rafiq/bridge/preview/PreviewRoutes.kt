@@ -1,6 +1,7 @@
 package ai.tatawur.rafiq.bridge.preview
 
 import ai.tatawur.rafiq.bridge.server.AuditLog
+import ai.tatawur.rafiq.bridge.server.PerDeviceRateLimit
 import ai.tatawur.rafiq.protocol.api.ApiError
 import ai.tatawur.rafiq.protocol.api.ApiErrorDetail
 import ai.tatawur.rafiq.protocol.api.PreviewErrorCodes
@@ -19,7 +20,7 @@ import io.ktor.server.routing.post
  */
 internal fun Route.previewRoutes(
     previews: Previews,
-    limit: OpenRateLimit,
+    limit: PerDeviceRateLimit,
     audit: AuditLog,
     deviceOf: (ApplicationCall) -> String,
 ) {

@@ -5,6 +5,7 @@ import ai.tatawur.rafiq.client.CommandResult
 import ai.tatawur.rafiq.client.ConnectionState
 import ai.tatawur.rafiq.client.EchoState
 import ai.tatawur.rafiq.client.PRESUMED_LOST
+import ai.tatawur.rafiq.client.PixelSize
 import ai.tatawur.rafiq.client.SessionListItem
 import ai.tatawur.rafiq.client.SessionRepository
 import ai.tatawur.rafiq.client.SessionScreenState
@@ -18,11 +19,13 @@ import ai.tatawur.rafiq.protocol.Session
 import ai.tatawur.rafiq.protocol.ThreadKind
 import ai.tatawur.rafiq.protocol.api.AuthCallbackResponse
 import ai.tatawur.rafiq.protocol.api.HookSetupPreview
+import ai.tatawur.rafiq.protocol.api.ImageErrorCodes
 import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
 import ai.tatawur.rafiq.protocol.api.ProjectFolderListing
 import ai.tatawur.rafiq.protocol.api.ProjectsOverview
 import ai.tatawur.rafiq.protocol.api.SendRefusal
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
+import ai.tatawur.rafiq.protocol.api.UploadedImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -70,6 +73,9 @@ class SessionViewModelTest {
         var approveResult: CommandResult<Unit> = CommandResult.Ok(Unit)
         val prompts = mutableListOf<String>()
         val clientIds = mutableListOf<String?>()
+        val promptImageIds = mutableListOf<List<String>>()
+        var uploadResult: CommandResult<UploadedImage> = CommandResult.Ok(UploadedImage("img-1", "image/png", 3, 1))
+        val uploads = mutableListOf<ByteArray>()
 
         val link = MutableStateFlow<ConnectionState>(ConnectionState.Live)
         override val connection: StateFlow<ConnectionState> = link
@@ -101,10 +107,21 @@ class SessionViewModelTest {
             sessionId: String,
             text: String,
             clientId: String?,
+            imageIds: List<String>,
         ): CommandResult<Unit> {
             prompts += text
             clientIds += clientId
+            promptImageIds += imageIds
             return promptResult
+        }
+
+        override suspend fun uploadImage(
+            sessionId: String,
+            bytes: ByteArray,
+            mimeType: String,
+        ): CommandResult<UploadedImage> {
+            uploads += bytes
+            return uploadResult
         }
 
         override suspend fun cancel(
@@ -191,6 +208,61 @@ class SessionViewModelTest {
                     .isEmpty(),
                 "the message appears only when the bridge sends it back",
             )
+        }
+
+    private val picture = PreparedImage(byteArrayOf(1, 2, 3), "image/png", PixelSize(1, 1))
+
+    @Test
+    fun an_image_alone_is_uploaded_then_sent_by_its_id_and_both_clear_once_taken() =
+        runTest(dispatcher) {
+            val repository = FakeRepository(screen())
+            val viewModel = SessionViewModel(repository, "s-1", images = { picture })
+            backgroundScope.launch { viewModel.state.collect {} }
+
+            viewModel.attachImage("content://media/picker/0/1")
+            assertTrue(viewModel.state.value.canSend, "an image is enough to send")
+            viewModel.send()
+
+            assertEquals(1, repository.uploads.size)
+            assertEquals(listOf(""), repository.prompts)
+            assertEquals(listOf(listOf("img-1")), repository.promptImageIds)
+            assertEquals(null, viewModel.state.value.attachment)
+        }
+
+    @Test
+    fun a_refused_upload_sends_no_prompt_and_keeps_the_image_and_the_draft() =
+        runTest(dispatcher) {
+            val repository =
+                FakeRepository(screen()).apply {
+                    uploadResult = CommandResult.Failed(ImageErrorCodes.IMAGE_TOO_LARGE, "Too large.")
+                }
+            val viewModel = SessionViewModel(repository, "s-1", images = { picture })
+            backgroundScope.launch { viewModel.state.collect {} }
+
+            viewModel.attachImage("content://media/picker/0/1")
+            viewModel.updateDraft("What is wrong here?")
+            viewModel.send()
+
+            assertEquals(emptyList(), repository.prompts)
+            assertEquals(picture, viewModel.state.value.attachment)
+            assertEquals("What is wrong here?", viewModel.state.value.draft)
+            assertEquals(Feedback.Failed("Too large."), viewModel.state.value.feedback)
+        }
+
+    @Test
+    fun an_image_that_cannot_be_read_says_so_and_keeps_what_was_attached() =
+        runTest(dispatcher) {
+            val repository = FakeRepository(screen())
+            var next: PreparedImage? = picture
+            val viewModel = SessionViewModel(repository, "s-1", images = { next })
+            backgroundScope.launch { viewModel.state.collect {} }
+
+            viewModel.attachImage("content://media/picker/0/1")
+            next = null
+            viewModel.attachImage("content://clipboard/broken")
+
+            assertEquals(picture, viewModel.state.value.attachment)
+            assertEquals(Feedback.ImageUnreadable, viewModel.state.value.feedback)
         }
 
     @Test

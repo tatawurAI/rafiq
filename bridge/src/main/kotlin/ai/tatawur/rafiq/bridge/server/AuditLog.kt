@@ -2,9 +2,9 @@ package ai.tatawur.rafiq.bridge.server
 
 /**
  * The audit log for what a phone does through Chat (ADR 0013 guard 11, issue #53), for each read of
- * Terminal scrollback, and for each way into a live preview (ADR 0015). Terminal opens and closes are already
- * logged by the terminal route. Text is never written, only its SHA-256 as lowercase hex, and keystrokes are never
- * logged at all.
+ * Terminal scrollback, for each way into a live preview (ADR 0015), and for each image a phone uploads. Terminal opens
+ * and closes are already logged by the terminal route. Text is never written, only its SHA-256 as lowercase hex, and
+ * keystrokes and image contents are never logged at all.
  */
 interface AuditLog {
     /** A prompt sent from Chat. */
@@ -79,6 +79,19 @@ interface AuditLog {
         sessionId: String?,
         previewId: String,
         port: Int?,
+        outcome: String,
+    )
+
+    /**
+     * An image upload to `POST /sessions/{id}/images`. [outcome] is `stored` or the refusal's error code. [sizeBytes]
+     * is how much the phone sent, or -1 for a body too large to read that did not say. [mimeType] is the type read
+     * from the bytes, or null when none was. Never the image.
+     */
+    fun imageUpload(
+        deviceId: String,
+        sessionId: String,
+        sizeBytes: Long,
+        mimeType: String?,
         outcome: String,
     )
 }

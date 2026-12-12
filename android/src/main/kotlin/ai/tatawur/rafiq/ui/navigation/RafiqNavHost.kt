@@ -8,6 +8,7 @@ import ai.tatawur.rafiq.files.filesAction
 import ai.tatawur.rafiq.files.filesRoutes
 import ai.tatawur.rafiq.files.showChangeAction
 import ai.tatawur.rafiq.sessions.ApprovalGate
+import ai.tatawur.rafiq.sessions.DecoderImagePreparer
 import ai.tatawur.rafiq.sessions.HookSetupRoute
 import ai.tatawur.rafiq.sessions.HookSetupViewModel
 import ai.tatawur.rafiq.sessions.NewSessionRoute
@@ -38,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -180,10 +182,14 @@ fun RafiqNavHost(
             arguments = listOf(navArgument(Routes.SESSION_ID) { type = NavType.StringType }),
         ) { entry ->
             val sessionId = entry.arguments?.getString(Routes.SESSION_ID) ?: return@composable
-            val viewModel = viewModel(key = sessionId) { SessionViewModel(sessions, sessionId) }
+            val resolver = LocalContext.current.applicationContext.contentResolver
+            val viewModel =
+                viewModel(key = sessionId) {
+                    SessionViewModel(sessions, sessionId, images = DecoderImagePreparer(resolver))
+                }
             // Read through derivedStateOf, so a streamed delta does not recompose this whole destination.
             val uiState = viewModel.state.collectAsStateWithLifecycle()
-            val hasDraft = remember(uiState) { derivedStateOf { uiState.value.draft.isNotBlank() } }.value
+            val hasDraft = remember(uiState) { derivedStateOf { uiState.value.hasUnsent } }.value
             // Remembered: new lambdas each pass would rebuild SessionActions and recompose every timeline item.
             val openFiles = remember(files, sessionId) { navController.filesAction(files, sessionId) }
             val showChange = remember(files, sessionId) { navController.showChangeAction(files, sessionId) }

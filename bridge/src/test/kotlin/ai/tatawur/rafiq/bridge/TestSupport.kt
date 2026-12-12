@@ -3,10 +3,12 @@ package ai.tatawur.rafiq.bridge
 import ai.tatawur.rafiq.bridge.agent.AgentAdapter
 import ai.tatawur.rafiq.bridge.agent.AgentModes
 import ai.tatawur.rafiq.bridge.agent.AgentSession
+import ai.tatawur.rafiq.bridge.agent.PromptImage
 import ai.tatawur.rafiq.bridge.server.BridgeSecurity
 import ai.tatawur.rafiq.bridge.sessions.SessionManager
 import ai.tatawur.rafiq.bridge.sessions.isTmuxSessionId
 import ai.tatawur.rafiq.bridge.store.EventLog
+import ai.tatawur.rafiq.bridge.uploads.ImageUploads
 import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.AgentThread
 import ai.tatawur.rafiq.protocol.ApprovalOutcome
@@ -109,12 +111,22 @@ class FakeAgentSession(
         outbox.close(cause)
     }
 
+    /** The images of each prompt, in order. */
+    val promptImages = CopyOnWriteArrayList<List<PromptImage>>()
+
+    /** What [acceptsImages] answers. */
+    @Volatile var takesImages = true
+
+    override val acceptsImages: Boolean get() = takesImages
+
     override suspend fun prompt(
         threadId: String,
         text: String,
+        images: List<PromptImage>,
     ) {
         failure?.let { throw it }
         prompts += threadId to text
+        promptImages += images
         promptModes += modeState.value.currentModeId
         // Like the real adapter: it reports the turn starting, but never echoes the user's message.
         emit(status(AgentState.WORKING, threadId))
@@ -184,6 +196,7 @@ class BridgeFixture(
     present: (Session) -> Session = { it },
     defaultModes: Map<String, String> = emptyMap(),
     onStored: suspend (String) -> Unit = {},
+    images: ImageUploads? = null,
 ) : AutoCloseable {
     val log: EventLog = EventLog.open(dir, Dispatchers.IO.limitedParallelism(1))
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -196,6 +209,7 @@ class BridgeFixture(
             present = present,
             defaultModes = defaultModes,
             onStored = onStored,
+            images = images,
         )
 
     override fun close() {

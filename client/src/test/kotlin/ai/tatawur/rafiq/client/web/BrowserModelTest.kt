@@ -21,6 +21,7 @@ import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
 import ai.tatawur.rafiq.protocol.api.ProjectFolderListing
 import ai.tatawur.rafiq.protocol.api.ProjectsOverview
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
+import ai.tatawur.rafiq.protocol.api.UploadedImage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -458,7 +459,14 @@ class BrowserModelTest {
             sessionId: String,
             text: String,
             clientId: String?,
+            imageIds: List<String>,
         ): CommandResult<Unit> = CommandResult.NotFound
+
+        override suspend fun uploadImage(
+            sessionId: String,
+            bytes: ByteArray,
+            mimeType: String,
+        ): CommandResult<UploadedImage> = CommandResult.NotFound
 
         override suspend fun hookSetup(sessionId: String): CommandResult<HookSetupPreview> = CommandResult.NotFound
 

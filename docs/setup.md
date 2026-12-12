@@ -354,8 +354,30 @@ The bridge writes these lines to its log, which goes to standard output (the sys
 - Each approval answer, with the device, session, approval and the option you chose.
 - Each preview opened from your phone, each preview entered and each ticket refused, with the device, session, preview, port and outcome. Never the ticket, the cookie or the URL.
 - Each sign-in callback your phone hands over, with the device, session, sign-in id, provider, port and outcome. Never the URL or its query.
+- Each image upload, with the device, session, size, type and outcome. Never the image.
 
 The log is not the only record. Chat prompts and the agent's replies and tool output are stored in the bridge's event log in `RAFIQ_DATA_DIR`, and cached on your phone, so Chat can show them again.
+
+## Images from your phone
+
+In Chat you can paste an image or pick one from your photos and send it with your message. Your phone draws the image again before it sends it, at most 2048 pixels on its longest side, so a photo's location and other EXIF data never leave your phone.
+
+Your server keeps each image as a file in its own folder, not in `RAFIQ_DATA_DIR`. An agent in tmux reads the image from that file, and the hooks deny agents your server's data folder. The folder is:
+
+- `$XDG_CACHE_HOME/rafiq/uploads` when `XDG_CACHE_HOME` is set to an absolute path,
+- otherwise `~/.cache/rafiq/uploads`.
+
+The bridge creates the folder for your user only (mode 0700) and each file for your user only (mode 0600), under a random name. It refuses to start if the folder is a symbolic link. Each image is deleted 24 hours after upload, and at start the bridge deletes any older ones. It never deletes other files in the folder.
+
+Limits:
+
+- PNG, JPEG, GIF and WebP only, at most 10 MiB each.
+- Up to 4 images per message. The app sends one.
+- 10 uploads a minute per phone, and 512 MiB in the folder at once.
+- An image can be sent only to the session it was uploaded to.
+- A session the bridge started works only if its agent says it takes images. Claude Code through `claude-agent-acp` does.
+
+The images are files on your server for a day. Anything running as your user can read them in that time, including your agents.
 
 ## Live previews
 

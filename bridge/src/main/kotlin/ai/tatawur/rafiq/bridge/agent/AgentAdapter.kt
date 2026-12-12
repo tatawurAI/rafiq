@@ -74,7 +74,9 @@ interface AgentSession {
     val updates: Flow<EventPayload>
 
     /**
-     * Sends your message to [threadId]. Returns once the agent has accepted it, not when it finishes the turn.
+     * Sends your message to [threadId], with [images] before the text. Returns once the agent has accepted it, not
+     * when it finishes the turn. [text] may be empty when there are images. The bridge sends images only to a session
+     * whose [acceptsImages] is true.
      *
      * The bridge logs your message itself, so an adapter never emits a user message for a prompt on
      * [updates]. It reports the thread as working, then the agent's output.
@@ -84,7 +86,11 @@ interface AgentSession {
     suspend fun prompt(
         threadId: String,
         text: String,
+        images: List<PromptImage> = emptyList(),
     )
+
+    /** True when the agent said it takes images in a prompt. */
+    val acceptsImages: Boolean get() = false
 
     /** Stops the current turn on [threadId]. Cancelling a helper thread leaves the main thread running. */
     suspend fun cancel(threadId: String)

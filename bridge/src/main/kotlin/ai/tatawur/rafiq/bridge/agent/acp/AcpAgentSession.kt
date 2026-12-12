@@ -7,6 +7,7 @@ package ai.tatawur.rafiq.bridge.agent.acp
 import ai.tatawur.rafiq.bridge.agent.AgentModes
 import ai.tatawur.rafiq.bridge.agent.AgentSession
 import ai.tatawur.rafiq.bridge.agent.AgentUnavailableException
+import ai.tatawur.rafiq.bridge.agent.PromptImage
 import ai.tatawur.rafiq.protocol.ApprovalOutcome
 import ai.tatawur.rafiq.protocol.EventPayload
 import com.agentclientprotocol.annotations.UnstableApi
@@ -36,6 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
+import java.util.Base64
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -136,18 +138,22 @@ internal class AcpAgentSession(
         actor.offer(SessionActor.Item.OpenedRoot(acpSessionId, replay))
     }
 
+    /** Set by the adapter from the agent's `initialize` answer: `promptCapabilities.image`. */
+    @Volatile override var acceptsImages: Boolean = false
+
     /**
-     * Sends [text] as a prompt. The consumer accepts it first, which marks the turn as running, so the
-     * accept and the write must not be split: a caller cancelled in between would leave a turn that
-     * never ends and refuse every later prompt. Both run as one non-cancellable step, and a write that
-     * fails ends the turn again.
+     * Sends [images] and [text] as a prompt, each image as an ACP image block with its data in base64. The consumer
+     * accepts it first, which marks the turn as running, so the accept and the write must not be split: a caller
+     * cancelled in between would leave a turn that never ends and refuse every later prompt. Both run as one
+     * non-cancellable step, and a write that fails ends the turn again.
      */
     override suspend fun prompt(
         threadId: String,
         text: String,
+        images: List<PromptImage>,
     ) = withContext(NonCancellable) {
         val acpSessionId = ask { SessionActor.Item.Prompt(threadId, it) }
-        val request = PromptRequest(SessionId(acpSessionId), listOf(ContentBlock.Text(text)))
+        val request = PromptRequest(SessionId(acpSessionId), promptBlocks(text, images))
         val params = ACPJson.encodeToJsonElement(PromptRequest.serializer(), request)
         // Undispatched, so the request is written before this returns. The consumer reports the turn's
         // end when the answer comes, at its place in the wire order, so the result is not used here.
@@ -220,6 +226,16 @@ internal class AcpAgentSession(
         if (!actor.offer(item(reply))) throw AgentUnavailableException("The agent session has ended.")
         return reply.await()
     }
+}
+
+/** The ACP content of a prompt: each image, then the text unless it is empty. */
+internal fun promptBlocks(
+    text: String,
+    images: List<PromptImage>,
+): List<ContentBlock> {
+    val encoder = Base64.getEncoder()
+    val pictures = images.map { ContentBlock.Image(data = encoder.encodeToString(it.bytes), mimeType = it.mimeType) }
+    return pictures + listOfNotNull(text.takeIf { it.isNotEmpty() || images.isEmpty() }?.let { ContentBlock.Text(it) })
 }
 
 private val logger = LoggerFactory.getLogger(AcpAgentSession::class.java)

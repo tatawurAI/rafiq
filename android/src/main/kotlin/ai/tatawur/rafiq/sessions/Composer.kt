@@ -4,7 +4,13 @@ import ai.tatawur.rafiq.R
 import ai.tatawur.rafiq.ui.components.horizontalFadingEdges
 import ai.tatawur.rafiq.ui.theme.RafiqTheme
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
+import androidx.compose.foundation.content.MediaType
+import androidx.compose.foundation.content.consume
+import androidx.compose.foundation.content.contentReceiver
+import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,10 +23,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedIconButton
@@ -28,14 +39,22 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 
 /**
@@ -77,6 +96,10 @@ fun defaultQuickReplies(): List<QuickReplyChip> {
  * @property target what the hint calls the session, for example its title.
  * @property canPrompt false while the main thread works. You can still type.
  * @property canStop true while there is a turn for "Stop" to stop.
+ * @property draftVersion changes each time [draft] changed from outside the field, such as dictation or a send
+ *   clearing it. Only then does the field take [draft], so what you type is never replaced by an older copy of it.
+ * @property attachment the image that goes with the next message, or null.
+ * @property preparingImage true while an image you pasted or picked is being read.
  */
 @Immutable
 data class ComposerState(
@@ -85,6 +108,23 @@ data class ComposerState(
     val canPrompt: Boolean,
     val canSend: Boolean,
     val canStop: Boolean,
+    val draftVersion: Int = 0,
+    val attachment: PreparedImage? = null,
+    val preparingImage: Boolean = false,
+)
+
+/**
+ * The composer's image controls.
+ *
+ * @property onPick opens the photo picker, which needs no storage permission.
+ * @property onPasted takes the content URI of an image pasted into the field, from the clipboard or the keyboard.
+ * @property onRemove takes the attached image off the next message.
+ */
+@Immutable
+data class ImageControl(
+    val onPick: () -> Unit,
+    val onPasted: (uri: String) -> Unit,
+    val onRemove: () -> Unit,
 )
 
 /**
@@ -96,6 +136,7 @@ data class ComposerState(
  * @param dictation the mic, or null to hide it when the phone has no on-device recognition.
  * @param showQuickReplies false while an approval waits, where "Yes, go ahead" would read as an
  *   answer to it, and while the keyboard is up.
+ * @param images attach and paste an image, or null where the composer takes text only.
  */
 @Composable
 fun Composer(
@@ -107,10 +148,14 @@ fun Composer(
     dictation: DictationControl?,
     modifier: Modifier = Modifier,
     showQuickReplies: Boolean = true,
+    images: ImageControl? = null,
 ) {
     val spacing = RafiqTheme.spacing
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(spacing.small)) {
         if (showQuickReplies) QuickReplyRow(quickReplies, state.canPrompt, state.canStop, onQuickReply)
+        if (state.attachment != null || state.preparingImage) {
+            AttachmentRow(state.attachment, state.preparingImage, images?.onRemove ?: {})
+        }
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(spacing.small)) {
             val hint =
                 if (state.canPrompt) {
@@ -118,7 +163,8 @@ fun Composer(
                 } else {
                     stringResource(R.string.composer_hint_busy)
                 }
-            DraftField(state.draft, hint, onDraftChange, Modifier.weight(1f))
+            if (images != null) AttachButton(images.onPick)
+            DraftField(state.draft, state.draftVersion, hint, onDraftChange, images?.onPasted, Modifier.weight(1f))
             if (dictation != null) MicButton(dictation)
             SendButton(state.canSend, onSend)
         }
@@ -155,24 +201,53 @@ private fun QuickReplyRow(
     }
 }
 
+/**
+ * The text field. It keeps its own text while you type and tells [onDraftChange] about each change. It takes [draft]
+ * only when [draftVersion] changes. With [onImagePasted], an image pasted from the clipboard or sent by the keyboard
+ * becomes the attachment, the first one when there are several, and any text in the same paste goes into the field.
+ */
+@OptIn(ExperimentalFoundationApi::class) // contentReceiver is how a text field takes rich content.
 @Composable
 private fun DraftField(
     draft: String,
+    draftVersion: Int,
     hint: String,
     onDraftChange: (String) -> Unit,
+    onImagePasted: ((uri: String) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val spacing = RafiqTheme.spacing
     val colors = RafiqTheme.colors
+    val field = rememberTextFieldState(draft)
+    val latestDraft by rememberUpdatedState(draft)
+    val latestOnChange by rememberUpdatedState(onDraftChange)
+    LaunchedEffect(draftVersion) {
+        if (field.text.toString() != latestDraft) field.setTextAndPlaceCursorAtEnd(latestDraft)
+    }
+    LaunchedEffect(field) {
+        snapshotFlow { field.text.toString() }.collect { text -> if (text != latestDraft) latestOnChange(text) }
+    }
+    val receiver =
+        onImagePasted?.let { pasted ->
+            Modifier.contentReceiver { content ->
+                if (!content.hasMediaType(MediaType.Image)) return@contentReceiver content
+                var first = true
+                content.consume { item ->
+                    val uri = item.uri ?: return@consume false
+                    if (first) pasted(uri.toString())
+                    first = false
+                    true
+                }
+            }
+        } ?: Modifier
     BasicTextField(
-        value = draft,
-        onValueChange = onDraftChange,
-        modifier = modifier.semantics { contentDescription = hint },
+        state = field,
+        modifier = modifier.then(receiver).semantics { contentDescription = hint },
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text),
         cursorBrush = SolidColor(colors.accent),
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-        maxLines = MAX_LINES,
-        decorationBox = { field ->
+        lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = MAX_LINES),
+        decorator = { inner ->
             Box(
                 modifier =
                     Modifier
@@ -181,13 +256,106 @@ private fun DraftField(
                         .padding(horizontal = spacing.medium, vertical = spacing.smallMedium),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                if (draft.isEmpty()) {
-                    Text(hint, style = MaterialTheme.typography.bodyLarge, color = colors.textMuted, maxLines = 1)
+                if (field.text.isEmpty()) {
+                    Text(
+                        hint,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                field()
+                inner()
             }
         },
     )
+}
+
+/** The photo picker button, a ring like the mic. */
+@Composable
+private fun AttachButton(onPick: () -> Unit) {
+    val spacing = RafiqTheme.spacing
+    val colors = RafiqTheme.colors
+    OutlinedIconButton(
+        onClick = onPick,
+        modifier = Modifier.size(spacing.composerHeight),
+        border = BorderStroke(spacing.hairline, colors.borderStrong),
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_image),
+            contentDescription = stringResource(R.string.composer_attach_image),
+            modifier = Modifier.size(spacing.icon),
+            tint = colors.text,
+        )
+    }
+}
+
+/**
+ * The image that goes with the next message, small, with a button that takes it off. While the image is still being
+ * read there is only a spinner in its place.
+ */
+@Composable
+private fun AttachmentRow(
+    attachment: PreparedImage?,
+    preparing: Boolean,
+    onRemove: () -> Unit,
+) {
+    val spacing = RafiqTheme.spacing
+    val colors = RafiqTheme.colors
+    val density = LocalDensity.current
+    val edgePx = with(density) { spacing.attachmentThumbnail.roundToPx() }
+    val bitmap = rememberImageBitmap(attachment?.bytes, edgePx)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(spacing.small)) {
+        Box(
+            modifier =
+                Modifier
+                    .size(spacing.attachmentThumbnail)
+                    .clip(MaterialTheme.shapes.small)
+                    .border(spacing.hairline, colors.borderStrong, MaterialTheme.shapes.small),
+            contentAlignment = Alignment.Center,
+        ) {
+            when {
+                preparing -> {
+                    CircularProgressIndicator(
+                        modifier =
+                            Modifier.size(spacing.icon).semantics {
+                                contentDescription = ""
+                            },
+                        color = colors.accent,
+                        strokeWidth = spacing.hairline * 2,
+                    )
+                }
+
+                bitmap != null -> {
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = stringResource(R.string.composer_attached_image),
+                        modifier = Modifier.size(spacing.attachmentThumbnail),
+                        contentScale = ContentScale.Crop,
+                    )
+                }
+
+                else -> {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_image),
+                        contentDescription = stringResource(R.string.composer_attached_image),
+                        modifier = Modifier.size(spacing.icon),
+                        tint = colors.textMuted,
+                    )
+                }
+            }
+        }
+        if (attachment != null && !preparing) {
+            IconButton(onClick = onRemove, modifier = Modifier.size(spacing.minTouchTarget)) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_close),
+                    contentDescription = stringResource(R.string.composer_remove_image),
+                    modifier = Modifier.size(spacing.icon),
+                    tint = colors.textSecondary,
+                )
+            }
+        }
+    }
 }
 
 @Composable

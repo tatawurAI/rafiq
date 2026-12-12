@@ -149,6 +149,7 @@ fun SessionRoute(
                 onDismissHooksOffer = viewModel::dismissHooksOffer,
                 onDismissRefusal = viewModel::dismissRefusal,
                 onSetMode = viewModel::setMode,
+                images = ImageActions(viewModel::attachImage, viewModel::removeImage),
             )
         }
     val hinge = LocalHinge.current

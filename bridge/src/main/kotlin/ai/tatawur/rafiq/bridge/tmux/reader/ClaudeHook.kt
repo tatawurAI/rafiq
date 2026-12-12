@@ -25,6 +25,7 @@ internal object ClaudeHook {
     const val PERMISSION_REQUEST = "PermissionRequest"
     const val STOP = "Stop"
     const val STOP_FAILURE = "StopFailure"
+    const val SUBAGENT_START = "SubagentStart"
     const val SUBAGENT_STOP = "SubagentStop"
     const val PRE_COMPACT = "PreCompact"
 

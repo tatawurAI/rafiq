@@ -313,6 +313,7 @@ A listed tmux session that runs Claude Code also has a Chat. Replies, tool steps
 - A slash command that opens a menu at your desk, such as `/model`, shows as "not confirmed" on your phone, because Claude reports nothing until you pick at the desk.
 - An approval shows on your phone and at your desk at the same time, and the first answer wins. If nobody answers on the phone within 10 minutes, it goes back to the desk. At most 3 approvals per session, and 10 in all, wait for a phone. More are asked at the desk only. Revoking any paired device sends every waiting approval back to the desk.
 - "Allow for this session" on a command allows exactly that command, as written, for the rest of the Claude session. A command with `*`, several lines or a `)` has no such option. For any other tool the option allows every call of that tool for the rest of the session, and its label says so, for example "Allow every Write this session". Settings that change what a command does, such as running it outside the sandbox or in the background, are shown under it.
+- Each subagent that Claude Code starts gets its own tab, with its steps and its reply. Main shows a line when one starts and when it ends, and how many are working. While a subagent works, even after Claude's own turn ended, the session reads as working, not waiting on you. An approval still shows as waiting on you.
 - Chat prompts and tool output are stored in the bridge's event log on your server, and cached in the app on your phone, like every other session's events.
 
 ## Chat for tmux sessions: the hooks

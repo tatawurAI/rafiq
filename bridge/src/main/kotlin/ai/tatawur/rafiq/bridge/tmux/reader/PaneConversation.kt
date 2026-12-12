@@ -1,6 +1,7 @@
 package ai.tatawur.rafiq.bridge.tmux.reader
 
 import ai.tatawur.rafiq.protocol.AgentState
+import ai.tatawur.rafiq.protocol.AgentThread
 import ai.tatawur.rafiq.protocol.ContentBlock
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
@@ -15,8 +16,8 @@ import java.nio.file.Path
 import java.util.UUID
 
 /**
- * One Claude Code pane's conversation, turned into Rafiq events on one thread. Not thread-safe: the session
- * that owns it calls it from one coroutine at a time.
+ * One Claude Code pane's conversation, turned into Rafiq events on one thread, with a thread of its own for each
+ * subagent ([subagents]). Not thread-safe: the session that owns it calls it from one coroutine at a time.
  *
  * Order within a turn: hooks run side by side, so the text an agent writes before a step can reach the bridge
  * just after the step's `PreToolUse`. A step's card is therefore held back for a moment ([held]) and text that
@@ -27,8 +28,13 @@ import java.util.UUID
 internal class PaneConversation(
     val paneId: String,
     var threadId: String,
+    sessionId: String,
+    storedThread: (threadId: String) -> AgentThread? = { null },
     private val out: suspend (EventPayload) -> Unit,
 ) {
+    /** The pane's subagents. Their steps go to their own threads, and the pane's thread reads as working meanwhile. */
+    val subagents = PaneSubagents(sessionId, { threadId }, storedThread, out)
+
     var claudeSessionId: String? = null
     var agentPid: Long? = null
 
@@ -73,13 +79,28 @@ internal class PaneConversation(
     private val seededTexts = mutableSetOf<String>()
     private val shownTools = ArrayDeque<String>()
     private val shownPrompts = ArrayDeque<String>()
-    private var lastProgress: EventPayload.TurnProgress? = null
+    private val lastProgress = HashMap<String, EventPayload.TurnProgress>()
     private var lastState: Pair<AgentState, String?>? = null
 
+    /** The state the turn asked for. See [turnOver]. */
+    private var requested: RequestedState? = null
+
+    /** The detail of the state the turn last asked for, before any subagent overrode it. */
+    val requestedDetail: String? get() = requested?.detail
+
+    private class RequestedState(
+        val state: AgentState,
+        val detail: String?,
+        /** True when nothing waits on you, so a working subagent keeps the thread working. */
+        val yieldsToSubagents: Boolean,
+    )
+
+    /** One step that has started. [subagentThread] is the subagent's thread, or null for the pane's own. */
     private class OpenTool(
         val name: String,
         val input: JsonObject,
         val agentType: String?,
+        val subagentThread: String?,
     )
 
     /** What [StopCheck] compares when the wait after a `Stop` is over. */
@@ -169,16 +190,31 @@ internal class PaneConversation(
     /** Whether the step [toolUseId] is still running. */
     fun isRunning(toolUseId: String): Boolean = toolUseId in openTools
 
-    /** A step started. Its card is held until [flush] lets it out. */
+    /** A step started. Its card is held until [flush] lets it out. [subagentThread] is where it goes, if not here. */
     fun onPreTool(
         toolUseId: String,
         name: String,
         input: JsonObject,
         agentType: String?,
+        subagentThread: String? = null,
     ) {
-        openTools[toolUseId] = OpenTool(name, input, agentType)
+        openTools[toolUseId] = OpenTool(name, input, agentType.takeIf { subagentThread == null }, subagentThread)
         held += toolUseId
     }
+
+    /**
+     * What the main agent asked a starting subagent of [agentType] to do, from the one `Agent` step still open
+     * for that type. Null when there is none, or several, since the hooks do not say which one started.
+     */
+    fun descriptionForStart(agentType: String?): String? =
+        openTools.values
+            .filter {
+                it.subagentThread == null && it.name in AGENT_TOOLS && it.input.str(
+                    "subagent_type",
+                ) == agentType
+            }.singleOrNull()
+            ?.input
+            ?.str("description")
 
     /** Writes the held cards in order, up to and including [upTo], or all of them when it is null. */
     suspend fun flush(upTo: String? = null) {
@@ -188,7 +224,7 @@ internal class PaneConversation(
             val id = iterator.next()
             iterator.remove()
             openTools[id]?.let { tool ->
-                out(card(id, tool.name, tool.input, tool.agentType, ToolCallStatus.IN_PROGRESS, null))
+                out(card(id, tool, ToolCallStatus.IN_PROGRESS, null))
             }
             if (id == upTo) return
         }
@@ -206,7 +242,7 @@ internal class PaneConversation(
         name: String,
         input: JsonObject,
     ) {
-        out(card(id, name, input, null, ToolCallStatus.PENDING, null))
+        out(card(id, OpenTool(name, input, null, null), ToolCallStatus.PENDING, null))
     }
 
     /** A step finished, or failed. A step the bridge never saw start gets its card from this event alone. */
@@ -217,11 +253,14 @@ internal class PaneConversation(
         agentType: String?,
         output: String?,
         failed: Boolean,
+        subagentThread: String? = null,
     ) {
         flush(toolUseId)
-        val tool = openTools.remove(toolUseId)
+        val tool =
+            openTools.remove(toolUseId)
+                ?: OpenTool(name, input, agentType.takeIf { subagentThread == null }, subagentThread)
         val status = if (failed) ToolCallStatus.FAILED else ToolCallStatus.COMPLETED
-        out(card(toolUseId, tool?.name ?: name, tool?.input ?: input, tool?.agentType ?: agentType, status, output))
+        out(card(toolUseId, tool, status, output))
         remember(shownTools, toolUseId)
     }
 
@@ -239,15 +278,31 @@ internal class PaneConversation(
         return refused.mapNotNull { it.str("tool_use_id") }
     }
 
-    /** A subagent finished. Its last text is its reply, shown under its type. */
+    /** A subagent finished. Its last text is its reply, on its own thread. Its steps still open were cut off. */
     suspend fun onSubagentStop(
+        agentId: String?,
         agentType: String?,
         text: String,
+        atMs: Long,
     ) {
-        // Only a subagent the main agent started has a type. Claude Code's own helpers, such as the one that
-        // suggests your next prompt or the one behind /compact, end with an empty type and are not part of Chat.
-        if (text.isBlank() || agentType.isNullOrBlank()) return
-        out(agentMessage("claude:sub:" + UUID.randomUUID(), "**$agentType**\n\n$text", isStreaming = false))
+        val thread = subagents.threadFor(agentId, agentType, atMs)
+        if (thread != null) {
+            flush()
+            openTools.entries.removeAll { it.value.subagentThread == thread }
+        }
+        subagents.stop(agentId, agentType, text, atMs)
+        restate()
+    }
+
+    /** Ends every working subagent except those in [keep], and the steps they left open. */
+    suspend fun settleSubagents(keep: Set<String> = emptySet()) {
+        val ending = subagents.all.filter { it.status == AgentState.WORKING && it.agentId !in keep }
+        if (ending.isEmpty()) return
+        flush()
+        val threads = ending.map { it.threadId }.toSet()
+        openTools.entries.removeAll { it.value.subagentThread in threads }
+        subagents.settle(keep)
+        restate()
     }
 
     /**
@@ -258,8 +313,9 @@ internal class PaneConversation(
      */
     suspend fun endTurn(lastAssistantMessage: String?): Int? {
         flush()
-        // A step still open when the turn ends was interrupted. It must not show as the next turn's step.
-        openTools.clear()
+        // A step still open when the turn ends was interrupted. It must not show as the next turn's step. A
+        // subagent's steps are its own: one running in the background goes on after the turn.
+        openTools.entries.removeAll { it.value.subagentThread == null }
         for ((messageId, text) in streaming) {
             finishMessage("claude:${claudeSessionId.orEmpty()}:$messageId", text.toString())
         }
@@ -347,29 +403,59 @@ internal class PaneConversation(
     ) {
         if (use == null || result.toolUseId in shownTools || result.toolUseId in openTools) return
         val status = if (result.isError) ToolCallStatus.FAILED else ToolCallStatus.COMPLETED
-        out(card(use.id, use.name, use.input, null, status, result.text))
+        out(card(use.id, OpenTool(use.name, use.input, null, null), status, result.text))
         remember(shownTools, use.id)
     }
 
-    /** The thread's state for the badge. Written only when it changes. */
+    /** The thread's state for the badge, whether or not a subagent is working. Written only when it changes. */
     suspend fun state(
         state: AgentState,
         detail: String?,
     ) {
-        if (lastState == state to detail) return
-        lastState = state to detail
-        out(EventPayload.StatusChanged(threadId = threadId, state = state, detail = detail))
+        requested = RequestedState(state, detail, yieldsToSubagents = false)
+        restate()
     }
 
-    /** The progress line. Written only when it changes. */
+    /**
+     * The thread's state when the turn is over and nothing waits on you. While a subagent works the thread reads
+     * as working instead, so the session does not look finished or waiting on you while work goes on. An approval
+     * or a dialog at the desk is set with [state] and shows whatever the subagents do.
+     */
+    suspend fun turnOver(
+        state: AgentState,
+        detail: String?,
+    ) {
+        requested = RequestedState(state, detail, yieldsToSubagents = true)
+        restate()
+    }
+
+    /** Writes the state again after the subagents changed. Written only when it changes. */
+    suspend fun restate() {
+        val working = subagents.workingCount
+        // A subagent the bridge saw only after a restart, with no turn running, ends in your turn.
+        val asked = requested ?: RequestedState(AgentState.WAITING_ON_YOU, YOUR_TURN, true).takeIf { working > 0 }
+        asked ?: return
+        val next =
+            if (asked.yieldsToSubagents && working > 0) {
+                AgentState.WORKING to subagentsWorking(working)
+            } else {
+                asked.state to asked.detail
+            }
+        if (lastState == next) return
+        lastState = next
+        out(EventPayload.StatusChanged(threadId = threadId, state = next.first, detail = next.second))
+    }
+
+    /** The progress lines of the pane's thread and of each subagent. Written only when they change. */
     suspend fun progress(
         approvalOpen: Boolean,
         nowMs: Long,
     ) {
+        subagentProgress()
         val started = turnStartedAtMs
         val step =
             openTools.entries
-                .lastOrNull()
+                .lastOrNull { it.value.subagentThread == null }
                 ?.value
                 ?.let { summarise(it.name, it.input, it.agentType) }
         val writing = lastWriteAtMs?.let { nowMs - it < WRITING_MS } == true
@@ -388,23 +474,42 @@ internal class PaneConversation(
                 currentStep = step.takeIf { started != null },
                 startedAtMs = started,
             )
-        if (progress == lastProgress) return
-        lastProgress = progress
+        emit(progress)
+    }
+
+    private suspend fun subagentProgress() {
+        for (sub in subagents.all) {
+            val started = sub.startedAtMs
+            val step =
+                openTools.values
+                    .lastOrNull { it.subagentThread == sub.threadId }
+                    ?.let { summarise(it.name, it.input) }
+            val phase =
+                when {
+                    started == null -> TurnPhase.IDLE
+                    step != null -> TurnPhase.RUNNING_STEP
+                    else -> TurnPhase.WORKING
+                }
+            emit(EventPayload.TurnProgress(sub.threadId, phase, step.takeIf { started != null }, started))
+        }
+    }
+
+    private suspend fun emit(progress: EventPayload.TurnProgress) {
+        if (lastProgress[progress.threadId] == progress) return
+        lastProgress[progress.threadId] = progress
         out(progress)
     }
 
     private fun card(
         id: String,
-        name: String,
-        input: JsonObject,
-        agentType: String?,
+        tool: OpenTool,
         status: ToolCallStatus,
         output: String?,
     ) = EventPayload.ToolCall(
         id = id,
-        threadId = threadId,
-        kind = toolKind(name),
-        inputSummary = summarise(name, input, agentType),
+        threadId = tool.subagentThread ?: threadId,
+        kind = toolKind(tool.name),
+        inputSummary = summarise(tool.name, tool.input, tool.agentType),
         output = output,
         status = status,
     )
@@ -432,6 +537,13 @@ internal class PaneConversation(
 
     companion object {
         private const val FILL_PREFIX = "claude:fill:"
+        private val AGENT_TOOLS = setOf("Agent", "Task")
+
+        /** The detail of a thread whose turn is over and waits for your next prompt. */
+        const val YOUR_TURN = "Your turn"
+
+        /** The detail of a thread that reads as working because [count] of its subagents are. */
+        fun subagentsWorking(count: Int): String = if (count == 1) "1 subagent working" else "$count subagents working"
 
         /** A batch this recent counts as the agent writing. */
         const val WRITING_MS = 2_000L

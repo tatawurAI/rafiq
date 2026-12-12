@@ -6,8 +6,11 @@ import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.ThreadKind
 import ai.tatawur.rafiq.ui.components.StatusDot
 import ai.tatawur.rafiq.ui.theme.RafiqTheme
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -119,6 +122,38 @@ private fun ThreadTabLabel(
 }
 
 /**
+ * A line under the tabs, on the main thread, while subagents work: how many, in the working colour. A tap opens
+ * the first, so work that the main thread's own timeline does not show is one tap away.
+ */
+@Composable
+fun SubagentsWorkingLine(
+    count: Int,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val spacing = RafiqTheme.spacing
+    Row(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .heightIn(min = spacing.minTouchTarget)
+                .clickable(onClickLabel = stringResource(R.string.subagents_working_open), onClick = onOpen)
+                .padding(horizontal = spacing.medium),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(spacing.small),
+    ) {
+        StatusDot(AgentState.WORKING)
+        Text(
+            text = pluralStringResource(R.plurals.subagents_working, count, count),
+            style = MaterialTheme.typography.bodySmall,
+            color = RafiqTheme.colors.accent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
  * The tab's label. The main thread is always "Main": the bridge names it after the session, which
  * the header already shows. Helper threads keep their own titles.
  */
@@ -137,16 +172,20 @@ private const val MAX_TAB_TITLE = 18
 private fun ThreadTabsPreview() {
     RafiqTheme {
         Surface(color = MaterialTheme.colorScheme.background) {
-            ThreadTabs(
-                threads =
-                    listOf(
-                        ThreadTab("m", null, ThreadKind.MAIN, "Main", AgentState.WAITING_ON_YOU, 1),
-                        ThreadTab("r", "m", ThreadKind.SUBAGENT, "Forecast API research", AgentState.WORKING, 0),
-                        ThreadTab("t", "m", ThreadKind.SUBAGENT, "Test writer", AgentState.DONE, 0),
-                    ),
-                selectedId = "m",
-                onSelect = {},
-            )
+            Column {
+                ThreadTabs(
+                    threads =
+                        listOf(
+                            ThreadTab("m", null, ThreadKind.MAIN, "Main", AgentState.WAITING_ON_YOU, 1),
+                            ThreadTab("r", "m", ThreadKind.SUBAGENT, "Forecast API research", AgentState.WORKING, 0),
+                            ThreadTab("t", "m", ThreadKind.SUBAGENT, "Test writer", AgentState.DONE, 0),
+                        ),
+                    selectedId = "m",
+                    onSelect = {},
+                )
+                SubagentsWorkingLine(count = 1, onOpen = {})
+                SubagentsWorkingLine(count = 3, onOpen = {})
+            }
         }
     }
 }

@@ -56,6 +56,11 @@
     <item quantity="other">%1$d approvals waiting on you</item>
   </plurals>
   <string name="thread_main">Main</string>
+  <plurals name="subagents_working">
+    <item quantity="one">%1$d subagent working</item>
+    <item quantity="other">%1$d subagents working</item>
+  </plurals>
+  <string name="subagents_working_open">Open the subagent</string>
   <string name="thread_empty">Nothing in this thread yet.</string>
   <string name="cancel_turn">Stop this thread</string>
   <string name="jump_to_latest">Jump to latest</string>

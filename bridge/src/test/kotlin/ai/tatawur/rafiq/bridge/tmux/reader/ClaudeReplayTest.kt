@@ -78,6 +78,25 @@ class ClaudeReplayTest {
                 List(permissions.size) { if (it == 5) ApprovalOutcome.ASK_AT_DESK else ApprovalOutcome.WITHDRAWN }
             assertEquals(expected, outcomes)
             assertTrue(log.all<EventPayload.ChatIncomplete>().isEmpty(), "every reply arrived whole")
+            // The Explore subagent ran in the background: its steps and its reply are on its own thread, which ends
+            // done, and the main thread names it once when it starts and once when it ends.
+            val subagent = log.all<EventPayload.ThreadUpdated>().map { it.thread }
+            assertEquals(setOf("sub-a2e5ae80aac2f217d"), subagent.map { it.id }.toSet())
+            assertEquals("Explore: List .git contents", subagent.last().title)
+            assertEquals(ai.tatawur.rafiq.protocol.AgentState.DONE, subagent.last().status)
+            val subagentSteps = setOf("toolu_01DA1N69Eoh3omPxCu9BSXpj", "toolu_01Kw8szr9VDXEw97nwi2e9Vr")
+            assertEquals(
+                setOf("sub-a2e5ae80aac2f217d"),
+                log
+                    .all<EventPayload.ToolCall>()
+                    .filter { it.id in subagentSteps }
+                    .map { it.threadId }
+                    .toSet(),
+            )
+            assertEquals(
+                2,
+                log.all<EventPayload.Message>().count { it.threadId == "main" && it.role == MessageRole.SYSTEM },
+            )
             assertTrue(
                 log.all<EventPayload.Message>().filter { it.role == MessageRole.AGENT }.all {
                     it.content.single() is ContentBlock.Markdown

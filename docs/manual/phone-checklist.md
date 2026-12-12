@@ -176,6 +176,8 @@ Set `RAFIQ_TERMINAL=1` and `RAFIQ_TMUX_SESSIONS=dev`, restart the bridge, and st
 | TW-31 | Set `RAFIQ_TMUX_SESSIONS=*` and restart the bridge. | Every tmux session on your server is listed. No `rafiq-view-` session is. Plain shells say "No Terminal". | [ ] pass [ ] fail |
 | TW-32 | With `*` set, start a new tmux session at your desk. | It shows in the list within a few seconds, with no restart. | [ ] pass [ ] fail |
 | TW-33 | Add `RAFIQ_TERMINAL_SHELLS=*` and restart the bridge. Open a plain shell session. | It has the Terminal toggle and opens in Terminal. | [ ] pass [ ] fail |
+| TW-34 | In a tmux session with hooks, ask Claude Code to run an Explore subagent in the background, then wait for its turn to end. | A tab for the subagent appears with its steps. Main shows a line that it started and "1 subagent working". The session list shows the session as working, not "Needs you", until the subagent ends. Then the tab reads done and Main shows that it finished. | [ ] pass [ ] fail |
+| TW-35 | While a background subagent works, quit Claude Code at your desk. | The subagent's tab reads done within a few seconds, and the session does not stay working. | [ ] pass [ ] fail |
 
 ## 4. Milestone 4: the fold
 

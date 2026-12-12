@@ -175,6 +175,9 @@ internal class TmuxChatSession(
         data object Tick : Input
 
         data object DrainDone : Input
+
+        /** The first input: settles what an earlier run of the bridge left open. */
+        data object Restore : Input
     }
 
     /** What a pane showed while the shell command [toolUseId] ran in it. */
@@ -212,6 +215,9 @@ internal class TmuxChatSession(
 
     private val inbox = Channel<Input>(Channel.UNLIMITED)
     private val panes = LinkedHashMap<String, PaneConversation>()
+
+    /** The subagent threads an earlier run of the bridge wrote, by thread id. See [restore]. */
+    private val storedSubagents = HashMap<String, AgentThread>()
     private val sendLock = Mutex()
     private val expected = AtomicReference<ExpectedPrompt?>(null)
     private val queue = ConcurrentLinkedQueue<QueuedPrompt>()
@@ -245,6 +251,10 @@ internal class TmuxChatSession(
                 }
             }
         }
+
+    init {
+        inbox.trySend(Input.Restore)
+    }
 
     /** An observer event from one of this session's panes. Returns at once. */
     fun onEvent(envelope: HookEnvelope) {
@@ -407,6 +417,10 @@ internal class TmuxChatSession(
             Input.DrainDone -> {
                 draining = false
             }
+
+            Input.Restore -> {
+                restore()
+            }
         }
         settleSignIn()
         schedulePollIfNeeded()
@@ -425,6 +439,7 @@ internal class TmuxChatSession(
         bindRecord(pane, event.str("session_id"), event.str("transcript_path"), event.str("source"), name)
         event.str("permission_mode")?.let { updatePermissionMode(pane, it) }
         updateMainTarget()
+        learnSubagents(pane, event)
         when (name) {
             ClaudeHook.USER_PROMPT_SUBMIT -> {
                 onPrompt(pane, event.str("prompt").orEmpty(), event.str("prompt_id"), envelope.receivedAtMs)
@@ -439,11 +454,11 @@ internal class TmuxChatSession(
             }
 
             ClaudeHook.POST_TOOL_USE -> {
-                onPostTool(pane, event, failed = false)
+                onPostTool(pane, event, failed = false, envelope.receivedAtMs)
             }
 
             ClaudeHook.POST_TOOL_USE_FAILURE -> {
-                onPostTool(pane, event, failed = true)
+                onPostTool(pane, event, failed = true, envelope.receivedAtMs)
             }
 
             ClaudeHook.POST_TOOL_BATCH -> {
@@ -451,6 +466,8 @@ internal class TmuxChatSession(
             }
 
             ClaudeHook.STOP -> {
+                // A subagent Claude Code no longer lists as running ended without a stop the bridge saw.
+                PaneSubagents.runningIn(event.arr(BACKGROUND_TASKS))?.let { pane.settleSubagents(it) }
                 onStop(pane, event.str("last_assistant_message"))
             }
 
@@ -458,11 +475,13 @@ internal class TmuxChatSession(
                 endTurn(pane, AgentState.ERROR, "The turn ended with an error.")
             }
 
-            ClaudeHook.SUBAGENT_STOP -> {
-                pane.onSubagentStop(event.str("agent_type"), event.str("last_assistant_message").orEmpty())
+            ClaudeHook.SUBAGENT_START, ClaudeHook.SUBAGENT_STOP -> {
+                onSubagent(pane, name, event, envelope.receivedAtMs)
             }
 
             ClaudeHook.SESSION_END -> {
+                // The agent's subagents end with it, and /clear ends them too.
+                pane.settleSubagents()
                 if (event.str("reason") != ClaudeHook.END_REASON_CLEAR) {
                     endTurn(pane, AgentState.DONE, "Claude Code exited.", ApprovalOutcome.ASK_AT_DESK)
                 }
@@ -548,12 +567,15 @@ internal class TmuxChatSession(
         atMs: Long,
     ) {
         val id = event.str("tool_use_id") ?: return
-        if (!pane.inTurn) {
+        // A step inside a subagent is not the main agent's turn: a background subagent works between turns.
+        if (!pane.inTurn && event.str("agent_id") == null) {
             pane.startTurn(atMs)
             pane.state(AgentState.WORKING, WORKING_DETAIL)
         }
         val input = event.obj("tool_input") ?: EMPTY_OBJECT
-        pane.onPreTool(id, event.str("tool_name").orEmpty(), input, event.str("agent_type"))
+        val subagent = pane.subagents.threadFor(event.str("agent_id"), event.str("agent_type"), atMs)
+        pane.onPreTool(id, event.str("tool_name").orEmpty(), input, event.str("agent_type"), subagent)
+        if (subagent != null) pane.restate()
         schedule(timing.orderWindow, Input.FlushCard(pane.paneId, id))
     }
 
@@ -561,12 +583,14 @@ internal class TmuxChatSession(
         pane: PaneConversation,
         event: kotlinx.serialization.json.JsonObject,
         failed: Boolean,
+        receivedAtMs: Long,
     ) {
         val id = event.str("tool_use_id") ?: return
         val name = event.str("tool_name").orEmpty()
         val input = event.obj("tool_input") ?: EMPTY_OBJECT
         val output = PaneConversation.outputOf(name, event, failed)
-        pane.onPostTool(id, name, input, event.str("agent_type"), output, failed)
+        val subagent = pane.subagents.threadFor(event.str("agent_id"), event.str("agent_type"), receivedAtMs)
+        pane.onPostTool(id, name, input, event.str("agent_type"), output, failed, subagent)
         val outcome = if (failed) AuthOutcome.FAILED else AuthOutcome.COMPLETED
         for (payload in signIns.finished(id, outcome)) log.append(sessionId, payload)
         // The tool ran, so whoever answered, the desk did it first if a phone approval is still open.
@@ -592,7 +616,7 @@ internal class TmuxChatSession(
     ) {
         approvals.withdrawForPane(pane.paneId)
         val generation = pane.endTurn(lastAssistantMessage)
-        pane.state(AgentState.WAITING_ON_YOU, YOUR_TURN)
+        pane.turnOver(AgentState.WAITING_ON_YOU, YOUR_TURN)
         if (generation != null) {
             schedule(timing.stopWait, Input.StopDue(pane.paneId, generation))
         } else {
@@ -658,6 +682,59 @@ internal class TmuxChatSession(
         if (!raised.complete(approval)) approvals.settle(approval.id, ApprovalOutcome.ASK_AT_DESK)
     }
 
+    /** A subagent started or stopped. See [PaneSubagents]. */
+    private suspend fun onSubagent(
+        pane: PaneConversation,
+        name: String,
+        event: kotlinx.serialization.json.JsonObject,
+        atMs: Long,
+    ) {
+        val agentId = event.str("agent_id")
+        val type = event.str("agent_type")
+        if (name == ClaudeHook.SUBAGENT_START) {
+            agentId?.let { pane.subagents.start(it, type, pane.descriptionForStart(type), atMs) }
+            pane.restate()
+        } else {
+            pane.onSubagentStop(agentId, type, event.str("last_assistant_message").orEmpty(), atMs)
+        }
+    }
+
+    /**
+     * What a hook event says about subagents besides its own kind: the pane's own agent type, which its internal
+     * helpers share, and what each subagent was asked to do, from a background launch or the running tasks.
+     */
+    private suspend fun learnSubagents(
+        pane: PaneConversation,
+        event: kotlinx.serialization.json.JsonObject,
+    ) {
+        val hookName = event.str("hook_event_name")
+        // The main agent's own events carry a type only under `--agent`. A subagent event always names a subagent.
+        if (event.str("agent_id") == null && hookName !in SUBAGENT_EVENTS) {
+            event.str("agent_type")?.let { pane.subagents.ownAgentType = it }
+        }
+        pane.subagents.describeFrom(event.arr(BACKGROUND_TASKS))
+        val name = event.str("tool_name")
+        val launched = (event["tool_response"] as? kotlinx.serialization.json.JsonObject)
+        if (hookName == ClaudeHook.POST_TOOL_USE && (name == "Agent" || name == "Task")) {
+            val agentId = launched?.str("agentId") ?: return
+            val description = launched.str("description") ?: event.obj("tool_input")?.str("description") ?: return
+            pane.subagents.describe(agentId, description)
+        }
+    }
+
+    /**
+     * A subagent thread that an earlier run of the bridge left working cannot be known to still run: its stop may
+     * have come while the bridge was down. It is settled as done, and opens again if its subagent sends more.
+     */
+    private suspend fun restore() {
+        for (thread in log.threads(sessionId).filter { it.kind == ThreadKind.SUBAGENT }) {
+            storedSubagents[thread.id] = thread
+            if (thread.status == AgentState.WORKING) {
+                log.append(sessionId, EventPayload.ThreadUpdated(thread.copy(status = AgentState.DONE)))
+            }
+        }
+    }
+
     /** Ends the pane's turn without a `Stop`: an error, an exit or an interrupt. */
     private suspend fun endTurn(
         pane: PaneConversation,
@@ -666,9 +743,11 @@ internal class TmuxChatSession(
         outcome: ApprovalOutcome = ApprovalOutcome.WITHDRAWN,
     ) {
         approvals.withdrawForPane(pane.paneId, outcome)
+        // When the agent itself is gone, so are its subagents.
+        if (outcome == ApprovalOutcome.ASK_AT_DESK) pane.settleSubagents()
         pane.endTurn(null)
         pane.backfill(readRecord(pane))
-        pane.state(state, detail)
+        if (state == AgentState.WAITING_ON_YOU) pane.turnOver(state, detail) else pane.state(state, detail)
         pane.progress(approvalOpen = false, nowMs())
         drainQueue()
     }
@@ -678,6 +757,9 @@ internal class TmuxChatSession(
         val approvalOpen = approvals.hasPendingFor(pane.paneId)
         if (pane.inTurn && !approvalOpen && pane.status?.status != AgentStatus.WAITING) {
             pane.state(AgentState.WORKING, WORKING_DETAIL)
+        } else if (!pane.inTurn && !approvalOpen && pane.requestedDetail == APPROVAL_DETAIL) {
+            // An approval a background subagent raised between turns was answered.
+            pane.turnOver(AgentState.WAITING_ON_YOU, YOUR_TURN)
         }
         pane.progress(approvalOpen, nowMs())
     }
@@ -707,7 +789,7 @@ internal class TmuxChatSession(
                 }
 
                 status == null -> {
-                    Unit
+                    pane.settleSubagents()
                 }
 
                 pane.inTurn && status.status == AgentStatus.IDLE && !approvalOpen -> {
@@ -794,7 +876,7 @@ internal class TmuxChatSession(
 
     private fun needsPoll(): Boolean =
         queue.isNotEmpty() || expected.get() != null ||
-            panes.values.any { it.inTurn || it.status?.status == AgentStatus.WAITING }
+            panes.values.any { it.inTurn || it.status?.status == AgentStatus.WAITING || it.subagents.workingCount > 0 }
 
     private fun schedulePollIfNeeded() {
         if (tickScheduled || !needsPoll()) return
@@ -815,6 +897,7 @@ internal class TmuxChatSession(
             if (conversation.inTurn) {
                 endTurn(conversation, AgentState.DONE, "Claude Code exited.", ApprovalOutcome.ASK_AT_DESK)
             }
+            conversation.settleSubagents()
             conversation.agentPid = null
         }
         promoteMain(found)
@@ -840,7 +923,7 @@ internal class TmuxChatSession(
         panes[paneId]?.let { return it }
         val main = panes.values.none { it.threadId == MAIN_THREAD }
         val threadId = if (main) MAIN_THREAD else "pane-" + nextWorker++
-        val pane = PaneConversation(paneId, threadId) { log.append(sessionId, it) }
+        val pane = PaneConversation(paneId, threadId, sessionId, storedSubagents::get) { log.append(sessionId, it) }
         panes[paneId] = pane
         if (!main) {
             log.append(
@@ -874,7 +957,7 @@ internal class TmuxChatSession(
         eventName: String?,
     ) {
         if (claudeSessionId == null || claudeSessionId == pane.claudeSessionId) return
-        if (pane.inTurn && eventName == ClaudeHook.SESSION_START) pane.endTurn(null)
+        endAgentSession(pane, eventName)
         pane.claudeSessionId = claudeSessionId
         val path = recordPath?.let { SessionRecord.safePath(it, recordRoot, homeDir) }
         if (path == null) {
@@ -897,6 +980,16 @@ internal class TmuxChatSession(
         pane.recordSeq = checkpoint.seq
         withContext(ioDispatcher) { offsets.put(path, checkpoint) }
         if (!fresh) pane.backfill(readRecord(pane))
+    }
+
+    /** The pane moved on to another agent session: what the last one left running ends with it. */
+    private suspend fun endAgentSession(
+        pane: PaneConversation,
+        eventName: String?,
+    ) {
+        if (pane.inTurn && eventName == ClaudeHook.SESSION_START) pane.endTurn(null)
+        // Subagents belong to the agent session that started them.
+        if (pane.claudeSessionId != null) pane.settleSubagents()
     }
 
     /** Where reading a record the bridge never read starts: at its end when it is new, or near its end. */
@@ -1120,7 +1213,9 @@ internal class TmuxChatSession(
         /** The [EventPayload.ChatIncomplete] reason when the reply shown does not match the agent's own. */
         const val REPLY_MISMATCH = "reply_mismatch"
         private const val WORKING_DETAIL = "Working"
-        private const val YOUR_TURN = "Your turn"
+        private const val YOUR_TURN = PaneConversation.YOUR_TURN
+        private const val BACKGROUND_TASKS = "background_tasks"
+        private val SUBAGENT_EVENTS = setOf(ClaudeHook.SUBAGENT_START, ClaudeHook.SUBAGENT_STOP)
         private const val APPROVAL_DETAIL = "Waiting for your approval"
         private const val TASK_NOTICE = "<task-notification>"
         private val NEW_RECORD_SOURCES = setOf("startup", "clear")

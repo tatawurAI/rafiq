@@ -141,15 +141,24 @@ class ReaderTurnTest {
             val reader = reader(log, projectsDir = dir)
             // The prompt-suggestion helper and /compact end with an empty agent type.
             reader.onEvent(
-                hook(event("SubagentStop", "agent_type" to "", "last_assistant_message" to "cat live-check.txt")),
+                hook(
+                    event(
+                        "SubagentStop",
+                        "agent_id" to "a-helper",
+                        "agent_type" to "",
+                        "last_assistant_message" to "cat live-check.txt",
+                    ),
+                ),
             )
             reader.onEvent(hook(event("SubagentStop", "last_assistant_message" to "Summary of the conversation.")))
+            // A Claude Code that sends no agent id: the reply goes on the main thread under the subagent's type.
             reader.onEvent(
                 hook(event("SubagentStop", "agent_type" to "Explore", "last_assistant_message" to "Seven objects.")),
             )
             settle()
 
             assertEquals(listOf("**Explore**\n\nSeven objects."), log.agentTexts())
+            assertTrue(log.all<EventPayload.ThreadUpdated>().isEmpty(), "no thread for a helper or a stop without id")
         }
 
     @Test

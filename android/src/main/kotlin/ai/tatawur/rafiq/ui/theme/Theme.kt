@@ -28,6 +28,8 @@ import androidx.compose.ui.unit.dp
  * @property hingeBand the inert band drawn over the hinge when the phone is half folded.
  * @property tabIndicator the underline under the selected thread tab.
  * @property fadingEdge how far a sideways-scrolling row fades out at an edge with more content.
+ * @property tableColumnMax the widest a markdown table column grows before its text wraps, so one
+ *   long cell cannot push the other columns off screen.
  */
 @Immutable
 data class RafiqSpacing(
@@ -47,6 +49,7 @@ data class RafiqSpacing(
     val hingeBand: Dp = 16.dp,
     val tabIndicator: Dp = 2.dp,
     val fadingEdge: Dp = 32.dp,
+    val tableColumnMax: Dp = 240.dp,
 )
 
 /**

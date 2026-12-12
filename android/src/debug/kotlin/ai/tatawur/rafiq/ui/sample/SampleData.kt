@@ -52,6 +52,18 @@ internal val researchReply =
     when the request leaves it out, so the parser must not assume metric.
     """.trimIndent()
 
+/** The finished reply in `docs-site`, with a table wider than a folded phone. */
+internal val docsReply =
+    """
+    Published the getting-started page. Here is what changed:
+
+    | Page | Change | Links | Status |
+    |:--|:--|--:|:-:|
+    | `docs/start.md` | New page that walks you from install to your first session | 14 | **Live** |
+    | `docs/index.md` | Points to the new page from the top of the [docs](https://example.com/docs) | 3 | Live |
+    | `docs/setup.md` | Drops the old install steps that the new page replaces | 0 | Preview |
+    """.trimIndent()
+
 /** The approval `weather-app` asks for once its long reply has finished. */
 internal fun weatherApproval(toolCallId: String) =
     ApprovalCard(
@@ -281,7 +293,7 @@ private fun docsState(now: Long): SessionScreenState {
                             "Preview quota reached",
                             ToolCallStatus.FAILED,
                         ),
-                        text("docs-reply-1", 33, MessageRole.AGENT, "Published the getting-started page."),
+                        text("docs-reply-1", 33, MessageRole.AGENT, docsReply),
                     ),
             ),
     )

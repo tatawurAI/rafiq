@@ -79,7 +79,8 @@ fun MarkdownText(
                 code = code,
                 inlineCode = inlineCode,
                 quote = type.bodyMedium.copy(color = colors.textSecondary),
-                table = body,
+                // Tables are dense: the smaller body size fits more of a wide one on screen.
+                table = type.bodyMedium.copy(color = color),
                 textLink =
                     TextLinkStyles(
                         style = SpanStyle(color = colors.accent, textDecoration = TextDecoration.Underline),
@@ -91,6 +92,7 @@ fun MarkdownText(
                 codeFence = { MarkdownCodeFence(it.content, it.node, it.typography.code, block = codeBlock) },
                 codeBlock = { MarkdownCodeBlock(it.content, it.node, it.typography.code, block = codeBlock) },
                 checkbox = { MarkdownCheckBox(it.content, it.node, it.typography.text) },
+                table = { ScrollingTable(it.content, it.node, it.typography.table) },
             ),
     )
 }
@@ -147,6 +149,45 @@ private fun MarkdownTextPreview() {
                     val forecast = client.fetch(city = "Lisbon")
                     val fruits = listOf("apple", "banana", "cherry", "damson", "elderberry", "fig", "grape")
                     ```
+                    """.trimIndent(),
+                modifier = Modifier.padding(RafiqTheme.spacing.medium),
+            )
+        }
+    }
+}
+
+@Preview(name = "Markdown wide table", widthDp = 360)
+@Composable
+private fun MarkdownTableWidePreview() {
+    RafiqTheme {
+        Surface(color = MaterialTheme.colorScheme.background) {
+            MarkdownText(
+                markdown =
+                    """
+                    | File | Change | Risk | Tests |
+                    |:--|:--|:-:|--:|
+                    | `forecast/Client.kt` | Reads the API key once at start-up instead of on every request | **Low** | 12 |
+                    | `forecast/Cache.kt` | Drops the duplicate key and keys entries by city and hour | Medium | 4 |
+                    | `README.md` | Documents the new [settings](https://example.com/settings) | Low | 0 |
+                    """.trimIndent(),
+                modifier = Modifier.padding(RafiqTheme.spacing.medium),
+            )
+        }
+    }
+}
+
+@Preview(name = "Markdown narrow table", widthDp = 360)
+@Composable
+private fun MarkdownTableNarrowPreview() {
+    RafiqTheme {
+        Surface(color = MaterialTheme.colorScheme.background) {
+            MarkdownText(
+                markdown =
+                    """
+                    | City | High |
+                    |---|--:|
+                    | Lisbon | 21 |
+                    | Porto | 18 |
                     """.trimIndent(),
                 modifier = Modifier.padding(RafiqTheme.spacing.medium),
             )

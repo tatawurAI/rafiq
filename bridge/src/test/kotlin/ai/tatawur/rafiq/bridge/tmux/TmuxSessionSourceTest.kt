@@ -233,7 +233,7 @@ class TmuxSessionSourceTest {
         val tmuxStandIn = dir.resolve("tmux")
         Files.writeString(
             tmuxStandIn,
-            "#!/bin/sh\n[ -e '$failing' ] && { echo boom >&2; exit 1; }\n" +
+            "#!/bin/sh\n[ -e '$failing' ] && { echo boom >&2; exit 1; }\n[ \"$1\" = -u ] && shift\n" +
                 "case \"$1\" in\n" +
                 "  list-sessions) printf '\$1\\t0\\tweather-app\\n' ;;\n" +
                 "  list-panes) printf 'weather-app\\t%%1\\t999999\\t1\\t1\\t/tmp\\n' ;;\n" +

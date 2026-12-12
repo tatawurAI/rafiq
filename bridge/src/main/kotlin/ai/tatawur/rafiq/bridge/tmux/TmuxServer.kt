@@ -34,6 +34,10 @@ data class PaneInfo(
  * `TMUX` variable is removed from their environment. It would otherwise point tmux at the server the bridge
  * itself happens to run inside, whatever [socket] says.
  *
+ * Every one runs with `-u`, so tmux writes UTF-8 whatever the locale. Without a UTF-8 locale, which a service
+ * started by launchd or systemd often lacks, tmux writes the tab between format fields as `_`, and every
+ * character outside ASCII in a session or window name as `_`, so nothing the bridge reads back would parse.
+ *
  * @param binary the tmux program. Tests point it at a script to see which commands run.
  */
 class TmuxServer(
@@ -41,9 +45,9 @@ class TmuxServer(
     private val binary: String = "tmux",
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
-    /** The command line for tmux with [args], socket included. */
+    /** The command line for tmux with [args], socket and `-u` included. */
     fun commandLine(vararg args: String): List<String> =
-        listOf(binary) + (socket?.let { listOf("-L", it) } ?: emptyList()) + args
+        listOf(binary, "-u") + (socket?.let { listOf("-L", it) } ?: emptyList()) + args
 
     /** Starts a tmux process that stays open, such as a control-mode client. */
     fun start(vararg args: String): Process =

@@ -103,7 +103,7 @@ class TerminalHistoryTest {
         assertEquals(100 to 30, tmux.windowSize("weather-app"), "the window changed size")
         assertEquals(window, deskWindow(), "the desk changed window")
         assertEquals("0", tmux.tmux("display-message", "-p", "-t", "=weather-app:", "#{pane_in_mode}").trim())
-        val commands = recorded().map { it.split(' ').drop(2).firstOrNull() }.toSet()
+        val commands = recorded().map { it.substringAfter("${tmux.socket} ").substringBefore(' ') }.toSet()
         assertEquals(setOf("list-sessions", "display-message", "capture-pane"), commands, recorded().toString())
     }
 

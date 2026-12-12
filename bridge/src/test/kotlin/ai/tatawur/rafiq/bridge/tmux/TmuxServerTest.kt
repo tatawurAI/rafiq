@@ -3,11 +3,17 @@ package ai.tatawur.rafiq.bridge.tmux
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 @Timeout(60)
 class TmuxServerTest {
+    @TempDir
+    lateinit var dir: Path
+
     private val tmux = TestTmux()
     private val holders = mutableListOf<Process>()
 
@@ -47,5 +53,24 @@ class TmuxServerTest {
             setOf("base", "rafiq-view-aaaaaa-bbbbbbbb", "rafiq-view-mine", "rafiq-view-"),
             tmux.sessionNames().toSet(),
         )
+    }
+
+    @Test
+    fun sessions_and_panes_read_the_same_with_no_locale_set_as_a_service_runs() {
+        // A launchd agent or systemd unit often has no LANG. tmux then writes the tab between format fields as
+        // "_", unless the bridge tells it to write UTF-8. The name stays ASCII: a JVM with no locale on Linux
+        // cannot pass anything else to tmux as an argument.
+        val name = "weather app"
+        tmux.newSession(name)
+        val noLocale = dir.resolve("tmux-without-locale")
+        Files.writeString(noLocale, "#!/bin/sh\nunset LANG LC_ALL LC_CTYPE\nexec tmux \"\$@\"\n")
+        noLocale.toFile().setExecutable(true)
+        val server = TmuxServer(tmux.socket, noLocale.toString())
+
+        val session = runBlocking { server.session(name) }
+        val panes = runBlocking { server.panes() }
+
+        assertEquals(name, session?.name, "the session is found by its exact name")
+        assertEquals(listOf(name), panes.map { it.sessionName })
     }
 }

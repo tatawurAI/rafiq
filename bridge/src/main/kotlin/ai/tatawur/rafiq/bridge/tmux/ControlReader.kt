@@ -26,6 +26,9 @@ internal class PendingReply(
     companion object {
         /** For a command whose reply nobody reads. Holds no state, so one instance serves them all. */
         val IGNORED = PendingReply(null, null)
+
+        /** For a nudge (see [StallWatch]). Its own instance, so the reader can tell a nudge's reply apart. */
+        val NUDGE = PendingReply(null, null)
     }
 }
 
@@ -53,6 +56,8 @@ internal class ControlTarget {
  * A counted reply (a screen capture) that is still open after [countedReplyTimeout] means the count was wrong:
  * its terminator was taken as text and the stream can no longer be read in step. The view is then ended, and
  * every waiting command fails at once, instead of the view freezing.
+ *
+ * Every line is reported to [stall], so the client can tell when tmux has gone quiet with lines held back.
  */
 internal class ControlReader(
     input: InputStream,
@@ -60,11 +65,15 @@ internal class ControlReader(
     private val target: ControlTarget,
     private val sink: (TermItem) -> Unit,
     private val countedReplyTimeout: Duration = 3.seconds,
+    private val stall: StallWatch? = null,
 ) {
     private val input = BufferedInputStream(input)
     private var block: MutableList<String>? = null
     private var terminator = ""
     private var ours = false
+
+    /** The open block is the reply to a nudge. */
+    private var nudgeBlock = false
 
     /** Lines of the open block still to be taken as text, or [UNCOUNTED]. */
     private var textLines = UNCOUNTED
@@ -144,7 +153,13 @@ internal class ControlReader(
                 notification(text, line)
             }
         }
+        reportLine(wasInBlock = open != null)
         return true
+    }
+
+    /** Tells [stall] a line came. It belongs to a nudge's reply when it began, ended or was inside that block. */
+    private fun reportLine(wasInBlock: Boolean) {
+        stall?.lineRead(System.nanoTime(), fromNudge = nudgeBlock && (wasInBlock || block != null))
     }
 
     private fun begin(text: String) {
@@ -153,6 +168,7 @@ internal class ControlReader(
         terminator = "${fields.getOrNull(1)} ${fields.getOrNull(2)} "
         // The third field is 1 for the reply to a command we sent, 0 for the attach itself.
         ours = fields.getOrNull(FLAGS_FIELD) == "1"
+        nudgeBlock = ours && replies.peek() === PendingReply.NUDGE
         overran = false
         textLines = if (ours) replies.peek()?.lineCount?.invoke() ?: UNCOUNTED else UNCOUNTED
         if (ours) target.lastBegin = text

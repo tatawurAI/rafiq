@@ -7,6 +7,8 @@ import ai.tatawur.rafiq.protocol.api.TerminalWindows
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /** What a [TmuxControlClient] reports, in the order tmux produced it. */
@@ -73,6 +75,10 @@ sealed interface TermItem {
  * sets the size the window had before the first view took it ([sizes]). With another client attached, tmux's
  * own rule gives the size to it.
  *
+ * Stalls. tmux can stop writing with lines still queued for this client, after it pauses a pane at the wrong
+ * moment (see [StallWatch]). When tmux has been quiet for half a second while a reply is due, or after it
+ * last said something, the client sends a command that changes nothing, which makes tmux write again.
+ *
  * The reader thread never waits for the consumer. [sink] is called on it and must return at once.
  *
  * @param sessionId the tmux id (`$3`) of the session to mirror, so a rename cannot change what is attached.
@@ -92,6 +98,8 @@ class TmuxControlClient(
     private val replies = ConcurrentLinkedQueue<PendingReply>()
     private val writeLock = Any()
     private val target = ControlTarget()
+    private val stall = StallWatch(TimeUnit.MILLISECONDS.toNanos(NUDGE_AFTER_MS), System.nanoTime())
+    private var nudger: ScheduledFuture<*>? = null
 
     /** The phone's size after the clamp, which every window it shows takes. */
     @Volatile
@@ -115,8 +123,9 @@ class TmuxControlClient(
         rows: Int,
     ) {
         process = server.start("-C", "new-session", "-t", sessionId, "-s", viewName)
-        val reader = ControlReader(process.inputStream, replies, target, sink)
+        val reader = ControlReader(process.inputStream, replies, target, sink, stall = stall)
         Thread(reader::run, "tmux-control-reader-$viewName").apply { isDaemon = true }.start()
+        nudger = nudges.scheduleWithFixedDelay(::nudgeIfStalled, NUDGE_CHECK_MS, NUDGE_CHECK_MS, TimeUnit.MILLISECONDS)
         try {
             // Set after attach: set before it, the session is destroyed at once.
             command("set-option destroy-unattached on")
@@ -305,6 +314,20 @@ class TmuxControlClient(
         send("refresh-client -A '$paneId:continue'", PendingReply.IGNORED)
     }
 
+    /** Runs on the shared nudge thread. A nudge's reply is read and dropped like any ignored one. */
+    @Suppress("TooGenericExceptionCaught") // An exception would cancel the schedule of every later check.
+    private fun nudgeIfStalled() {
+        try {
+            if (target.ended) {
+                nudger?.cancel(false)
+            } else if (stall.nudgeDue(System.nanoTime(), replies.any { it !== PendingReply.NUDGE })) {
+                send(NUDGE_COMMAND, PendingReply.NUDGE)
+            }
+        } catch (_: Exception) {
+            // The next check tries again. A client that is gone is cancelled by close.
+        }
+    }
+
     /** Sends [text] and waits for its reply. @throws IllegalStateException when tmux answers with an error. */
     private fun command(text: String): List<String> {
         val future = CompletableFuture<List<String>>()
@@ -345,6 +368,7 @@ class TmuxControlClient(
      */
     override fun close() {
         if (!::process.isInitialized) return
+        nudger?.cancel(false)
         // Gives the window its earlier size back while this client can still set it.
         synchronized(this) { runCatching { giveSizeBack() } }
         Thread { runCatching { process.outputStream.close() } }.apply { isDaemon = true }.start()
@@ -352,6 +376,18 @@ class TmuxControlClient(
     }
 
     private companion object {
+        /** One thread checks every client for a stall. A check only reads two fields, and a nudge is one line. */
+        private val nudges =
+            Executors.newSingleThreadScheduledExecutor { task ->
+                Thread(task, "tmux-stall-nudge").apply { isDaemon = true }
+            }
+
+        /** How long tmux may stay quiet before a nudge is sent, when one is due. */
+        const val NUDGE_AFTER_MS = 500L
+        const val NUDGE_CHECK_MS = 100L
+
+        /** Prints an empty line, and changes nothing: no size, no window, no activity time. */
+        const val NUDGE_COMMAND = "display-message -p ''"
         const val INPUT_CHUNK = 256
         const val COMMAND_TIMEOUT_SECONDS = 10L
         const val CLOSE_WAIT_SECONDS = 2L

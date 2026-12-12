@@ -25,6 +25,10 @@ import kotlin.time.Duration.Companion.seconds
  * frees, ports that were waiting for one get it. A watch that ends while its session is still live starts again
  * after [restartAfter], unless listeners cannot be listed on this machine at all ([SessionPorts.listable]).
  *
+ * A port the agent's own process listens on is never a preview: Claude Code keeps a localhost listener of its own,
+ * which is not a page, and would otherwise hold a slot for every session it runs in. A dev server the agent starts
+ * is a child process with its own name, so it is still offered.
+ *
  * Nothing here sends a byte to a detected port.
  *
  * @param append writes an event to the session's log.
@@ -141,7 +145,7 @@ class PreviewWatcher(
         }
         for ((sessionId, list) in current) {
             list
-                .filter { !isSignInPort(sessionId, it.port) }
+                .filter { !isAgentItself(it) && !isSignInPort(sessionId, it.port) }
                 .forEach { port -> offer(sessionId, port) }
         }
     }
@@ -170,6 +174,12 @@ class PreviewWatcher(
 
         /** How long an ended watch waits before it starts again. */
         val WATCH_RESTART: Duration = 10.seconds
+
+        /** Process names of agents whose own listeners are never a preview. */
+        private val AGENT_COMMANDS = setOf("claude")
+
+        /** True when [port] is held by the agent's own process, not by something it started. */
+        internal fun isAgentItself(port: SessionPort): Boolean = port.command in AGENT_COMMANDS
 
         /** The longest label, in characters. */
         const val MAX_LABEL = 60

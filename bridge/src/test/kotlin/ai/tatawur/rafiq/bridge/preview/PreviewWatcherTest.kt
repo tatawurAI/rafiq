@@ -119,6 +119,22 @@ class PreviewWatcherTest {
         }
 
     @Test
+    fun the_agents_own_listener_is_never_a_preview_and_holds_no_slot() =
+        runTest {
+            started(listOf(slotA))
+            // Claude Code listens on a localhost port of its own in every session it runs in.
+            ports.listen("ses_a", 58130, command = "claude")
+            ports.listen("ses_b", 59667, command = "claude")
+            runCurrent()
+            assertTrue(available().isEmpty())
+            assertTrue(listeners.opened.isEmpty())
+            // The dev server it starts is a child with its own name, and gets the slot.
+            ports.listen("ses_a", 5173, command = "node")
+            runCurrent()
+            assertEquals(listOf(5173), available().map { it.second.port })
+        }
+
+    @Test
     fun a_session_that_ends_ends_its_previews() =
         runTest {
             started()

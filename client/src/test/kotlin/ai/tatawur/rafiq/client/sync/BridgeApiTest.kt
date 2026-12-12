@@ -8,12 +8,15 @@ import ai.tatawur.rafiq.protocol.api.AuthErrorCodes
 import ai.tatawur.rafiq.protocol.api.AuthRelayErrorCodes
 import ai.tatawur.rafiq.protocol.api.DiffScope
 import ai.tatawur.rafiq.protocol.api.FileErrorCodes
+import ai.tatawur.rafiq.protocol.api.ImageErrorCodes
 import ai.tatawur.rafiq.protocol.api.PreviewErrorCodes
 import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
+import ai.tatawur.rafiq.protocol.api.UploadedImage
 import kotlinx.coroutines.test.runTest
 import java.io.IOException
 import kotlin.random.Random
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 
 /** Screens branch on the kind of [CommandResult], so each bridge answer must map to the right one. */
@@ -105,6 +108,58 @@ class BridgeApiTest {
             assertEquals(
                 "https://bridge.example.ts.net/terminal/history?session=tmux-weather-app&window=2&lines=5000",
                 requests[2].url,
+            )
+        }
+
+    @Test
+    fun an_image_goes_up_as_raw_bytes_and_its_id_comes_back_in_the_prompt() =
+        runTest {
+            val requests = mutableListOf<HttpRequest>()
+            val uploaded = """{"image_id":"img-1","mime_type":"image/png","size_bytes":4,"expires_at_ms":1}"""
+            val api =
+                BridgeApi({ request -> HttpResponse(201, uploaded).also { requests += request } }) {
+                    BridgeCredentials("https://bridge.example.ts.net", "test-token")
+                }
+            val bytes = byteArrayOf(1, 2, 3, 4)
+
+            val result = api.uploadImage("ses weather", bytes, "image/png")
+            api.prompt("ses weather", "What is wrong here?", clientId = "c-1", imageIds = listOf("img-1"))
+
+            assertEquals(UploadedImage("img-1", "image/png", 4, 1), (result as CommandResult.Ok).value)
+            val upload = requests[0]
+            assertEquals(HttpMethod.POST, upload.method)
+            assertEquals("https://bridge.example.ts.net/sessions/ses%20weather/images", upload.url)
+            assertEquals(null, upload.jsonBody)
+            assertContentEquals(bytes, upload.fileBody?.bytes)
+            assertEquals("image/png", upload.fileBody?.contentType)
+            assertEquals(
+                """{"text":"What is wrong here?","client_id":"c-1","image_ids":["img-1"]}""",
+                requests[1].jsonBody,
+            )
+        }
+
+    @Test
+    fun an_upload_to_a_server_without_the_route_says_the_server_is_too_old() =
+        runTest {
+            val noRoute = """{"error":{"code":"not_found","message":"No such route."}}"""
+            val old = BridgeApi({ HttpResponse(404, noRoute) }) { BridgeCredentials("https://b.example.ts.net", "t") }
+            val gone =
+                BridgeApi(
+                    answer(404, error("session_not_found")),
+                ) { BridgeCredentials("https://b.example.ts.net", "t") }
+            val refused =
+                BridgeApi(answer(415, error(ImageErrorCodes.UNSUPPORTED_IMAGE))) {
+                    BridgeCredentials("https://b.example.ts.net", "t")
+                }
+
+            assertEquals(
+                BridgeApi.IMAGES_UNAVAILABLE,
+                (old.uploadImage("s", byteArrayOf(1), "image/png") as CommandResult.Failed).code,
+            )
+            assertEquals(CommandResult.NotFound, gone.uploadImage("s", byteArrayOf(1), "image/png"))
+            assertEquals(
+                ImageErrorCodes.UNSUPPORTED_IMAGE,
+                (refused.uploadImage("s", byteArrayOf(1), "image/png") as CommandResult.Failed).code,
             )
         }
 

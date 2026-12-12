@@ -137,12 +137,22 @@ fun PromptEchoItem(
                 color = colors.surface,
                 border = BorderStroke(spacing.hairline, if (notDelivered) colors.needsYou else colors.borderStrong),
             ) {
-                Text(
-                    text = echo.text,
-                    modifier = Modifier.padding(horizontal = spacing.smallMedium, vertical = spacing.small),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = colors.textSecondary,
-                )
+                Column(modifier = Modifier.padding(horizontal = spacing.smallMedium, vertical = spacing.small)) {
+                    if (echo.imageCount > 0) {
+                        Text(
+                            text = stringResource(R.string.echo_image_attached),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textMuted,
+                        )
+                    }
+                    if (echo.text.isNotBlank()) {
+                        Text(
+                            text = echo.text,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = colors.textSecondary,
+                        )
+                    }
+                }
             }
         }
         val status =

@@ -74,6 +74,8 @@ tasks.processResources {
 
 tasks.test {
     useJUnitPlatform()
+    // As in main: thumbnails are drawn with Java 2D, which must not open a window or a Dock icon.
+    systemProperty("java.awt.headless", "true")
     // The hook program is tested by running it, so a change to it must rerun the tests.
     inputs.dir("hooks")
 }

@@ -9,6 +9,7 @@ import ai.tatawur.rafiq.bridge.sessions.SessionException
 import ai.tatawur.rafiq.bridge.sessions.TMUX_SESSION_PREFIX
 import ai.tatawur.rafiq.bridge.tmux.AgentDetector
 import ai.tatawur.rafiq.bridge.tmux.PaneInfo
+import ai.tatawur.rafiq.bridge.uploads.ResolvedImage
 import ai.tatawur.rafiq.protocol.Session
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -129,11 +130,12 @@ class ClaudeReader(
         text: String,
         clientId: String?,
         deviceId: String?,
+        images: List<ResolvedImage>,
     ) {
         val session =
             sessions[sessionId.removePrefix(TMUX_SESSION_PREFIX)]
                 ?: throw SessionException.Conflict(Refusal.NOT_RUNNING.code, Refusal.NOT_RUNNING.message)
-        session.prompt(text, clientId, deviceId)
+        session.prompt(text, clientId, deviceId, images)
     }
 
     override fun ownsApproval(approvalId: String): Boolean = approvals.owns(approvalId)

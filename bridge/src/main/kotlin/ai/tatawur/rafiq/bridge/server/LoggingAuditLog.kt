@@ -91,6 +91,17 @@ class LoggingAuditLog(
             "preview=${clean(previewId)} port=${port ?: "none"} outcome=${clean(outcome)}",
     )
 
+    override fun imageUpload(
+        deviceId: String,
+        sessionId: String,
+        sizeBytes: Long,
+        mimeType: String?,
+        outcome: String,
+    ) = write(
+        "Image upload: device=${clean(deviceId)} session=${clean(sessionId)} bytes=$sizeBytes " +
+            "type=${mimeType?.let(::cleanPath) ?: "none"} outcome=${clean(outcome)}",
+    )
+
     companion object {
         private val logger = LoggerFactory.getLogger("ai.tatawur.rafiq.bridge.Audit")
         private const val MAX_FIELD = 128

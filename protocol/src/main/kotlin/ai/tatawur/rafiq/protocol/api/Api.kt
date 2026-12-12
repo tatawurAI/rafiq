@@ -32,15 +32,20 @@ data class SetModeRequest(
 /**
  * Body of `POST /sessions/{id}/prompt`. A null [threadId] means the session's main thread.
  *
+ * @property text may be empty when [imageIds] is not.
  * @property clientId an id the app makes up for this prompt, so it can match later
  *   [ai.tatawur.rafiq.protocol.EventPayload.PromptDelivery] events to it. Null from an app that does not track
  *   delivery.
+ * @property imageIds images uploaded to this session with `POST /sessions/{id}/images`, at most
+ *   [MAX_PROMPT_IMAGES], sent to the agent with the text. An id that is unknown, expired or of another session
+ *   gets 404 with [ImageErrorCodes.UNKNOWN_IMAGE]. Null when the prompt has no images.
  */
 @Serializable
 data class PromptRequest(
     @SerialName("thread_id") val threadId: String? = null,
     @SerialName("text") val text: String,
     @SerialName("client_id") val clientId: String? = null,
+    @SerialName("image_ids") val imageIds: List<String>? = null,
 )
 
 /**

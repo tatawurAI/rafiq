@@ -32,6 +32,7 @@ import ai.tatawur.rafiq.bridge.tmux.TerminalService
 import ai.tatawur.rafiq.bridge.tmux.TmuxSessionSource
 import ai.tatawur.rafiq.bridge.tmux.inheritedRafiqVariables
 import ai.tatawur.rafiq.bridge.tmux.reader.ClaudeReader
+import ai.tatawur.rafiq.bridge.uploads.ImageUploads
 import io.ktor.server.application.log
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
@@ -49,6 +50,8 @@ import kotlin.system.exitProcess
 /** Starts the bridge with settings from `bridge.conf` and the environment, and serves until the process is stopped. */
 @Suppress("LongMethod") // Start-up wiring reads top to bottom, one block per feature, in the order it must run.
 fun main(args: Array<String>) {
+    // Thumbnails of uploaded images are drawn with Java 2D, which must never open a window or a Dock icon.
+    System.setProperty("java.awt.headless", "true")
     // `setup`, `service`, and `pair`, `devices` and `revoke` (which talk to the running bridge) run and exit.
     Commands.run(args.toList(), System.getenv())?.let(::exitProcess)
     // The environment wins over bridge.conf (ADR 0014).
@@ -86,6 +89,11 @@ fun main(args: Array<String>) {
     val signIns = signInFlowsFor(config, eventLog, scope, sessionPorts)
     val claude = readerFor(terminal, eventLog, scope, config.dataDir, connections, devices, hooks, signIns)
     reader.set(claude)
+    val uploads =
+        ImageUploads.start(
+            ImageUploads.defaultDir(System.getenv(), Path.of(System.getProperty("user.home"))),
+            scope,
+        )
     val sessions =
         SessionManager(
             eventLog,
@@ -96,6 +104,7 @@ fun main(args: Array<String>) {
             tmuxChat = claude,
             present = terminal?.source?.let { source -> source::present } ?: { it },
             defaultModes = config.defaultModes,
+            images = uploads,
         )
 
     sessionManager.set(sessions)
@@ -144,6 +153,7 @@ fun main(args: Array<String>) {
                 diffs = GitDiffer(fileScope),
                 signIns = signInRelayFor(config, signIns, sessionPorts),
                 previews = previews,
+                uploads = uploads,
             )
             // After the token check, so a request with no token still gets 401 first.
             installIdentityCheck(config.tailscaleLogin)

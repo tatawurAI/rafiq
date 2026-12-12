@@ -164,6 +164,7 @@ class AcpAgentAdapter(
         try {
             withTimeout(startTimeout) {
                 val agent = initialize(protocol)
+                session.acceptsImages = agent.images
                 openRoot(protocol, session, agent)
             }
             opened = true
@@ -209,6 +210,9 @@ class AcpAgentAdapter(
         return AgentFeatures(
             canResume = (capabilities["sessionCapabilities"] as? JsonObject)?.get("resume") is JsonObject,
             canLoad = (capabilities["loadSession"] as? JsonPrimitive)?.booleanOrNull == true,
+            images =
+                ((capabilities["promptCapabilities"] as? JsonObject)?.get("image") as? JsonPrimitive)
+                    ?.booleanOrNull == true,
         )
     }
 
@@ -237,8 +241,9 @@ private const val DEFAULT_MAX_LINE_CHARS = 8 * 1024 * 1024
 
 private inline fun <reified T> encode(value: T): JsonElement = ACPJson.encodeToJsonElement(serializer<T>(), value)
 
-/** What the agent said it can do, from its `initialize` answer. */
+/** What the agent said it can do, from its `initialize` answer. [images]: it takes image blocks in a prompt. */
 private data class AgentFeatures(
     val canResume: Boolean,
     val canLoad: Boolean,
+    val images: Boolean,
 )

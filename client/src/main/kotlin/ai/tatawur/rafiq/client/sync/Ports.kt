@@ -50,15 +50,30 @@ enum class HttpMethod { GET, POST, PUT, DELETE }
  *
  * @property token sent as `Authorization: Bearer`, or null for the open `GET /health`.
  * @property jsonBody the request body as JSON, or null for none.
+ * @property fileBody a body of raw bytes, sent in place of [jsonBody], or null for none.
  */
 data class HttpRequest(
     val method: HttpMethod,
     val url: String,
     val token: String?,
     val jsonBody: String? = null,
+    val fileBody: FileBody? = null,
 ) {
     // Holds a secret, so it must never print one.
     override fun toString(): String = "HttpRequest($method $url)"
+}
+
+/**
+ * Raw bytes to send as a request body, such as an image. Uploads can take longer than a JSON call, so a transport
+ * may give them a longer time limit.
+ *
+ * @property contentType the media type of [bytes], for example `image/jpeg`.
+ */
+class FileBody(
+    val bytes: ByteArray,
+    val contentType: String,
+) {
+    override fun toString(): String = "FileBody($contentType, ${bytes.size} bytes)"
 }
 
 /**

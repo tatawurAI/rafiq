@@ -45,6 +45,11 @@ sealed interface Feedback {
         override val textRes = R.string.connection_identity_refused
     }
 
+    /** An image you pasted or picked could not be read as an image. */
+    data object ImageUnreadable : Feedback {
+        override val textRes = R.string.feedback_image_unreadable
+    }
+
     data class Failed(
         val message: String,
     ) : Feedback {

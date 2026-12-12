@@ -63,6 +63,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -221,6 +222,7 @@ internal fun SessionComposer(
     showQuickReplies: Boolean,
 ) {
     state.refusal?.let { RefusalLine(it, actions.onDismissRefusal, actions.onOpenHooks) }
+    val images = actions.images?.let { rememberImageControl(it.onAttach, it.onRemove) }
     Composer(
         state =
             ComposerState(
@@ -232,6 +234,9 @@ internal fun SessionComposer(
                 canPrompt = state.canPrompt,
                 canSend = state.canSend,
                 canStop = state.canStopMain,
+                draftVersion = state.draftVersion,
+                attachment = state.attachment,
+                preparingImage = state.preparingImage,
             ),
         onDraftChange = actions.onDraftChange,
         onSend = actions.onSend,
@@ -239,6 +244,7 @@ internal fun SessionComposer(
         onQuickReply = actions.onQuickReply,
         dictation = dictation,
         showQuickReplies = showQuickReplies && state.screen.openApprovals.isEmpty(),
+        images = images,
     )
 }
 

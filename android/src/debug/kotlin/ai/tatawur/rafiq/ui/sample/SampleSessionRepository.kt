@@ -24,6 +24,7 @@ import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
 import ai.tatawur.rafiq.protocol.api.ProjectFolderListing
 import ai.tatawur.rafiq.protocol.api.ProjectsOverview
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
+import ai.tatawur.rafiq.protocol.api.UploadedImage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,6 +39,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.Base64
 import java.util.UUID
 
 /**
@@ -147,10 +149,25 @@ class SampleSessionRepository(
             else -> CommandResult.Failed("outside_project_roots", "That folder is not under a project root.")
         }
 
+    // Images "uploaded" to the sample, by id, so a prompt can show them the way your server would.
+    private val images = mutableMapOf<String, Pair<String, ByteArray>>()
+
+    override suspend fun uploadImage(
+        sessionId: String,
+        bytes: ByteArray,
+        mimeType: String,
+    ): CommandResult<UploadedImage> {
+        if (sessionId !in states.value) return CommandResult.NotFound
+        val id = UUID.randomUUID().toString()
+        images[id] = mimeType to bytes
+        return CommandResult.Ok(UploadedImage(id, mimeType, bytes.size.toLong(), Long.MAX_VALUE))
+    }
+
     override suspend fun prompt(
         sessionId: String,
         text: String,
         clientId: String?,
+        imageIds: List<String>,
     ): CommandResult<Unit> {
         val main = states.value[sessionId]?.mainThread
         return when {
@@ -165,7 +182,13 @@ class SampleSessionRepository(
             else -> {
                 // The bridge logs your prompt and sends it back as a user message, so the sample does too.
                 delay(SEND_DELAY_MS)
-                append(sessionId, main.id, message("user:${UUID.randomUUID()}", MessageRole.USER, text))
+                val attached =
+                    imageIds.mapNotNull { images.remove(it) }.map { (type, bytes) ->
+                        ContentBlock.Image("data:$type;base64," + Base64.getEncoder().encodeToString(bytes), type)
+                    }
+                val sent = message("user:${UUID.randomUUID()}", MessageRole.USER, text)
+                val blocks = attached + sent.blocks.filter { text.isNotBlank() }
+                append(sessionId, main.id, sent.copy(blocks = blocks))
                 setThreadStatus(sessionId, main.id, AgentState.WORKING)
                 streams[threadKey(sessionId, main.id)] =
                     scope.launch {

@@ -3,6 +3,7 @@ package ai.tatawur.rafiq.bridge.sessions
 import ai.tatawur.rafiq.bridge.FakeAdapter
 import ai.tatawur.rafiq.bridge.store.EventLog
 import ai.tatawur.rafiq.bridge.tmux.reader.TmuxChat
+import ai.tatawur.rafiq.bridge.uploads.ResolvedImage
 import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.AgentThread
 import ai.tatawur.rafiq.protocol.Session
@@ -35,6 +36,7 @@ class TmuxChatRoutingTest {
             text: String,
             clientId: String?,
             deviceId: String?,
+            images: List<ResolvedImage>,
         ) {
             prompts += Triple(sessionId, text, clientId)
         }

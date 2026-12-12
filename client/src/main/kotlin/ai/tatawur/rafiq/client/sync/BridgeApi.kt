@@ -4,6 +4,7 @@ import ai.tatawur.rafiq.client.CommandResult
 import ai.tatawur.rafiq.protocol.Session
 import ai.tatawur.rafiq.protocol.api.AgentInfo
 import ai.tatawur.rafiq.protocol.api.ApiError
+import ai.tatawur.rafiq.protocol.api.ApiErrorDetail
 import ai.tatawur.rafiq.protocol.api.ApprovalAnswer
 import ai.tatawur.rafiq.protocol.api.AuthCallbackRequest
 import ai.tatawur.rafiq.protocol.api.AuthCallbackResponse
@@ -22,6 +23,7 @@ import ai.tatawur.rafiq.protocol.api.PushRegistration
 import ai.tatawur.rafiq.protocol.api.SessionSummary
 import ai.tatawur.rafiq.protocol.api.SetModeRequest
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
+import ai.tatawur.rafiq.protocol.api.UploadedImage
 import ai.tatawur.rafiq.protocol.protocolJson
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
@@ -144,21 +146,49 @@ class BridgeApi(
     suspend fun unregisterPush(): CommandResult<Unit> = command("/devices/me/push", "{}", HttpMethod.DELETE)
 
     /**
-     * `POST /sessions/{id}/prompt`, always to the main thread. A session in tmux may refuse with 409 and one of
-     * the [ai.tatawur.rafiq.protocol.api.SendRefusal] codes, which comes back as [CommandResult.Failed].
+     * `POST /sessions/{id}/prompt`, always to the main thread, with the images [imageIds] names from [uploadImage].
+     * A session in tmux may refuse with 409 and one of the [ai.tatawur.rafiq.protocol.api.SendRefusal] codes, which
+     * comes back as [CommandResult.Failed]. So does an image your server no longer has, with
+     * [ai.tatawur.rafiq.protocol.api.ImageErrorCodes.UNKNOWN_IMAGE].
      */
     suspend fun prompt(
         sessionId: String,
         text: String,
         clientId: String? = null,
+        imageIds: List<String> = emptyList(),
     ): CommandResult<Unit> =
         command(
             "/sessions/${segment(sessionId)}/prompt",
             protocolJson.encodeToString(
                 PromptRequest.serializer(),
-                PromptRequest(threadId = null, text = text, clientId = clientId),
+                PromptRequest(null, text, clientId, imageIds.takeIf { it.isNotEmpty() }),
             ),
         )
+
+    /**
+     * `POST /sessions/{id}/images`: [bytes] as the body, for a later [prompt]. Refusals come back as
+     * [CommandResult.Failed] with an [ai.tatawur.rafiq.protocol.api.ImageErrorCodes] code, and too many uploads as
+     * [CommandResult.RateLimited].
+     */
+    suspend fun uploadImage(
+        sessionId: String,
+        bytes: ByteArray,
+        mimeType: String,
+    ): CommandResult<UploadedImage> {
+        val path = "/sessions/${segment(sessionId)}/images"
+        val response =
+            when (val result = send(HttpMethod.POST, path, null, FileBody(bytes, mimeType))) {
+                is Sent.Answered -> result.response
+                is Sent.NotSent -> return result.reason
+            }
+        // A 404 with a code is this route's own refusal. Without one, the route is missing: an older server.
+        val noRoute = response.status == NOT_FOUND && errorCode(response) == null
+        return when {
+            response.status in SUCCESS -> decode(response.body, UploadedImage.serializer())
+            noRoute -> CommandResult.Failed(IMAGES_UNAVAILABLE, OLD_SERVER)
+            else -> failure(response)
+        }
+    }
 
     /** `GET /sessions/{id}/hooks`: what installing or removing the reader's hooks would write. */
     suspend fun hookSetup(sessionId: String): CommandResult<HookSetupPreview> =
@@ -286,10 +316,11 @@ class BridgeApi(
         method: HttpMethod,
         path: String,
         body: String?,
+        file: FileBody? = null,
     ): Sent {
         val paired = credentials() ?: return Sent.NotSent(CommandResult.Unauthorized)
         return try {
-            Sent.Answered(http.execute(HttpRequest(method, paired.baseUrl + path, paired.token, body)))
+            Sent.Answered(http.execute(HttpRequest(method, paired.baseUrl + path, paired.token, body, file)))
         } catch (_: IOException) {
             Sent.NotSent(CommandResult.Offline)
         }
@@ -309,6 +340,11 @@ class BridgeApi(
         /** The error code of a hook install or remove whose preview is out of date. */
         const val HOOKS_FILE_CHANGED = "hooks_file_changed"
 
+        /** The error code of an image upload to a server too old to take images. */
+        const val IMAGES_UNAVAILABLE = "images_unavailable"
+
+        private const val OLD_SERVER = "Your server does not take images yet. Update Rafiq on your server."
+
         private val SUCCESS = 200..299
         private const val UNAUTHORIZED = 401
         private const val NOT_FOUND = 404
@@ -327,13 +363,18 @@ class BridgeApi(
                 CommandResult.Failed("invalid_response", "The bridge sent an answer this app cannot read.")
             }
 
+        private fun errorOf(response: HttpResponse): ApiErrorDetail? =
+            try {
+                protocolJson.decodeFromString(ApiError.serializer(), response.body).error
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+
+        /** The code of an error body, or null when the body is not one, such as Ktor's own 404 for no route. */
+        private fun errorCode(response: HttpResponse): String? = errorOf(response)?.code?.takeIf { it != "not_found" }
+
         private fun failure(response: HttpResponse): CommandResult<Nothing> {
-            val error =
-                try {
-                    protocolJson.decodeFromString(ApiError.serializer(), response.body).error
-                } catch (_: IllegalArgumentException) {
-                    null
-                }
+            val error = errorOf(response)
             return when {
                 response.status == UNAUTHORIZED -> {
                     CommandResult.Unauthorized

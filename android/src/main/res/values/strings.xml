@@ -153,6 +153,11 @@
   <string name="composer_send">Send</string>
   <string name="composer_dictate">Dictate</string>
   <string name="composer_listening">Listening. Tap to stop.</string>
+  <string name="composer_attach_image">Attach an image</string>
+  <string name="composer_remove_image">Remove the image</string>
+  <string name="composer_attached_image">Image to send</string>
+  <string name="composer_preparing_image">Preparing the image</string>
+  <string name="echo_image_attached">Image attached</string>
   <string name="quick_reply_yes">Yes, go ahead</string>
   <string name="quick_reply_explain">Explain first</string>
   <string name="quick_reply_tests">Run the tests</string>
@@ -165,6 +170,7 @@
   <string name="feedback_not_found">Your server no longer has that session.</string>
   <string name="feedback_unauthorized">Your server refused this phone\'s token.</string>
   <string name="feedback_failed">Your server said: %1$s</string>
+  <string name="feedback_image_unreadable">That image could not be read. Try another one.</string>
   <string name="feedback_dismiss">Dismiss</string>
   <!-- Terminal view of a tmux session -->
   <string name="view_chat">Chat</string>

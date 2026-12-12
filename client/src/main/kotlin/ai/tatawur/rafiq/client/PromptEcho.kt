@@ -9,11 +9,13 @@ import ai.tatawur.rafiq.protocol.EventPayload
  *
  * @property clientId the id sent with the prompt, which the bridge's `prompt_delivery` events carry back.
  * @property sentAtMs when your server took it, in milliseconds since the Unix epoch on your phone's clock.
+ * @property imageCount how many images went with it.
  */
 data class SentPrompt(
     val clientId: String,
     val text: String,
     val sentAtMs: Long = 0,
+    val imageCount: Int = 0,
 )
 
 /**
@@ -22,6 +24,7 @@ data class SentPrompt(
  *
  * @property code why it was not delivered, one of the bridge's send refusal codes, or null.
  * @property message the bridge's reason in plain words, or null.
+ * @property imageCount how many images went with it, which the echo names without showing them.
  */
 data class PromptEcho(
     val clientId: String,
@@ -29,6 +32,7 @@ data class PromptEcho(
     val state: EchoState,
     val code: String? = null,
     val message: String? = null,
+    val imageCount: Int = 0,
 )
 
 /** The code of an echo that was queued when the event socket reconnected, so your server may have lost it. */
@@ -74,7 +78,13 @@ fun promptEchoes(
             }
 
             prompt.clientId in presumedLost && delivery?.state.let { it == null || it in STILL_WAITING } -> {
-                PromptEcho(prompt.clientId, prompt.text, EchoState.NOT_DELIVERED, PRESUMED_LOST)
+                PromptEcho(
+                    prompt.clientId,
+                    prompt.text,
+                    EchoState.NOT_DELIVERED,
+                    PRESUMED_LOST,
+                    imageCount = prompt.imageCount,
+                )
             }
 
             else -> {
@@ -93,14 +103,21 @@ private fun echoFor(
         }
 
         DeliveryState.QUEUED -> {
-            PromptEcho(prompt.clientId, prompt.text, EchoState.QUEUED)
+            PromptEcho(prompt.clientId, prompt.text, EchoState.QUEUED, imageCount = prompt.imageCount)
         }
 
         DeliveryState.NOT_DELIVERED -> {
-            PromptEcho(prompt.clientId, prompt.text, EchoState.NOT_DELIVERED, delivery.code, delivery.message)
+            PromptEcho(
+                prompt.clientId,
+                prompt.text,
+                EchoState.NOT_DELIVERED,
+                delivery.code,
+                delivery.message,
+                prompt.imageCount,
+            )
         }
 
         DeliveryState.UNKNOWN, null -> {
-            PromptEcho(prompt.clientId, prompt.text, EchoState.SENT)
+            PromptEcho(prompt.clientId, prompt.text, EchoState.SENT, imageCount = prompt.imageCount)
         }
     }

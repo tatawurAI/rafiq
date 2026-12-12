@@ -41,6 +41,10 @@ import java.util.UUID
  * @property refusal why your server would not type the last prompt, shown in the composer. The draft stays.
  * @property offerHooks true when Chat for this session needs the reader's hooks and you have not set them
  *   up, so the screen offers the hook setup.
+ * @property draftVersion changes each time the draft changes other than by typing, such as dictation or a send
+ *   clearing it, so the composer knows to show the new draft.
+ * @property attachment the image you pasted or picked for the next prompt, or null. One per prompt for now.
+ * @property preparingImage true while an image you just pasted or picked is being read and re-encoded.
  */
 data class SessionUiState(
     val screen: SessionScreenState,
@@ -57,6 +61,9 @@ data class SessionUiState(
     val echoes: List<PromptEcho> = emptyList(),
     val refusal: ComposerRefusal? = null,
     val offerHooks: Boolean = false,
+    val draftVersion: Int = 0,
+    val attachment: PreparedImage? = null,
+    val preparingImage: Boolean = false,
 ) {
     /** The selected thread's running turn, for the progress line, or null when none runs. */
     val progress: EventPayload.TurnProgress?
@@ -70,8 +77,13 @@ data class SessionUiState(
     val canPrompt: Boolean
         get() = screen.canPrompt && !sending
 
+    /** A draft or an image waits in the composer, which leaving the screen would lose. */
+    val hasUnsent: Boolean
+        get() = draft.isNotBlank() || attachment != null
+
+    /** There is something to send, a draft or an image, and nothing still being prepared. */
     val canSend: Boolean
-        get() = canPrompt && draft.isNotBlank()
+        get() = canPrompt && !preparingImage && (draft.isNotBlank() || attachment != null)
 
     /** Whether the main thread has any message yet. A session without one has not run a turn. */
     val mainHasMessages: Boolean
@@ -111,6 +123,7 @@ data class ComposerRefusal(
  *
  * @param newClientId makes the id each prompt carries, so its delivery events can be matched to it.
  * @param nowMs your phone's clock in milliseconds since the Unix epoch, for how long a prompt has waited.
+ * @param images reads and re-encodes an image you paste or pick.
  */
 @Suppress("TooManyFunctions") // One function per action on the screen; splitting would split its state.
 class SessionViewModel(
@@ -118,10 +131,12 @@ class SessionViewModel(
     private val sessionId: String,
     private val newClientId: () -> String = { UUID.randomUUID().toString() },
     private val nowMs: () -> Long = System::currentTimeMillis,
+    private val images: ImagePreparer = ImagePreparer { null },
 ) : ViewModel() {
     private data class Local(
         val selectedThreadId: String? = null,
         val draft: String = "",
+        val draftVersion: Int = 0,
         val sending: Boolean = false,
         val answering: Set<String> = emptySet(),
         val feedback: Feedback? = null,
@@ -131,6 +146,8 @@ class SessionViewModel(
         val hooksMissing: Boolean = false,
         val hooksDismissed: Boolean = false,
         val presumedLost: Set<String> = emptySet(),
+        val attachment: PreparedImage? = null,
+        val preparingImage: Boolean = false,
     )
 
     private val local = MutableStateFlow(Local())
@@ -149,6 +166,7 @@ class SessionViewModel(
                 timeline = selected?.let { screen.timelines[it.id] }.orEmpty(),
                 pinned = screen.openApprovals.lastOrNull(),
                 draft = local.draft,
+                draftVersion = local.draftVersion,
                 sending = local.sending,
                 answering = local.answering intersect openIds,
                 feedback = local.feedback,
@@ -157,6 +175,8 @@ class SessionViewModel(
                 echoes = promptEchoes(local.sent, screen.deliveries, screen.userMessageKeys(), local.presumedLost),
                 refusal = local.refusal,
                 offerHooks = local.hooksMissing && !local.hooksDismissed,
+                attachment = local.attachment,
+                preparingImage = local.preparingImage,
             )
         }.stateIn(
             viewModelScope,
@@ -229,18 +249,47 @@ class SessionViewModel(
     fun appendDictation(text: String) {
         val spoken = text.trim()
         if (spoken.isEmpty()) return
-        local.update { it.copy(draft = if (it.draft.isBlank()) spoken else "${it.draft.trimEnd()} $spoken") }
+        local.update {
+            it.copy(
+                draft = if (it.draft.isBlank()) spoken else "${it.draft.trimEnd()} $spoken",
+                draftVersion = it.draftVersion + 1,
+            )
+        }
     }
 
     /**
-     * Sends the draft. It is cleared only once the bridge takes it. Your message then arrives back as
-     * an event. For a session in tmux the text goes exactly as typed, leading `!` and `/` included, and
-     * it shows as sent or queued until the agent has it.
+     * Sends the draft and the attached image. Both are cleared only once the bridge takes the prompt. Your message
+     * then arrives back as an event. For a session in tmux the text goes exactly as typed, leading `!` and `/`
+     * included, and it shows as sent or queued until the agent has it.
      */
     fun send() {
         val draft = local.value.draft
-        if (draft.isBlank()) return
-        prompt(if (state.value.inTmux) draft else draft.trim(), clearDraft = true)
+        val image = local.value.attachment
+        if (draft.isBlank() && image == null) return
+        prompt(if (state.value.inTmux) draft else draft.trim(), clearDraft = true, image = image)
+    }
+
+    /**
+     * Reads the image at [uri], from the photo picker or pasted into the composer, and attaches it in place of any
+     * image attached before. One that cannot be read leaves a note and changes nothing.
+     */
+    fun attachImage(uri: String) {
+        local.update { it.copy(preparingImage = true) }
+        viewModelScope.launch {
+            val prepared = images.prepare(uri)
+            local.update {
+                it.copy(
+                    preparingImage = false,
+                    attachment = prepared ?: it.attachment,
+                    feedback = if (prepared == null) Feedback.ImageUnreadable else it.feedback,
+                )
+            }
+        }
+    }
+
+    /** Takes the attached image off the next prompt. */
+    fun removeImage() {
+        local.update { it.copy(attachment = null) }
     }
 
     fun quickReply(reply: QuickReply) {
@@ -317,31 +366,56 @@ class SessionViewModel(
     suspend fun terminalHistory(window: Int?): CommandResult<TerminalHistory> =
         repository.terminalHistory(sessionId, window, Scrollback.HISTORY_LINES)
 
+    /** Sends [text], with [image] uploaded first when there is one. Nothing is sent when the upload fails. */
     private fun prompt(
         text: String,
         clearDraft: Boolean,
+        image: PreparedImage? = null,
     ) {
         if (local.value.sending) return
         val inTmux = state.value.inTmux
         val clientId = newClientId()
         local.update { it.copy(sending = true, refusal = null) }
         viewModelScope.launch {
-            val result = repository.prompt(sessionId, text, clientId)
+            val imageIds = uploaded(image) ?: return@launch
+            val result = repository.prompt(sessionId, text, clientId, imageIds)
             val refusal = result.refusal()
             local.update {
                 val accepted = result is CommandResult.Ok
-                it.copy(
+                val echo = SentPrompt(clientId, text, nowMs(), imageIds.size)
+                (if (accepted) it.sent(clearDraft, image) else it).copy(
                     sending = false,
-                    draft = if (clearDraft && accepted) "" else it.draft,
                     feedback = if (refusal == null) result.feedback() else null,
                     refusal = refusal,
-                    sent = if (accepted && inTmux) it.stillPending() + SentPrompt(clientId, text, nowMs()) else it.sent,
+                    sent = if (accepted && inTmux) it.stillPending() + echo else it.sent,
                     hooksMissing = it.hooksMissing || refusal?.code == SendRefusal.HOOKS_NOT_INSTALLED,
                     hooksDismissed = it.hooksDismissed && refusal?.code != SendRefusal.HOOKS_NOT_INSTALLED,
                 )
             }
         }
     }
+
+    /**
+     * The id of [image] once uploaded, none without an image, or null when the upload failed. A failure ends the
+     * send and says why.
+     */
+    private suspend fun uploaded(image: PreparedImage?): List<String>? {
+        if (image == null) return emptyList()
+        val upload = repository.uploadImage(sessionId, image.bytes, image.mimeType)
+        if (upload !is CommandResult.Ok) local.update { it.copy(sending = false, feedback = upload.feedback()) }
+        return (upload as? CommandResult.Ok)?.value?.imageId?.let(::listOf)
+    }
+
+    /** What the bridge took leaves the composer: the draft when [clearDraft], and [image] unless replaced since. */
+    private fun Local.sent(
+        clearDraft: Boolean,
+        image: PreparedImage?,
+    ): Local =
+        copy(
+            draft = if (clearDraft) "" else draft,
+            draftVersion = if (clearDraft) draftVersion + 1 else draftVersion,
+            attachment = attachment.takeUnless { image != null && it === image },
+        )
 
     /** The sent prompts the agent does not have yet. Delivered ones are dropped so the list stays short. */
     private fun Local.stillPending(): List<SentPrompt> {

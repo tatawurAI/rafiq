@@ -8,11 +8,12 @@ import ai.tatawur.rafiq.bridge.hook.HookReply
 import ai.tatawur.rafiq.bridge.server.ConnectionRegistry
 import ai.tatawur.rafiq.bridge.sessions.SessionException
 import ai.tatawur.rafiq.bridge.sessions.TMUX_SESSION_PREFIX
+import ai.tatawur.rafiq.bridge.uploads.ResolvedImage
+import ai.tatawur.rafiq.bridge.uploads.userContent
 import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.AgentThread
 import ai.tatawur.rafiq.protocol.ApprovalOutcome
 import ai.tatawur.rafiq.protocol.AuthOutcome
-import ai.tatawur.rafiq.protocol.ContentBlock
 import ai.tatawur.rafiq.protocol.DeliveryState
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
@@ -187,11 +188,15 @@ internal class TmuxChatSession(
         val text: String,
     )
 
-    /** A prompt the bridge typed and is waiting to see land. */
+    /**
+     * A prompt the bridge typed and is waiting to see land. [text] is what you wrote, without the images, so it
+     * still matches the prompt the agent reports once each image's path became an `[Image #N]` mark.
+     */
     private class ExpectedPrompt(
         val paneId: String,
         val text: String,
         val clientId: String,
+        val images: List<ResolvedImage> = emptyList(),
     ) {
         val confirmed = CompletableDeferred<Unit>()
 
@@ -208,6 +213,7 @@ internal class TmuxChatSession(
         val text: String,
         val clientId: String,
         val queuedAtMs: Long,
+        val images: List<ResolvedImage>,
     ) {
         /** Its registration with the device that sent it, closed when it leaves the queue. */
         @Volatile var registration: AutoCloseable? = null
@@ -305,10 +311,13 @@ internal class TmuxChatSession(
         text: String,
         clientId: String?,
         deviceId: String? = null,
+        images: List<ResolvedImage> = emptyList(),
     ) {
         val clean = sanitizePrompt(text)
-        if (clean.isBlank()) throw SessionException.Invalid("empty_prompt", "The prompt text is empty.")
-        val refusal = sendLock.withLock { send(clean, clientId ?: ("c-" + UUID.randomUUID()), deviceId) }
+        if (clean.isBlank() && images.isEmpty()) {
+            throw SessionException.Invalid("empty_prompt", "The prompt text is empty.")
+        }
+        val refusal = sendLock.withLock { send(clean, clientId ?: ("c-" + UUID.randomUUID()), deviceId, images) }
         if (refusal != null) throw SessionException.Conflict(refusal.code, refusal.message)
     }
 
@@ -317,6 +326,7 @@ internal class TmuxChatSession(
         text: String,
         clientId: String,
         deviceId: String?,
+        images: List<ResolvedImage>,
     ): Refusal? {
         val target = mainTarget ?: return Refusal.NOT_RUNNING
         val project = log.session(sessionId)?.projectPath
@@ -332,17 +342,17 @@ internal class TmuxChatSession(
             }
 
             Readiness.Busy -> {
-                enqueue(text, clientId, deviceId)
+                enqueue(text, clientId, deviceId, images)
                 null
             }
 
             // Prompts go in the order you sent them: one already waiting goes first.
             Readiness.Ready -> {
                 if (queue.isNotEmpty()) {
-                    enqueue(text, clientId, deviceId)
+                    enqueue(text, clientId, deviceId, images)
                     null
                 } else {
-                    val expectation = ExpectedPrompt(target.paneId, text, clientId)
+                    val expectation = ExpectedPrompt(target.paneId, text, clientId, images)
                     typeIt(target, expectation) {}.also { refused ->
                         if (refused == null) scope.launch { confirm(expectation, clientId) }
                     }
@@ -515,7 +525,9 @@ internal class TmuxChatSession(
         val shown = prompt.isNotBlank() && !prompt.startsWith(TASK_NOTICE)
         if (shown && phone?.logged?.compareAndSet(false, true) != false) {
             val fallback = phone?.let { "user:${it.clientId}" } ?: ("user:" + UUID.randomUUID())
-            pane.userMessage(prompt, pane.promptMessageId(promptId) ?: fallback)
+            // A phone prompt with images shows them as you sent them, not as the paths or marks the agent reports.
+            val content = phone?.takeIf { it.images.isNotEmpty() }?.let { userContent(it.text, it.images) }
+            pane.userMessage(prompt, pane.promptMessageId(promptId) ?: fallback, content)
         }
         landed(waiting, earlier)
         approvals.withdrawForPane(pane.paneId)
@@ -1031,6 +1043,7 @@ internal class TmuxChatSession(
         text: String,
         clientId: String,
         deviceId: String?,
+        images: List<ResolvedImage>,
     ) {
         if (queue.size >= MAX_QUEUED) {
             throw SessionException.Conflict(
@@ -1038,7 +1051,7 @@ internal class TmuxChatSession(
                 "Three messages are already waiting. Try again when the agent is free.",
             )
         }
-        val queued = QueuedPrompt(text, clientId, nowMs())
+        val queued = QueuedPrompt(text, clientId, nowMs(), images)
         queue.add(queued)
         if (deviceId != null && registry != null) {
             queued.registration = registry.register(deviceId, QUEUED_KIND) { drop(queued, Refusal.REVOKED) }
@@ -1113,7 +1126,7 @@ internal class TmuxChatSession(
         target: PaneTarget,
     ) {
         next.registration?.close()
-        val expectation = ExpectedPrompt(target.paneId, next.text, next.clientId)
+        val expectation = ExpectedPrompt(target.paneId, next.text, next.clientId, next.images)
         val refusal = typeIt(target, expectation) {}
         if (refusal != null) {
             delivery(next.clientId, DeliveryState.NOT_DELIVERED, refusal)
@@ -1128,7 +1141,12 @@ internal class TmuxChatSession(
         beforeEnter: suspend () -> Unit,
     ): Refusal? {
         val refusal =
-            guard.type(target, expectation.text, { approvals.hasPendingFor(target.paneId) }) {
+            guard.type(
+                target,
+                expectation.text,
+                { approvals.hasPendingFor(target.paneId) },
+                expectation.images.map { it.image.path.toString() },
+            ) {
                 expected.set(expectation)
                 beforeEnter()
             }
@@ -1144,7 +1162,9 @@ internal class TmuxChatSession(
         expectation: ExpectedPrompt,
         clientId: String,
     ) {
-        val local = expectation.text.startsWith("!") || expectation.text.startsWith("/")
+        // With an image first, a leading `!` or `/` is not the start of the box, so the prompt starts a turn.
+        val local =
+            expectation.images.isEmpty() && (expectation.text.startsWith("!") || expectation.text.startsWith("/"))
         val landed =
             withTimeoutOrNull(timing.confirmWait) {
                 if (local) {
@@ -1163,7 +1183,7 @@ internal class TmuxChatSession(
         while (recent.size > MAX_RECENT) recent.pollFirst()
         if (landed) {
             // A shell line or a local command starts no turn, so no hook writes its message.
-            if (expectation.logged.compareAndSet(false, true)) userMessage(expectation.text, clientId)
+            if (expectation.logged.compareAndSet(false, true)) userMessage(expectation, clientId)
             delivery(clientId, DeliveryState.DELIVERED)
         } else {
             delivery(clientId, DeliveryState.NOT_DELIVERED, Refusal.NOT_CONFIRMED)
@@ -1171,13 +1191,11 @@ internal class TmuxChatSession(
     }
 
     private suspend fun userMessage(
-        text: String,
+        expectation: ExpectedPrompt,
         clientId: String,
     ) {
-        log.append(
-            sessionId,
-            EventPayload.Message("user:$clientId", MAIN_THREAD, MessageRole.USER, listOf(ContentBlock.Text(text))),
-        )
+        val content = userContent(expectation.text, expectation.images)
+        log.append(sessionId, EventPayload.Message("user:$clientId", MAIN_THREAD, MessageRole.USER, content))
     }
 
     private suspend fun delivery(

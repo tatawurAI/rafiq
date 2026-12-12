@@ -163,7 +163,14 @@ internal fun Route.sessionRoutes(
         val device = deviceOf(call)
         val hash = LoggingAuditLog.sha256Hex(request.text)
         try {
-            sessions.prompt(sessionId, request.threadId, request.text, request.clientId, device)
+            sessions.prompt(
+                sessionId,
+                request.threadId,
+                request.text,
+                request.clientId,
+                device,
+                request.imageIds.orEmpty(),
+            )
         } catch (refused: SessionException) {
             audit.chatPromptRefused(device, sessionId, refused.code, hash)
             throw refused

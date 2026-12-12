@@ -7,6 +7,11 @@ import ai.tatawur.rafiq.bridge.agent.AgentUnavailableException
 import ai.tatawur.rafiq.bridge.agent.TurnInProgressException
 import ai.tatawur.rafiq.bridge.store.EventLog
 import ai.tatawur.rafiq.bridge.tmux.reader.TmuxChat
+import ai.tatawur.rafiq.bridge.uploads.ImageUploads
+import ai.tatawur.rafiq.bridge.uploads.ResolvedImage
+import ai.tatawur.rafiq.bridge.uploads.forPrompt
+import ai.tatawur.rafiq.bridge.uploads.takingImages
+import ai.tatawur.rafiq.bridge.uploads.userContent
 import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.AgentThread
 import ai.tatawur.rafiq.protocol.ApprovalOutcome
@@ -63,6 +68,8 @@ import kotlin.time.Duration.Companion.seconds
  *   moment open; the bridge passes nothing.
  * @param defaultModes the permission mode, by agent id, that a session starts in when the request names none.
  *   From `RAFIQ_DEFAULT_MODES`. An agent with no entry starts in whatever mode the agent itself picks.
+ * @param images the images your phone uploaded, which a prompt names by id. Null when uploads are off, so a prompt
+ *   that names an image is refused as unknown.
  */
 @Suppress("TooManyFunctions") // One operation per route plus the helpers they share; splitting would scatter one flow.
 class SessionManager(
@@ -76,6 +83,7 @@ class SessionManager(
     private val present: (Session) -> Session = { it },
     defaultModes: Map<String, String> = emptyMap(),
     private val onStored: suspend (sessionId: String) -> Unit = {},
+    private val images: ImageUploads? = null,
 ) {
     private val modeRules = ModeRules(defaultModes)
     private val adaptersById = adapters.associateBy(AgentAdapter::agentId)
@@ -280,13 +288,17 @@ class SessionManager(
      * a prompt can be refused for is checked first, under a per-session lock. The adapter must not
      * echo it. A session that is not live is resumed first.
      *
+     * [imageIds] name images uploaded to this session, which go to the agent with the text. Your message shows
+     * each as its thumbnail. With images, [text] may be empty.
+     *
      * A prompt to a tmux session goes to [tmuxChat] instead. It returns once the text is typed into the pane or
      * held until the agent is idle, and [clientId] tags the delivery events that follow.
      *
-     * @throws SessionException.NotFound when the session or thread does not exist.
-     * @throws SessionException.Invalid when the thread is not the main thread.
-     * @throws SessionException.Conflict when the thread is still in a turn, or the agent cannot resume. For a tmux
-     *   session, when the send guard refuses, with a [ai.tatawur.rafiq.protocol.api.SendRefusal] code.
+     * @throws SessionException.NotFound when the session, thread or an image does not exist.
+     * @throws SessionException.Invalid when the thread is not the main thread, or there are too many images.
+     * @throws SessionException.Conflict when the thread is still in a turn, the agent cannot resume, or it takes no
+     *   images and some were sent. For a tmux session, when the send guard refuses, with a
+     *   [ai.tatawur.rafiq.protocol.api.SendRefusal] code.
      */
     suspend fun prompt(
         sessionId: String,
@@ -294,10 +306,15 @@ class SessionManager(
         text: String,
         clientId: String? = null,
         deviceId: String? = null,
+        imageIds: List<String> = emptyList(),
     ) {
-        if (text.isBlank()) throw SessionException.Invalid("empty_prompt", "The prompt text is empty.")
+        if (text.isBlank() && imageIds.isEmpty()) {
+            throw SessionException.Invalid("empty_prompt", "The prompt text is empty.")
+        }
+        if (imageIds.isNotEmpty()) requireSession(sessionId)
+        val attached = images.forPrompt(sessionId, imageIds)
         if (isTmuxSessionId(sessionId)) {
-            promptTmux(sessionId, threadId, text, clientId, deviceId)
+            promptTmux(sessionId, threadId, text, clientId, deviceId, attached)
             return
         }
         // One prompt at a time per session, from the checks to the adapter call, so two racing prompts
@@ -312,20 +329,20 @@ class SessionManager(
             }
             var accepted = false
             try {
-                val agentSession = liveSession(sessionId).agentSession
+                val agentSession = liveSession(sessionId).agentSession.takingImages(attached)
                 log.append(
                     sessionId,
                     EventPayload.Message(
                         id = "user:" + UUID.randomUUID(),
                         threadId = target.id,
                         role = MessageRole.USER,
-                        content = listOf(ContentBlock.Text(text)),
+                        content = userContent(text, attached),
                     ),
                 )
                 adapterCall(
                     { SessionException.Invalid("invalid_thread", "That thread does not accept prompts.", it) },
                 ) {
-                    agentSession.prompt(target.id, text)
+                    agentSession.prompt(target.id, text, attached.map { it.image })
                 }
                 accepted = true
             } finally {
@@ -342,10 +359,11 @@ class SessionManager(
         text: String,
         clientId: String?,
         deviceId: String?,
+        attached: List<ResolvedImage>,
     ) {
         resolvePromptTarget(sessionId, threadId)
         val chat = tmuxChat ?: throw SessionException.Conflict(CHAT_UNAVAILABLE, CHAT_UNAVAILABLE_MESSAGE)
-        chat.prompt(sessionId, text, clientId, deviceId)
+        chat.prompt(sessionId, text, clientId, deviceId, attached)
     }
 
     /**

@@ -1,5 +1,6 @@
 package ai.tatawur.rafiq.bridge.agent.acp
 
+import ai.tatawur.rafiq.bridge.agent.PromptImage
 import ai.tatawur.rafiq.bridge.agent.TurnInProgressException
 import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.ApprovalOptionKind
@@ -18,9 +19,11 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 // Each test starts FakeAcpAgent as a real process. The timeout only stops a hung test; nothing
@@ -223,6 +226,40 @@ class AcpAgentAdapterTest {
             }
         assertEquals(0, outOfOrder, "$outOfOrder of $runs runs reported events out of wire order.")
     }
+
+    @Test
+    fun an_image_goes_to_an_agent_that_takes_images_as_a_base64_block_before_the_text() =
+        runScript("without-subagents.jsonl") { run ->
+            assertTrue(run.session.acceptsImages, "claude-agent-acp says promptCapabilities.image is true")
+            val bytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 1, 2, 3)
+            val image = PromptImage(projectPath.resolve("shot.png"), "image/png", bytes)
+
+            run.session.prompt(MAIN_THREAD_ID, "What is wrong here?", listOf(image))
+            run.drain()
+
+            val prompt =
+                run
+                    .sentByBridge()
+                    .single { (it["method"] as? JsonPrimitive)?.content == "session/prompt" }
+                    .getValue("params")
+                    .jsonObject
+                    .getValue("prompt")
+            assertEquals(
+                Json.parseToJsonElement(
+                    """[{"type":"image","data":"${Base64.getEncoder().encodeToString(
+                        bytes,
+                    )}","mimeType":"image/png"},""" +
+                        """{"type":"text","text":"What is wrong here?"}]""",
+                ),
+                prompt,
+            )
+        }
+
+    @Test
+    fun an_agent_that_does_not_list_the_image_capability_takes_no_images() =
+        runScript("turn-end-order.jsonl") { run ->
+            assertFalse(run.session.acceptsImages)
+        }
 
     private fun runScript(
         fixture: String,

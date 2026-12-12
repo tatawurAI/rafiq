@@ -21,11 +21,16 @@ data class TailscaleStatus(
     companion object {
         private val json = Json { ignoreUnknownKeys = true }
 
-        /** Reads [output], the text `tailscale status --json` printed. */
+        /**
+         * Reads [output], the text `tailscale status --json` printed. Lines before the JSON are skipped: a CLI whose
+         * version differs from the running daemon, as with Homebrew's `tailscale` beside the Tailscale app, warns
+         * on stderr first, and setup reads both streams together.
+         */
         fun parse(output: String): TailscaleStatus {
+            val start = JSON_START.find(output)?.range?.first ?: 0
             val root =
                 try {
-                    json.parseToJsonElement(output) as? JsonObject
+                    json.parseToJsonElement(output.substring(start)) as? JsonObject
                 } catch (_: SerializationException) {
                     null
                 } ?: return TailscaleStatus(running = false, dnsName = null)
@@ -39,6 +44,9 @@ data class TailscaleStatus(
                     ?.takeIf { HOST_NAME.matches(it) }
             return TailscaleStatus(running = state == "Running", dnsName = name)
         }
+
+        // The first line that opens a JSON object.
+        private val JSON_START = Regex("^\\{", RegexOption.MULTILINE)
 
         // A DNS name of letters, digits, hyphens and dots, so nothing else ends up in the settings file.
         private val HOST_NAME = Regex("[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")

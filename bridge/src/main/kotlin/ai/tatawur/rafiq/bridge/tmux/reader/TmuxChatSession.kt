@@ -476,6 +476,8 @@ internal class TmuxChatSession(
             }
 
             ClaudeHook.STOP -> {
+                // A subagent Claude Code lists as running shows as working, even one this bridge never saw start.
+                pane.subagents.adoptRunning(event.arr(BACKGROUND_TASKS), envelope.receivedAtMs)
                 // A subagent Claude Code no longer lists as running ended without a stop the bridge saw.
                 PaneSubagents.runningIn(event.arr(BACKGROUND_TASKS))?.let { pane.settleSubagents(it) }
                 onStop(pane, event.str("last_assistant_message"))
@@ -735,15 +737,14 @@ internal class TmuxChatSession(
     }
 
     /**
-     * A subagent thread that an earlier run of the bridge left working cannot be known to still run: its stop may
-     * have come while the bridge was down. It is settled as done, and opens again if its subagent sends more.
+     * Remembers the subagent threads an earlier run of the bridge wrote. One it left working stays working: a
+     * restart says nothing about whether it still runs, and marking it done would show the session as waiting on
+     * you while it works. The pane takes it back when it is next heard from ([paneFor]), and the next `Stop` that
+     * no longer lists it, or its agent ending, settles it.
      */
     private suspend fun restore() {
         for (thread in log.threads(sessionId).filter { it.kind == ThreadKind.SUBAGENT }) {
             storedSubagents[thread.id] = thread
-            if (thread.status == AgentState.WORKING) {
-                log.append(sessionId, EventPayload.ThreadUpdated(thread.copy(status = AgentState.DONE)))
-            }
         }
     }
 
@@ -937,6 +938,7 @@ internal class TmuxChatSession(
         val threadId = if (main) MAIN_THREAD else "pane-" + nextWorker++
         val pane = PaneConversation(paneId, threadId, sessionId, storedSubagents::get) { log.append(sessionId, it) }
         panes[paneId] = pane
+        storedSubagents.values.filter { it.parentThreadId == threadId }.forEach(pane.subagents::resume)
         if (!main) {
             log.append(
                 sessionId,

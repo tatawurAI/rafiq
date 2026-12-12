@@ -78,6 +78,8 @@ class ReaderSubagentTest {
                             put("id", it)
                             put("type", "subagent")
                             put("status", "running")
+                            put("agent_type", "Explore")
+                            put("description", "Map it")
                         }
                     },
                 ),
@@ -230,22 +232,47 @@ class ReaderSubagentTest {
             assertEquals(AgentState.WAITING_ON_YOU to "Your turn", mainStates().last())
         }
 
+    // Seen on the phone: the bridge restarted while a background subagent ran, marked it done, and the session read
+    // "Waiting on you" for the rest of its run.
     @Test
-    fun a_subagent_thread_an_earlier_run_left_working_is_settled_and_opens_again_if_its_subagent_goes_on() =
+    fun a_subagent_thread_an_earlier_run_left_working_stays_working_until_a_stop_no_longer_lists_it() =
         runTest {
             val left =
                 AgentThread("sub-a1", SESSION, "main", ThreadKind.SUBAGENT, "Explore: Map it", AgentState.WORKING)
             log.threads = log.threads + left
             val reader = reader(log)
-            reader.onEvent(hook(event("Notification", "message" to "hello")))
+            reader.onEvent(hook(event("UserPromptSubmit", "prompt" to "how is it going?")))
+            reader.onEvent(hook(stopListing("a1")))
             settle()
 
-            assertEquals(listOf(left.copy(status = AgentState.DONE)), threads("sub-a1"))
-
-            reader.onEvent(hook(inside("a1", bashStep("PreToolUse", "toolu_s1", "ls"))))
-            settle()
-            assertEquals(left, threads("sub-a1").last(), "it keeps its title")
+            assertTrue(threads("sub-a1").none { it.status == AgentState.DONE }, threads("sub-a1").toString())
             assertEquals(AgentState.WORKING to "1 subagent working", mainStates().last())
+
+            reader.onEvent(hook(event("UserPromptSubmit", "prompt" to "and now?")))
+            reader.onEvent(hook(stopListing()))
+            settle()
+            assertEquals(left.copy(status = AgentState.DONE), threads("sub-a1").last(), "it keeps its title")
+            assertEquals(AgentState.WAITING_ON_YOU to "Your turn", mainStates().last())
+        }
+
+    // Seen on the phone: a background subagent started before the bridge tracked subagents. Every Stop listed it as
+    // running, but the bridge had never seen it start, so the session read "Waiting on you".
+    @Test
+    fun a_running_subagent_the_bridge_never_saw_start_is_shown_working_from_the_next_stop() =
+        runTest {
+            val reader = reader(log)
+            reader.onEvent(hook(event("UserPromptSubmit", "prompt" to "is spike-ui done?")))
+            reader.onEvent(hook(stopListing("a9")))
+            settle()
+
+            assertEquals(AgentState.WORKING, threads("sub-a9").last().status)
+            assertEquals("Explore: Map it", threads("sub-a9").last().title)
+            assertEquals(AgentState.WORKING to "1 subagent working", mainStates().last())
+
+            reader.onEvent(hook(stop("a9", "Mapped.")))
+            settle()
+            assertEquals(AgentState.DONE, threads("sub-a9").last().status)
+            assertEquals(AgentState.WAITING_ON_YOU to "Your turn", mainStates().last())
         }
 
     @Test

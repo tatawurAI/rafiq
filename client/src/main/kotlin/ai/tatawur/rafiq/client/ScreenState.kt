@@ -103,6 +103,13 @@ data class SessionScreenState(
         get() = threads.firstOrNull { it.kind == ThreadKind.MAIN }
 
     /**
+     * The subagent threads working now, in tab order. The main thread shows how many there are and opens the
+     * first, so you can see work going on that the main thread's own timeline does not show.
+     */
+    val workingSubagents: List<ThreadTab>
+        get() = threads.filter { it.kind == ThreadKind.SUBAGENT && it.status == AgentState.WORKING }
+
+    /**
      * Whether the composer may send. A session in tmux always may: the bridge's send guard decides, holds a
      * prompt while the agent is busy and refuses with a reason when it is not safe to type. Any other session
      * may not while its main thread works, because the bridge answers a prompt then with 409.

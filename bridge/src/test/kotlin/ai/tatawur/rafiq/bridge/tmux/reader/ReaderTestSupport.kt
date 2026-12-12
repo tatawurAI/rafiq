@@ -37,8 +37,10 @@ class FakeReaderLog : ReaderLog {
 
     override suspend fun session(sessionId: String): Session? = session.takeIf { sessionId == SESSION }
 
-    override suspend fun threads(sessionId: String): List<AgentThread> =
-        listOf(AgentThread("main", SESSION, null, ThreadKind.MAIN, "weather-app", AgentState.DONE))
+    /** The threads stored before the reader starts, as an earlier run of the bridge left them. */
+    var threads = listOf(AgentThread("main", SESSION, null, ThreadKind.MAIN, "weather-app", AgentState.DONE))
+
+    override suspend fun threads(sessionId: String): List<AgentThread> = threads
 
     override suspend fun lastSeq(sessionId: String): Long = events.size.toLong()
 

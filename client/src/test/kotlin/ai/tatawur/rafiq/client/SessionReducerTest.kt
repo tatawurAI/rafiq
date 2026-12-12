@@ -295,6 +295,22 @@ class SessionReducerTest {
         assertEquals(state, reduction.state)
     }
 
+    @Test
+    fun the_working_subagents_are_the_subagent_threads_still_working_and_a_finished_one_leaves_the_list() {
+        val state =
+            fold(
+                opening +
+                    EventPayload.ThreadUpdated(thread("sub-a1", ThreadKind.SUBAGENT, parent = "main")) +
+                    EventPayload.ThreadUpdated(thread("sub-a2", ThreadKind.SUBAGENT, parent = "main")) +
+                    EventPayload.ThreadUpdated(thread("pane-1", ThreadKind.WORKER, parent = "main")) +
+                    EventPayload.ThreadUpdated(
+                        thread("sub-a1", ThreadKind.SUBAGENT, parent = "main").copy(status = AgentState.DONE),
+                    ),
+            )
+
+        assertEquals(listOf("sub-a2"), state.workingSubagents.map { it.id })
+    }
+
     private fun fold(payloads: List<EventPayload>) = SessionReducer.fold("ses_1", events(payloads))
 
     private fun events(payloads: List<EventPayload>) =

@@ -186,6 +186,10 @@ internal fun ColumnScope.TimelinePane(
     if (showTabs && state.screen.threads.size > 1) {
         ThreadTabs(state.screen.threads, state.selectedThread?.id, actions.onSelectThread)
     }
+    val working = state.screen.workingSubagents
+    if (working.isNotEmpty() && state.selectedThread?.kind == ThreadKind.MAIN) {
+        SubagentsWorkingLine(working.size, onOpen = { actions.onSelectThread(working.first().id) })
+    }
     HorizontalDivider(color = RafiqTheme.colors.border, thickness = RafiqTheme.spacing.hairline)
     ConnectionBanner(state.connection, onPairAgain = actions.onPairAgain)
     val openHooks = actions.onOpenHooks

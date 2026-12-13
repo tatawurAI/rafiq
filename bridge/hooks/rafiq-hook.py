@@ -27,9 +27,9 @@ MAX_EVENT_BYTES = 1 << 20
 MAX_REPLY_BYTES = 64 * 1024
 AGENT = "claude-code"
 # Observer events must never slow Claude Code down. A permission request waits for your phone. The bridge
-# gives up after 600 s and Claude Code kills the hook at its 900 s timeout, so this only bounds a stuck bridge.
+# gives up a minute before Claude Code's timeout of a day, so this only bounds a stuck bridge.
 EVENT_TIMEOUT_S = 5
-PERMISSION_TIMEOUT_S = 880
+PERMISSION_TIMEOUT_S = 86_380
 MAX_MESSAGE_CHARS = 2000
 TOOL_NAME = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 RULE = re.compile(r"^([A-Za-z0-9_.:-]{1,128})(?:\((.*)\))?$", re.DOTALL)

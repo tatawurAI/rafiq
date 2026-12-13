@@ -233,7 +233,8 @@ class HookSetup(
         const val SENDS =
             "Each hook event, as Claude Code's own JSON, with the tmux pane and the agent's process id. It goes to " +
                 "your Rafiq bridge over a Unix socket in the bridge's data folder on this server, never over the " +
-                "network. A permission request waits up to 10 minutes for your phone. If the bridge is not running " +
+                "network. A permission request or a question waits up to a day for your phone, and your desk can " +
+                "answer it at any time. If the bridge is not running " +
                 "or anything goes wrong, Claude Code asks at the desk as usual."
 
         // Two-space indents, as Claude Code writes the file itself.

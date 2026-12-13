@@ -5,6 +5,7 @@ import ai.tatawur.rafiq.bridge.auth.DeviceCodeDetector
 import ai.tatawur.rafiq.bridge.auth.DeviceCodeWatch
 import ai.tatawur.rafiq.bridge.hook.HookEnvelope
 import ai.tatawur.rafiq.bridge.hook.HookReply
+import ai.tatawur.rafiq.bridge.hook.HookSettings
 import ai.tatawur.rafiq.bridge.server.ConnectionRegistry
 import ai.tatawur.rafiq.bridge.sessions.SessionException
 import ai.tatawur.rafiq.bridge.sessions.TMUX_SESSION_PREFIX
@@ -58,8 +59,11 @@ data class ReaderTiming(
     val confirmWait: Duration = 5.seconds,
     /** How often the input box is read while confirming a prompt that starts no turn. */
     val boxPoll: Duration = 300.milliseconds,
-    /** How long a phone may take to answer an approval. The installed hook waits 900 s, so this ends first. */
-    val phoneDeadline: Duration = 600.seconds,
+    /**
+     * How long a phone may take to answer an approval or a question: a day, less a minute, so it ends before the
+     * installed hook's own timeout of a day. Your desk can answer at any time.
+     */
+    val phoneDeadline: Duration = HookSettings.PERMISSION_TIMEOUT_SECONDS.seconds - 1.minutes,
     /** How long a prompt may wait for a busy agent before it is given up as not delivered. */
     val queueMaxAge: Duration = 10.minutes,
 )

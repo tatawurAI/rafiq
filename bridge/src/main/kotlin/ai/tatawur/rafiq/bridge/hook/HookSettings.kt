@@ -163,9 +163,19 @@ class HookSettings(
         return program == command || (program?.endsWith(HOOK_PROGRAM) == true && handlerObject["args"] == ourArgs)
     }
 
-    /** [handler] as this install would write it: with [command] in place of another install's program path. */
+    /**
+     * [handler] as this install writes it, if it came from an earlier one: this install's program, and the timeout
+     * an earlier install gave a permission request.
+     */
     private fun current(handler: JsonElement): JsonElement =
-        (handler as? JsonObject)?.let { JsonObject(it + ("command" to JsonPrimitive(command))) } ?: handler
+        (handler as? JsonObject)?.let {
+            val timeout =
+                it["timeout"]
+                    ?.takeIf { value -> value == JsonPrimitive(EARLIER_PERMISSION_TIMEOUT_SECONDS) }
+                    ?.let { PERMISSION_TIMEOUT_SECONDS }
+            val updated = it + ("command" to JsonPrimitive(command))
+            JsonObject(if (timeout == null) updated else updated + ("timeout" to JsonPrimitive(timeout)))
+        } ?: handler
 
     private fun hooksOf(settings: JsonObject): Map<String, JsonElement> = (settings["hooks"] as? JsonObject).orEmpty()
 
@@ -177,10 +187,13 @@ class HookSettings(
         const val PERMISSION_EVENT = "PermissionRequest"
 
         /**
-         * Above the longest wait for your phone (600 s), so the bridge, not Claude Code, ends a held request.
-         * Claude Code's default of 600 s would kill the hook at the same moment.
+         * A day: a question or an approval can wait that long for your phone, while your desk can answer at any
+         * time. It is above the bridge's own deadline, so the bridge, not Claude Code, ends a held request.
          */
-        const val PERMISSION_TIMEOUT_SECONDS = 900
+        const val PERMISSION_TIMEOUT_SECONDS = 86_400
+
+        /** The permission timeout that installs before 0.1.0-rc.11 wrote. Their handlers still count as ours. */
+        const val EARLIER_PERMISSION_TIMEOUT_SECONDS = 900
 
         /**
          * The events the reader uses. `FileChanged` needs a matcher, and `WorktreeCreate` replaces Claude Code's own

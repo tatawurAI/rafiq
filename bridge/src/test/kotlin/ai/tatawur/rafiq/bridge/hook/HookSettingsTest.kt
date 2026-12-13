@@ -33,7 +33,7 @@ class HookSettingsTest {
         assertEquals(HookSettings.EVENTS.toSet(), file["hooks"]!!.jsonObject.keys)
         for (event in HookSettings.EVENTS) assertEquals(listOf(PROGRAM), commands(file, event), event)
         val permission = handlers(file, "PermissionRequest").single().jsonObject
-        assertEquals(JsonPrimitive(900), permission["timeout"])
+        assertEquals(JsonPrimitive(86_400), permission["timeout"])
         assertEquals(null, permission["async"], "the approval handler must wait")
         assertEquals(JsonPrimitive(true), handlers(file, "MessageDisplay").single().jsonObject["async"])
         assertEquals(
@@ -128,6 +128,31 @@ class HookSettingsTest {
         }
         assertEquals(listOf("/opt/other-tool/notify", NEWER_PROGRAM), commands(file, "Stop"), "the other tool stays")
         assertEquals(HookSettings.Removal.Done(json(OTHER_TOOL)), upgraded.remove(stacked))
+    }
+
+    @Test
+    fun hooks_an_earlier_install_wrote_with_a_ten_minute_wait_count_as_ours_and_install_gives_them_a_day() {
+        val earlier =
+            HookSettings(OLDER_PROGRAM, "/var/lib/rafiq")
+                .install(json(OTHER_TOOL))
+                .replaceHandler("PermissionRequest") { JsonObject(it + ("timeout" to JsonPrimitive(900))) }
+        val upgraded = HookSettings(NEWER_PROGRAM, "/var/lib/rafiq")
+
+        val permission =
+            upgraded
+                .install(earlier)["hooks"]!!
+                .jsonObject["PermissionRequest"]!!
+                .jsonArray
+                .single()
+                .jsonObject[
+                "hooks",
+            ]!!
+                .jsonArray
+                .single()
+                .jsonObject
+
+        assertEquals(JsonPrimitive(86_400), permission["timeout"])
+        assertEquals(HookSettings.Removal.Done(json(OTHER_TOOL)), upgraded.remove(earlier))
     }
 
     @Test

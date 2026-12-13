@@ -91,14 +91,15 @@ internal fun Timeline(
 ) {
     val spacing = RafiqTheme.spacing
     val items = state.timeline
+    val rows = remember(items) { groupSteps(items) }
     val progress = state.progress
     val echoes = state.echoes
     // The progress line and your unsent prompts follow the items, and the list ends with them.
     val trailing = (if (progress != null) 1 else 0) + echoes.size
-    val listState = scroll.listState(items.lastIndex + trailing)
-    val lastIndex by rememberUpdatedState(items.lastIndex + trailing)
+    val listState = scroll.listState(rows.lastIndex + trailing)
+    val lastIndex by rememberUpdatedState(rows.lastIndex + trailing)
     val offBottom by trackBottom(listState, scroll)
-    ReportPinnedCard(listState, items, state.pinned?.id, onPinnedCardOnScreen)
+    ReportPinnedCard(listState, rows, state.pinned?.id, onPinnedCardOnScreen)
 
     // Runs each time Chat is shown again, for example after Terminal or another screen.
     LaunchedEffect(Unit) { scroll.returned() }
@@ -111,18 +112,7 @@ internal fun Timeline(
             scroll.scrolledToEnd()
         }
     }
-    LaunchedEffect(state.scrollToKey) {
-        val target = state.scrollToKey ?: return@LaunchedEffect
-        val index =
-            items.indexOfFirst {
-                it.key == target || (it as? TimelineItem.Tool)?.approval?.toolCallId == target
-            }
-        if (index >= 0) {
-            scroll.jumpedAway()
-            listState.animateScrollToItem(index)
-        }
-        actions.onScrolledToKey()
-    }
+    ScrollToKey(state.scrollToKey, rows, listState, scroll, actions.onScrolledToKey)
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -135,9 +125,17 @@ internal fun Timeline(
                 ),
             verticalArrangement = Arrangement.spacedBy(spacing.smallMedium),
         ) {
-            items(items, key = { it.key }, contentType = { it::class }) { item ->
-                val answerBelow = answersBelow(pinnedAnsweredBelow, item, state.pinned?.id)
-                TimelineEntry(item, state.answering, answerBelow, actions)
+            items(rows, key = { it.key }, contentType = { (it as? TimelineRow.Single)?.item?.let { i -> i::class } }) {
+                when (val row = it) {
+                    is TimelineRow.Steps -> {
+                        StepsCard(row.key, row.tools, actions.onShowChange)
+                    }
+
+                    is TimelineRow.Single -> {
+                        val answerBelow = answersBelow(pinnedAnsweredBelow, row.item, state.pinned?.id)
+                        TimelineEntry(row.item, state.answering, answerBelow, actions)
+                    }
+                }
             }
             items(echoes, key = { "echo:${it.clientId}" }) { echo -> PromptEchoItem(echo) }
             if (progress != null) item(key = "progress") { ProgressLine(progress) }
@@ -255,19 +253,21 @@ private fun NewMessagesPillPreview() {
 @Composable
 private fun ReportPinnedCard(
     listState: LazyListState,
-    items: List<TimelineItem>,
+    rows: List<TimelineRow>,
     pinnedId: String?,
     onChange: (Boolean) -> Unit,
 ) {
     val latestOnChange by rememberUpdatedState(onChange)
-    LaunchedEffect(listState, items, pinnedId) {
+    LaunchedEffect(listState, rows, pinnedId) {
         val index =
             if (pinnedId ==
                 null
             ) {
                 -1
             } else {
-                items.indexOfFirst { (it as? TimelineItem.Tool)?.approval?.id == pinnedId }
+                rows.indexOfFirst {
+                    ((it as? TimelineRow.Single)?.item as? TimelineItem.Tool)?.approval?.id == pinnedId
+                }
             }
         snapshotFlow {
             val layout = listState.layoutInfo

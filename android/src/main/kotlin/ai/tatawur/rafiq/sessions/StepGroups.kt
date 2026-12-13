@@ -1,0 +1,80 @@
+package ai.tatawur.rafiq.sessions
+
+import ai.tatawur.rafiq.client.TimelineItem
+import ai.tatawur.rafiq.protocol.ToolCallStatus
+
+/** One row of the chat list: an item on its own, or steps that came one after another, shown as one card. */
+internal sealed interface TimelineRow {
+    val key: String
+
+    data class Single(
+        val item: TimelineItem,
+    ) : TimelineRow {
+        override val key: String get() = item.key
+    }
+
+    /** Two or more tool steps in a row. Keyed by the first, so the group keeps its state as steps join it. */
+    data class Steps(
+        val tools: List<TimelineItem.Tool>,
+    ) : TimelineRow {
+        override val key: String get() = STEPS_KEY + tools.first().key
+
+        /** True when this group holds the item [key]. */
+        fun holds(key: String): Boolean = tools.any { it.key == key }
+    }
+
+    companion object {
+        const val STEPS_KEY = "steps:"
+    }
+}
+
+/**
+ * [items] as chat rows: steps that follow one another become one [TimelineRow.Steps], so a run of commands does not
+ * push the conversation off the screen. A step that waits for your approval always stands alone, where you see it.
+ */
+internal fun groupSteps(items: List<TimelineItem>): List<TimelineRow> {
+    val rows = mutableListOf<TimelineRow>()
+    val run = mutableListOf<TimelineItem.Tool>()
+
+    fun endRun() {
+        when (run.size) {
+            0 -> Unit
+            1 -> rows += TimelineRow.Single(run.single())
+            else -> rows += TimelineRow.Steps(run.toList())
+        }
+        run.clear()
+    }
+    for (item in items) {
+        if (item is TimelineItem.Tool && item.approval == null) {
+            run += item
+        } else {
+            endRun()
+            rows += TimelineRow.Single(item)
+        }
+    }
+    endRun()
+    return rows
+}
+
+/** True when this row shows [key]: the item itself, a step in a group, or the step an approval belongs to. */
+internal fun TimelineRow.shows(key: String): Boolean =
+    when (this) {
+        is TimelineRow.Steps -> holds(key)
+        is TimelineRow.Single -> item.key == key || (item as? TimelineItem.Tool)?.approval?.toolCallId == key
+    }
+
+/** What a collapsed group of steps says: how many, the latest, and whether any still runs or failed. */
+internal data class StepsSummary(
+    val count: Int,
+    val latest: TimelineItem.Tool,
+    val running: Boolean,
+    val failed: Int,
+)
+
+internal fun stepsSummary(tools: List<TimelineItem.Tool>): StepsSummary =
+    StepsSummary(
+        count = tools.size,
+        latest = tools.last(),
+        running = tools.any { it.status == ToolCallStatus.IN_PROGRESS || it.status == ToolCallStatus.PENDING },
+        failed = tools.count { it.status == ToolCallStatus.FAILED },
+    )

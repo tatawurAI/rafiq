@@ -43,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -94,6 +95,7 @@ private fun toolStatusLabel(status: ToolCallStatus): Int =
  * @param answerBelow shows the approval without its options, because the half-folded bottom pane
  *   already carries them. The same buttons never show twice on one screen.
  * @param onShowChange opens the change to the file an edit card names, or null to offer no link.
+ * @param grouped draws the card as a bare row, for a step inside [StepsCard], which carries the border.
  */
 @Composable
 fun ToolCard(
@@ -105,15 +107,30 @@ fun ToolCard(
     modifier: Modifier = Modifier,
     answerBelow: Boolean = false,
     onShowChange: ((path: String) -> Unit)? = null,
+    grouped: Boolean = false,
 ) {
     val spacing = RafiqTheme.spacing
     val colors = RafiqTheme.colors
     val approval = tool.approval
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
+        shape = if (grouped) RectangleShape else MaterialTheme.shapes.medium,
         color = colors.surface,
-        border = BorderStroke(spacing.hairline, if (approval != null) colors.needsYou else colors.border),
+        border =
+            if (grouped) {
+                null
+            } else {
+                BorderStroke(
+                    spacing.hairline,
+                    if (approval !=
+                        null
+                    ) {
+                        colors.needsYou
+                    } else {
+                        colors.border
+                    },
+                )
+            },
     ) {
         Column(modifier = Modifier.animateContentSize()) {
             ToolCardHeader(tool, expanded, onToggle)

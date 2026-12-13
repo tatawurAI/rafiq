@@ -69,13 +69,13 @@ class ClaudeReplayTest {
 
             assertEquals(expectedOrder(record), shownOrder(log, recordToolIds(record)))
             // No phone answered in the replay, so each approval was withdrawn when the desk's answer showed, and its
-            // hook let go. The sixth waited 600.6 s in the recording, past the phone deadline, so it went back to the
-            // desk first.
+            // hook let go. The sixth waited 600.6 s in the recording, which is well inside the phone's day, so the desk
+            // answering withdraws it like the others.
             assertEquals(9, permissions.size)
             assertTrue(permissions.all { it.isCompleted && it.getCompleted() == null })
             val outcomes = log.all<EventPayload.ApprovalResolved>().map { it.outcome }
             val expected =
-                List(permissions.size) { if (it == 5) ApprovalOutcome.ASK_AT_DESK else ApprovalOutcome.WITHDRAWN }
+                List(permissions.size) { ApprovalOutcome.WITHDRAWN }
             assertEquals(expected, outcomes)
             assertTrue(log.all<EventPayload.ChatIncomplete>().isEmpty(), "every reply arrived whole")
             // The Explore subagent ran in the background: its steps and its reply are on its own thread, which ends

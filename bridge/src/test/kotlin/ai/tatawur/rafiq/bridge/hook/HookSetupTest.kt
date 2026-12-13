@@ -123,7 +123,7 @@ class HookSetupTest {
         runBlocking {
             setup.install(project.toString(), HookSetupRequest(setup.preview(project.toString()).previewHash), "dev_1")
         }
-        Files.writeString(file, Files.readString(file).replace("900", "30"))
+        Files.writeString(file, Files.readString(file).replace("86400", "30"))
         val edited = Files.readString(file)
         val preview = runBlocking { setup.preview(project.toString()) }
 

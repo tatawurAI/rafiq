@@ -92,9 +92,9 @@ class ReaderApprovalTest {
         runTest {
             val reader = reader(log)
             val reply = ask(reader)
-            assertEquals(testScheduler.currentTime - 100 + 600_000, request().expiresAtMs)
+            assertEquals(testScheduler.currentTime - 100 + DEADLINE_MS, request().expiresAtMs)
 
-            settle(599_000)
+            settle(DEADLINE_MS - 1_000)
             assertFalse(reply.isCompleted, "still waiting before the deadline")
             settle(1_000)
 
@@ -261,7 +261,7 @@ class ReaderApprovalTest {
             reader.respondToApproval(request().id, request().options.first().id)
             settle()
 
-            settle(600_000)
+            settle(DEADLINE_MS)
 
             assertNull(reply.getCompleted())
             assertEquals(ApprovalOutcome.ASK_AT_DESK, resolved().last().outcome)
@@ -292,4 +292,22 @@ class ReaderApprovalTest {
 
             assertEquals(AgentState.WORKING to "Working", mainStates().last())
         }
+
+    // Seen on the phone: four questions came at 12:26, the card went back to the desk at 12:36, and Chat showed
+    // nothing to answer when you looked at 12:45. A question can wait far longer than ten minutes.
+    @Test
+    fun an_approval_still_waits_for_your_phone_an_hour_later() =
+        runTest {
+            val reader = reader(log)
+            val reply = ask(reader)
+
+            settle(3_600_000)
+
+            assertFalse(reply.isCompleted)
+            assertTrue(resolved().isEmpty())
+        }
+
+    private companion object {
+        const val DEADLINE_MS = 86_340_000L
+    }
 }

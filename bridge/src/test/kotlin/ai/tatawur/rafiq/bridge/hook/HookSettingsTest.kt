@@ -113,6 +113,32 @@ class HookSettingsTest {
         }
     }
 
+    // Seen on a Mac: each upgrade's install added a set of hooks beside the last one, so every Claude Code event ran
+    // four hook programs and sent the bridge four copies.
+    @Test
+    fun install_after_an_upgrade_replaces_the_earlier_installs_hooks_instead_of_adding_beside_them() {
+        val earlier = HookSettings(OLDER_PROGRAM, "/var/lib/rafiq")
+        val stacked = settings.install(earlier.install(json(OTHER_TOOL)))
+        val upgraded = HookSettings(NEWER_PROGRAM, "/var/lib/rafiq")
+
+        val file = upgraded.install(stacked)
+
+        for (event in HookSettings.EVENTS) {
+            assertEquals(listOf(NEWER_PROGRAM), commands(file, event).filter { it.endsWith("rafiq-hook.py") }, event)
+        }
+        assertEquals(listOf("/opt/other-tool/notify", NEWER_PROGRAM), commands(file, "Stop"), "the other tool stays")
+        assertEquals(HookSettings.Removal.Done(json(OTHER_TOOL)), upgraded.remove(stacked))
+    }
+
+    @Test
+    fun another_bridges_hooks_with_a_different_data_folder_are_left_alone() {
+        val otherBridge = HookSettings(OLDER_PROGRAM, "/srv/other-rafiq").install(JsonObject(emptyMap()))
+
+        val file = settings.install(otherBridge)
+
+        assertEquals(listOf(OLDER_PROGRAM, PROGRAM), commands(file, "Stop"))
+    }
+
     private fun JsonObject.withEvent(
         event: String,
         groups: JsonArray,
@@ -130,6 +156,8 @@ class HookSettingsTest {
 
     private companion object {
         const val PROGRAM = "/opt/rafiq-bridge/hooks/rafiq-hook.py"
+        const val OLDER_PROGRAM = "/opt/rafiq-bridge-0.1.0-rc.3/hooks/rafiq-hook.py"
+        const val NEWER_PROGRAM = "/opt/rafiq-bridge-0.1.0-rc.8/hooks/rafiq-hook.py"
 
         const val OTHER_TOOL = """{
           "model": "placeholder-model",

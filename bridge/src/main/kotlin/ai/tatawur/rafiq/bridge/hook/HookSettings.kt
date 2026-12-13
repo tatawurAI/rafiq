@@ -13,8 +13,10 @@ import kotlinx.serialization.json.put
  * #44), and how it takes exactly that out again. Pure functions over the parsed file, so every merge case is
  * tested without a disk.
  *
- * Every handler the bridge adds runs [command], the installed hook program, which is what marks it as the
- * bridge's. Install never touches another tool's handler. Remove takes out only handlers that are exactly what
+ * Every handler the bridge adds runs [command], the installed hook program, with this bridge's data folder. A
+ * handler that runs `rafiq-hook.py` from another install of the bridge, such as the one before an upgrade, with the
+ * same data folder, is the bridge's too: install replaces it instead of adding a second copy beside it, and remove
+ * takes it out. Install never touches another tool's handler. Remove takes out only handlers that are exactly what
  * install writes, drops the events, `hooks`, `deny` and `permissions` keys that became empty, and never sets
  * `disableAllHooks`.
  *
@@ -135,7 +137,11 @@ class HookSettings(
                     else -> JsonObject((group as JsonObject) + ("hooks" to JsonArray(kept)))
                 }
             }
-        val foreign = ours.size > 1 || event !in EVENTS || ours.single() != handler(event)
+        // One handler from each earlier install is the bridge's own. Two from the same install, or one that differs
+        // from what install writes in anything but the program's path, is your edit.
+        val programs = ours.map { (it as JsonObject)["command"] }
+        val foreign =
+            event !in EVENTS || programs.size != programs.toSet().size || ours.any { current(it) != handler(event) }
         return StrippedEvent(JsonArray(keptGroups).takeIf { keptGroups.isNotEmpty() }, foreign)
     }
 
@@ -149,14 +155,27 @@ class HookSettings(
         return rest
     }
 
+    /** True when [handler] runs this install's hook program, or another install's with this data folder. */
     private fun isOurs(handler: JsonElement): Boolean {
-        val value = (handler as? JsonObject)?.get("command")
-        return value is JsonPrimitive && value.isString && value.content == command
+        val handlerObject = handler as? JsonObject ?: return false
+        val value = handlerObject["command"]
+        if (value !is JsonPrimitive || !value.isString) return false
+        if (value.content == command) return true
+        val args = handlerObject["args"] as? JsonArray
+        return value.content.endsWith(HOOK_PROGRAM) &&
+            args == JsonArray(listOf("--data-dir", dataDir).map(::JsonPrimitive))
     }
+
+    /** [handler] as this install would write it: with [command] in place of another install's program path. */
+    private fun current(handler: JsonElement): JsonElement =
+        (handler as? JsonObject)?.let { JsonObject(it + ("command" to JsonPrimitive(command))) } ?: handler
 
     private fun hooksOf(settings: JsonObject): Map<String, JsonElement> = (settings["hooks"] as? JsonObject).orEmpty()
 
     companion object {
+        /** The end of the hook program's path in every install: the folder name carries the version before it. */
+        const val HOOK_PROGRAM = "/hooks/rafiq-hook.py"
+
         /** The only event whose handler waits for an answer. */
         const val PERMISSION_EVENT = "PermissionRequest"
 

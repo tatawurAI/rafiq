@@ -82,6 +82,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import org.connectbot.terminal.Terminal
 import org.connectbot.terminal.VTermKey
@@ -132,7 +133,12 @@ fun TerminalRoute(
     GuardWindow()
 
     val typeface = remember { ResourcesCompat.getFont(context, R.font.plex_mono_regular) ?: Typeface.MONOSPACE }
+    // What you asked for: a tap on the pane or the keyboard key. The keyboard's own reports only ever turn it off,
+    // and only once it has stayed hidden (see [settledHides]), so a keyboard that flickers while it hands over
+    // from Chat cannot toggle this back and forth.
     var keyboard by remember { mutableStateOf(false) }
+    val imeShown = remember { MutableStateFlow(false) }
+    LaunchedEffect(imeShown) { imeShown.settledHides(IME_SETTLE).collect { keyboard = false } }
     val status by controller.status.collectAsStateWithLifecycle()
     val window by controller.window.collectAsStateWithLifecycle()
     val paste = { controller.paste(clipboardText(context)) }
@@ -143,7 +149,7 @@ fun TerminalRoute(
         status = status,
         onRetry = { attempt++ },
         pane = { modifier ->
-            TerminalPane(controller, typeface, keyboard, { keyboard = it }, paste, modifier)
+            TerminalPane(controller, typeface, keyboard, { keyboard = true }, { imeShown.value = it }, paste, modifier)
         },
         keyRow = {
             KeyRow(
@@ -249,7 +255,8 @@ private fun TerminalPane(
     controller: TerminalController,
     typeface: Typeface,
     keyboard: Boolean,
-    onKeyboardChange: (Boolean) -> Unit,
+    onTap: () -> Unit,
+    onImeVisible: (Boolean) -> Unit,
     onPaste: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -285,8 +292,8 @@ private fun TerminalPane(
             foregroundColor = RafiqTheme.colors.text,
             keyboardEnabled = true,
             showSoftKeyboard = keyboard,
-            onTerminalTap = { onKeyboardChange(true) },
-            onImeVisibilityChanged = onKeyboardChange,
+            onTerminalTap = onTap,
+            onImeVisibilityChanged = onImeVisible,
             forcedSize = forced,
             modifierManager = controller.modifiers,
             onHyperlinkClick = controller::onLinkTapped,

@@ -260,9 +260,12 @@ internal fun Route.eventsRoute(
             return@webSocket
         }
         var closeReason = CloseReason(CloseReason.Codes.NORMAL, "")
+        val device = deviceOf(call)
+        val trace = StreamTrace()
         // Revoking the device ends this socket at once. The stream below stops when the socket closes.
         val registration =
-            connections.register(deviceOf(call), "events") { reason ->
+            connections.register(device, "events") { reason ->
+                trace.ended = "device revoked"
                 // A phone that stopped reading cannot hold the revoke up: after a second the socket is cancelled.
                 val closed =
                     withTimeoutOrNull(
@@ -277,8 +280,10 @@ internal fun Route.eventsRoute(
                     try {
                         streamer.stream(sessionId, after ?: 0) { event ->
                             send(Frame.Text(protocolJson.encodeToString(Event.serializer(), event)))
+                            trace.sent++
                         }
                     } catch (_: SlowConsumerException) {
+                        trace.ended = "too slow"
                         closeReason = CloseReason(CloseReason.Codes.TRY_AGAIN_LATER, "too slow, reconnect and replay")
                     }
                 }
@@ -293,6 +298,7 @@ internal fun Route.eventsRoute(
             close(closeReason)
         } finally {
             registration.close()
+            trace.log(call, "device=$device session=$sessionId after=${after ?: 0}")
         }
     }
 }
@@ -311,3 +317,26 @@ private fun io.ktor.http.Parameters.getOrFail(name: String): String =
     this[name] ?: throw BadRequestException("Missing path parameter '$name'.")
 
 private val REVOKE_CLOSE_WAIT = 1.seconds
+
+private const val NANOS_PER_MS = 1_000_000L
+
+/** One chat stream, for the line that logs its end: why Chat lost its link shows in the log, not only on the phone. */
+private class StreamTrace {
+    private val openedAtNanos = System.nanoTime()
+    var sent = 0L
+    var ended = "socket closed"
+
+    fun log(
+        call: ApplicationCall,
+        what: String,
+    ) {
+        val durationMs = (System.nanoTime() - openedAtNanos) / NANOS_PER_MS
+        call.application.log.info(
+            "Chat stream closed: {} sent={} durationMs={} ended={}",
+            what,
+            sent,
+            durationMs,
+            ended,
+        )
+    }
+}

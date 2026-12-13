@@ -222,9 +222,11 @@ class SyncingSessionRepository(
         commit: suspend (SessionScreenState) -> Unit,
     ) {
         var attempt = 0
+        var quietRetry = false
         while (true) {
-            link.value = ConnectionState.Connecting
+            if (!quietRetry) link.value = ConnectionState.Connecting
             val result = connectOnce(paired, current, commit)
+            quietRetry = false
             if (result.progressed) attempt = 0
             if (result.end == StreamEnd.REFUSED) {
                 link.value = ConnectionState.Unauthorized
@@ -240,6 +242,13 @@ class SyncingSessionRepository(
                 // The socket was making progress, so the missing events are a replay away.
                 result.end == StreamEnd.GAP && result.progressed -> {
                     Unit
+                }
+
+                // A socket that worked and then broke while the phone still has a network is most often a blip
+                // on the way, such as a ping the link was slow to answer. Open a new one at once, without saying
+                // the link is lost. If that one fails as well, the backoff below says so.
+                result.end == StreamEnd.DROPPED && result.held && conditions.networkAvailable.value -> {
+                    quietRetry = true
                 }
 
                 else -> {
@@ -260,6 +269,7 @@ class SyncingSessionRepository(
         commit: suspend (SessionScreenState) -> Unit,
     ): ConnectResult {
         var progressed = false
+        var openedAtMs: Long? = null
         val state = current()
         val end =
             try {
@@ -274,8 +284,14 @@ class SyncingSessionRepository(
                     val url = eventsUrl(paired.baseUrl, state.sessionId, state.lastSeq)
                     source.open(url, paired.token).collect { frame ->
                         when (frame) {
-                            SocketFrame.Opened -> link.value = ConnectionState.Live
-                            is SocketFrame.Text -> if (applyFrame(frame.text, current(), commit)) progressed = true
+                            SocketFrame.Opened -> {
+                                openedAtMs = nowMs()
+                                link.value = ConnectionState.Live
+                            }
+
+                            is SocketFrame.Text -> {
+                                if (applyFrame(frame.text, current(), commit)) progressed = true
+                            }
                         }
                     }
                     networkGone.cancel()
@@ -294,7 +310,8 @@ class SyncingSessionRepository(
             } catch (_: Exception) {
                 StreamEnd.DROPPED
             }
-        return ConnectResult(end, progressed)
+        val held = progressed || openedAtMs?.let { nowMs() - it >= HELD_MS } == true
+        return ConnectResult(end, progressed, held)
     }
 
     private fun handshakeEnd(status: Int): StreamEnd =
@@ -383,9 +400,14 @@ class SyncingSessionRepository(
 
     private enum class StreamEnd { DROPPED, GAP, REFUSED, REJECTED, IDENTITY }
 
+    /**
+     * @property progressed the socket applied at least one event.
+     * @property held the socket progressed or stayed open for [HELD_MS], so it worked before it broke.
+     */
     private data class ConnectResult(
         val end: StreamEnd,
         val progressed: Boolean,
+        val held: Boolean,
     )
 
     private class StreamBroken(
@@ -396,6 +418,9 @@ class SyncingSessionRepository(
         const val UNAUTHORIZED = 401
         const val FORBIDDEN = 403
         const val MISDIRECTED = 421
+
+        // A socket open this long worked: one that opens and drops at once does not earn a quiet retry.
+        const val HELD_MS = 5_000L
 
         // Backoff caps the attempt itself, so any attempt this high waits the longest.
         const val LONGEST_BACKOFF = Int.MAX_VALUE / 2

@@ -130,3 +130,26 @@ internal suspend fun LazyListState.scrollToEnd(lastIndex: Int) {
     // An offset past the item's height clamps to the end, so a tall last message shows its bottom.
     scrollToItem(lastIndex, Int.MAX_VALUE)
 }
+
+/**
+ * Brings the row that shows [target] into view, such as the card of an approval you chose to jump to, then tells
+ * [onDone]. A step inside a group brings the group.
+ */
+@Composable
+internal fun ScrollToKey(
+    target: String?,
+    rows: List<TimelineRow>,
+    listState: LazyListState,
+    scroll: TimelineScroll,
+    onDone: () -> Unit,
+) {
+    LaunchedEffect(target) {
+        if (target == null) return@LaunchedEffect
+        val index = rows.indexOfFirst { it.shows(target) }
+        if (index >= 0) {
+            scroll.jumpedAway()
+            listState.animateScrollToItem(index)
+        }
+        onDone()
+    }
+}

@@ -58,8 +58,9 @@ private fun FollowWhileAtBottom(
 }
 
 /**
- * Tells [onResized] whether the list is at its bottom each time its height, its item count or its last item's
- * height changes while you are not scrolling it: the keyboard opening, a fold, or a message that grew.
+ * Tells [onResized] whether the list is at its bottom each time the list's height, its item count or its last
+ * item's height changes while you are not scrolling it: the keyboard opening, a fold, a new item or a message that
+ * grew. A card higher up that you open does not count, so the list does not jump away from it.
  */
 @Composable
 private fun StayAtBottom(
@@ -67,12 +68,43 @@ private fun StayAtBottom(
     onResized: (Boolean) -> Unit,
 ) {
     LaunchedEffect(listState) {
-        snapshotFlow {
+        var last: ListShape? = null
+        snapshotFlow { ListShape.of(listState) }
+            .distinctUntilChanged()
+            .collect { shape ->
+                val before = last
+                last = shape
+                if (before != null && shape.movesTheBottom(before) && !listState.isScrollInProgress) {
+                    onResized(!listState.canScrollForward)
+                }
+            }
+    }
+}
+
+/**
+ * What decides whether the bottom of the list moved: its height, its item count, and the height of its last item
+ * while that item is on screen.
+ */
+internal data class ListShape(
+    val viewportHeight: Int,
+    val itemCount: Int,
+    val lastItemHeight: Int?,
+) {
+    /**
+     * True when the change from [before] can leave a following list above its bottom. A last item that went off
+     * screen while nothing else changed was pushed down by a card above it that you opened, and does not count.
+     */
+    fun movesTheBottom(before: ListShape): Boolean =
+        viewportHeight != before.viewportHeight ||
+            itemCount != before.itemCount ||
+            (lastItemHeight != null && lastItemHeight != before.lastItemHeight)
+
+    companion object {
+        fun of(listState: LazyListState): ListShape {
             val info = listState.layoutInfo
-            val last = info.visibleItemsInfo.lastOrNull()
-            Triple(info.viewportSize.height, info.totalItemsCount, last?.let { it.index to it.size })
-        }.distinctUntilChanged()
-            .collect { if (!listState.isScrollInProgress) onResized(!listState.canScrollForward) }
+            val last = info.visibleItemsInfo.lastOrNull()?.takeIf { it.index == info.totalItemsCount - 1 }
+            return ListShape(info.viewportSize.height, info.totalItemsCount, last?.size)
+        }
     }
 }
 

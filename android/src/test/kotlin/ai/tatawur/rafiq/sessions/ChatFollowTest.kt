@@ -86,4 +86,14 @@ class ChatFollowTest {
         assertTrue(readingUp.showsJump(atBottom = false))
         assertFalse(readingUp.contentChanged("m2").next.showsJump(atBottom = false), "the pill shows instead")
     }
+
+    @Test
+    fun opening_a_card_higher_up_does_not_move_the_bottom_but_the_keyboard_and_new_items_do() {
+        val atBottom = ListShape(viewportHeight = 1600, itemCount = 12, lastItemHeight = 300)
+
+        assertFalse(atBottom.copy(lastItemHeight = null).movesTheBottom(atBottom), "a card above was opened")
+        assertTrue(atBottom.copy(viewportHeight = 900).movesTheBottom(atBottom), "the keyboard opened")
+        assertTrue(atBottom.copy(itemCount = 13, lastItemHeight = null).movesTheBottom(atBottom), "a new item")
+        assertTrue(atBottom.copy(lastItemHeight = 420).movesTheBottom(atBottom), "the last message grew")
+    }
 }

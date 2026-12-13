@@ -156,6 +156,55 @@ internal class PaneSubagents(
     }
 
     /**
+     * Shows every subagent a `Stop` lists as running that the bridge is not showing as working: one that started
+     * before this bridge ran or while it was down, or one settled too early. Its thread opens, or opens again, as
+     * working, so the session reads as working while it runs.
+     */
+    suspend fun adoptRunning(
+        tasks: JsonArray?,
+        atMs: Long,
+    ) {
+        val running =
+            tasks.orEmpty().mapNotNull { it as? JsonObject }.filter {
+                it.str("type") == SUBAGENT_TASK && it.str("status") !in FINISHED_TASK
+            }
+        for (task in running) {
+            val id = task.str("id") ?: continue
+            val known = byId[id]
+            when {
+                known == null -> {
+                    val type = task.str("agent_type")
+                    if (shows(type)) open(id, checkNotNull(type), task.str("description"), atMs, announce = false)
+                }
+
+                known.status != AgentState.WORKING -> {
+                    reopen(known, atMs)
+                }
+            }
+        }
+    }
+
+    /**
+     * Takes back a subagent thread an earlier run of the bridge left working, without writing anything, so the
+     * session still reads as working after a restart. A later `Stop` that no longer lists it, or its agent
+     * ending, settles it.
+     */
+    fun resume(thread: AgentThread) {
+        val agentId = thread.id.removePrefix(THREAD_PREFIX)
+        val agentType = thread.title.substringBefore(": ")
+        val takes =
+            thread.status == AgentState.WORKING &&
+                thread.id.startsWith(THREAD_PREFIX) &&
+                agentId.isNotEmpty() &&
+                agentType.isNotBlank() &&
+                !byId.containsKey(agentId)
+        if (takes) {
+            byId[agentId] =
+                Subagent(agentId, thread.id, agentType, descriptionIn(thread, agentType), AgentState.WORKING, null)
+        }
+    }
+
+    /**
      * Ends every working subagent except those in [keep]: their agent ended, the pane went, or Claude Code
      * reported which subagents still run and these were not among them.
      */

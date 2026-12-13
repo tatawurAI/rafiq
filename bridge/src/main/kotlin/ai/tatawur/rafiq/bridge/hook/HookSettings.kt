@@ -157,13 +157,10 @@ class HookSettings(
 
     /** True when [handler] runs this install's hook program, or another install's with this data folder. */
     private fun isOurs(handler: JsonElement): Boolean {
-        val handlerObject = handler as? JsonObject ?: return false
-        val value = handlerObject["command"]
-        if (value !is JsonPrimitive || !value.isString) return false
-        if (value.content == command) return true
-        val args = handlerObject["args"] as? JsonArray
-        return value.content.endsWith(HOOK_PROGRAM) &&
-            args == JsonArray(listOf("--data-dir", dataDir).map(::JsonPrimitive))
+        val handlerObject = handler as? JsonObject
+        val program = (handlerObject?.get("command") as? JsonPrimitive)?.takeIf { it.isString }?.content
+        val ourArgs = JsonArray(listOf("--data-dir", dataDir).map(::JsonPrimitive))
+        return program == command || (program?.endsWith(HOOK_PROGRAM) == true && handlerObject["args"] == ourArgs)
     }
 
     /** [handler] as this install would write it: with [command] in place of another install's program path. */

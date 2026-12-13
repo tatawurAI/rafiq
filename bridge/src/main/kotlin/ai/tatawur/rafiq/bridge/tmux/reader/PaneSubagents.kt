@@ -40,6 +40,12 @@ internal class PaneSubagents(
     ) {
         /** Counts the times it started, so a subagent resumed later writes new lines rather than replacing old ones. */
         var run: Int = 1
+
+        /**
+         * True once its own `SubagentStop` came. Claude Code still lists it as running for a while after that, so
+         * only a new event from inside it, or its start, makes it work again.
+         */
+        var reportedStop: Boolean = false
     }
 
     private val byId = LinkedHashMap<String, Subagent>()
@@ -128,6 +134,7 @@ internal class PaneSubagents(
         val sub = byId[agentId] ?: open(agentId, checkNotNull(agentType), null, atMs, announce = false)
         if (text.isNotBlank()) out(message(idOf(sub, "reply"), sub.threadId, text, MessageRole.AGENT))
         finish(sub, "finished")
+        sub.reportedStop = true
     }
 
     /** What the main agent asked [agentId] to do, from a tool result or a list of running tasks. */
@@ -157,7 +164,8 @@ internal class PaneSubagents(
 
     /**
      * Shows every subagent a `Stop` lists as running that the bridge is not showing as working: one that started
-     * before this bridge ran or while it was down, or one settled too early. Its thread opens, or opens again, as
+     * before this bridge ran or while it was down, or one settled too early. One that reported its own stop stays
+     * done: Claude Code lists it as running for a while after it finished. Its thread opens, or opens again, as
      * working, so the session reads as working while it runs.
      */
     suspend fun adoptRunning(
@@ -177,7 +185,7 @@ internal class PaneSubagents(
                     if (shows(type)) open(id, checkNotNull(type), task.str("description"), atMs, announce = false)
                 }
 
-                known.status != AgentState.WORKING -> {
+                known.status != AgentState.WORKING && !known.reportedStop -> {
                     reopen(known, atMs)
                 }
             }
@@ -235,6 +243,7 @@ internal class PaneSubagents(
         sub: Subagent,
         atMs: Long,
     ) {
+        sub.reportedStop = false
         sub.status = AgentState.WORKING
         sub.startedAtMs = atMs
         sub.run++

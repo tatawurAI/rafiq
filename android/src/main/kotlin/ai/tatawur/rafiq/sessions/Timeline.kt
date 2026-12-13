@@ -108,7 +108,7 @@ internal fun Timeline(
     }
     LaunchedEffect(scroll.pendingScrollToEnd) {
         if (scroll.pendingScrollToEnd) {
-            listState.scrollToEnd(lastIndex)
+            listState.settleAtEnd { lastIndex }
             scroll.scrolledToEnd()
         }
     }

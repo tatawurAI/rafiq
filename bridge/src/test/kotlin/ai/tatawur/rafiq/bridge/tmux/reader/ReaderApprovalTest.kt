@@ -3,6 +3,7 @@ package ai.tatawur.rafiq.bridge.tmux.reader
 import ai.tatawur.rafiq.bridge.hook.HookDecision
 import ai.tatawur.rafiq.bridge.hook.HookReply
 import ai.tatawur.rafiq.bridge.server.InMemoryConnectionRegistry
+import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.ApprovalOptionKind
 import ai.tatawur.rafiq.protocol.ApprovalOutcome
 import ai.tatawur.rafiq.protocol.EventPayload
@@ -205,5 +206,90 @@ class ReaderApprovalTest {
                 HookReply(HookDecision.ANSWERS, answers = mapOf("Which colour?" to "Blue")),
                 reply.getCompleted(),
             )
+        }
+
+    private fun question(
+        text: String,
+        vararg labels: String,
+        multiSelect: Boolean = false,
+    ) = buildJsonObject {
+        put("question", text)
+        put("multiSelect", multiSelect)
+        put("options", JsonArray(labels.map { label -> buildJsonObject { put("label", label) } }))
+    }
+
+    private fun questions(vararg asked: JsonObject) = buildJsonObject { put("questions", JsonArray(asked.toList())) }
+
+    private fun mainStates() =
+        log.all<EventPayload.StatusChanged>().filter { it.threadId == "main" }.map { it.state to it.detail }
+
+    // Seen on a phone: a request with two questions never reached Chat, so only the desk could answer it.
+    @Test
+    fun a_request_with_several_questions_asks_them_one_at_a_time_and_answers_them_together() =
+        runTest {
+            val reader = reader(log)
+            val input = questions(question("Which colour?", "Red", "Blue"), question("Which size?", "S", "L"))
+            val reply = ask(reader, input, tool = ASK_USER_QUESTION)
+            val first = request()
+            assertEquals("Question 1 of 2: Which colour?", first.description)
+
+            reader.respondToApproval(first.id, first.options.single { it.label == "Blue" }.id)
+            settle()
+            val second = request()
+            assertFalse(reply.isCompleted, "the hook waits for every answer")
+            assertEquals("toolu_1", second.toolCallId, "the next question sits on the same step")
+            assertEquals("Question 2 of 2: Which size?", second.description)
+            assertEquals(first.expiresAtMs, second.expiresAtMs)
+            assertEquals(AgentState.WAITING_ON_YOU to "Waiting for your approval", mainStates().last())
+
+            reader.respondToApproval(second.id, second.options.single { it.label == "L" }.id)
+            settle()
+
+            assertEquals(
+                HookReply(HookDecision.ANSWERS, answers = mapOf("Which colour?" to "Blue", "Which size?" to "L")),
+                reply.getCompleted(),
+            )
+            assertEquals(listOf(first.id, second.id), resolved().map { it.id })
+        }
+
+    @Test
+    fun a_later_question_nobody_answers_goes_back_to_the_desk_at_the_deadline() =
+        runTest {
+            val reader = reader(log)
+            val input = questions(question("Which colour?", "Red", "Blue"), question("Which size?", "S", "L"))
+            val reply = ask(reader, input, tool = ASK_USER_QUESTION)
+            reader.respondToApproval(request().id, request().options.first().id)
+            settle()
+
+            settle(600_000)
+
+            assertNull(reply.getCompleted())
+            assertEquals(ApprovalOutcome.ASK_AT_DESK, resolved().last().outcome)
+        }
+
+    @Test
+    fun a_question_only_the_desk_can_answer_still_shows_the_session_waiting_on_you() =
+        runTest {
+            val reader = reader(log)
+            val input = questions(question("Which parts?", "A", "B", multiSelect = true))
+            val reply = ask(reader, input, tool = ASK_USER_QUESTION)
+
+            assertNull(reply.getCompleted(), "the desk asks it")
+            assertTrue(log.all<EventPayload.ApprovalRequest>().isEmpty())
+            assertEquals(AgentState.WAITING_ON_YOU to "A question is waiting in Terminal", mainStates().last())
+
+            reader.onEvent(
+                hook(
+                    event(
+                        "PostToolUse",
+                        "tool_name" to ASK_USER_QUESTION,
+                        "tool_use_id" to "toolu_1",
+                        "tool_input" to input,
+                    ),
+                ),
+            )
+            settle()
+
+            assertEquals(AgentState.WORKING to "Working", mainStates().last())
         }
 }

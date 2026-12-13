@@ -289,12 +289,12 @@ internal class TmuxChatSession(
             } ?: return null
         try {
             withTimeoutOrNull(timing.phoneDeadline) { approval.reply.await() }
-            if (!approval.reply.isCompleted) approvals.settle(approval.id, ApprovalOutcome.ASK_AT_DESK)
+            if (!approval.reply.isCompleted) approvals.settleRequest(approval.reply, ApprovalOutcome.ASK_AT_DESK)
             // Whoever settled it completes the reply right after, so wait for it rather than read it.
             return approval.reply.await()
         } catch (cancelled: CancellationException) {
             // The hook disconnected: release the approval at once.
-            withContext(NonCancellable) { approvals.settle(approval.id, ApprovalOutcome.ASK_AT_DESK) }
+            withContext(NonCancellable) { approvals.settleRequest(approval.reply, ApprovalOutcome.ASK_AT_DESK) }
             throw cancelled
         }
     }
@@ -609,6 +609,9 @@ internal class TmuxChatSession(
         for (payload in signIns.finished(id, outcome)) log.append(sessionId, payload)
         // The tool ran, so whoever answered, the desk did it first if a phone approval is still open.
         approvals.withdrawForTool(pane.paneId, id, name, input)
+        if (name == ASK_USER_QUESTION && pane.requestedDetail == DESK_QUESTION) {
+            pane.state(AgentState.WORKING, WORKING_DETAIL)
+        }
         refreshState(pane)
     }
 
@@ -686,10 +689,13 @@ internal class TmuxChatSession(
             }
         if (approval == null || raised.isCancelled) {
             raised.complete(null)
+            // A question the phone cannot answer still waits on you, so the session must say so.
+            if (approval == null && name == ASK_USER_QUESTION) pane.state(AgentState.WAITING_ON_YOU, DESK_QUESTION)
             return
         }
         if (toolCallId != null) pane.flush(toolCallId) else pane.pendingCard(approval.toolCallId, name, input)
-        log.append(sessionId, approvalRequest(approval, nowMs() + timing.phoneDeadline.inWholeMilliseconds))
+        approval.expiresAtMs = nowMs() + timing.phoneDeadline.inWholeMilliseconds
+        log.append(sessionId, approvalRequest(approval, approval.expiresAtMs))
         approvals.hold(approval)
         pane.state(AgentState.WAITING_ON_YOU, APPROVAL_DETAIL)
         pane.progress(approvalOpen = true, nowMs())
@@ -768,7 +774,9 @@ internal class TmuxChatSession(
     /** The pane's state and progress after something outside its hooks changed, such as an approval. */
     private suspend fun refreshState(pane: PaneConversation) {
         val approvalOpen = approvals.hasPendingFor(pane.paneId)
-        if (pane.inTurn && !approvalOpen && pane.status?.status != AgentStatus.WAITING) {
+        // A dialog at the desk, or a question only the desk can answer, still waits on you.
+        val deskWaits = pane.status?.status == AgentStatus.WAITING || pane.requestedDetail == DESK_QUESTION
+        if (pane.inTurn && !approvalOpen && !deskWaits) {
             pane.state(AgentState.WORKING, WORKING_DETAIL)
         } else if (!pane.inTurn && !approvalOpen && pane.requestedDetail == APPROVAL_DETAIL) {
             // An approval a background subagent raised between turns was answered.
@@ -1237,6 +1245,7 @@ internal class TmuxChatSession(
         private const val BACKGROUND_TASKS = "background_tasks"
         private val SUBAGENT_EVENTS = setOf(ClaudeHook.SUBAGENT_START, ClaudeHook.SUBAGENT_STOP)
         private const val APPROVAL_DETAIL = "Waiting for your approval"
+        private const val DESK_QUESTION = "A question is waiting in Terminal"
         private const val TASK_NOTICE = "<task-notification>"
         private val NEW_RECORD_SOURCES = setOf("startup", "clear")
         private val PASTED = Regex("^<pasted_content[^>]*>(.*)</pasted_content[^>]*>$", RegexOption.DOT_MATCHES_ALL)

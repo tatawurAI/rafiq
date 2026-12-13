@@ -255,6 +255,35 @@ class ReaderSubagentTest {
             assertEquals(AgentState.WAITING_ON_YOU to "Your turn", mainStates().last())
         }
 
+    // Seen on the phone: a subagent finished, but Chat kept showing it as working. Claude Code still lists a subagent
+    // as running in its own SubagentStop and in the Stop right after, and the bridge took that to mean it ran again.
+    @Test
+    fun a_subagent_that_reported_its_stop_stays_done_when_a_later_stop_still_lists_it_as_running() =
+        runTest {
+            val reader = reader(log)
+            reader.onEvent(hook(event("UserPromptSubmit", "prompt" to "map the repo")))
+            reader.onEvent(hook(start("a1")))
+            reader.onEvent(hook(stop("a1", "Mapped.")))
+            reader.onEvent(hook(stopListing("a1")))
+            settle()
+
+            assertEquals(AgentState.DONE, threads("sub-a1").last().status)
+            assertEquals(AgentState.WAITING_ON_YOU to "Your turn", mainStates().last())
+        }
+
+    @Test
+    fun a_subagent_that_reported_its_stop_works_again_when_it_is_resumed() =
+        runTest {
+            val reader = reader(log)
+            reader.onEvent(hook(event("UserPromptSubmit", "prompt" to "map the repo")))
+            reader.onEvent(hook(start("a1")))
+            reader.onEvent(hook(stop("a1", "Mapped.")))
+            reader.onEvent(hook(start("a1")))
+            settle()
+
+            assertEquals(AgentState.WORKING, threads("sub-a1").last().status)
+        }
+
     // Seen on the phone: a background subagent started before the bridge tracked subagents. Every Stop listed it as
     // running, but the bridge had never seen it start, so the session read "Waiting on you".
     @Test

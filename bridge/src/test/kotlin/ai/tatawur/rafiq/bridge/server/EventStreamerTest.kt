@@ -9,8 +9,10 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Timeout
@@ -19,6 +21,7 @@ import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.fail
 
 @Timeout(60)
@@ -67,26 +70,36 @@ class EventStreamerTest {
         }
 
     @Test
-    fun a_client_that_stops_reading_is_cut_off_without_holding_up_appends_or_other_readers() =
+    fun a_client_that_stops_reading_live_events_is_cut_off_without_holding_up_appends_or_other_readers() =
         runBlocking {
             val log = open()
+            val replayed = CompletableDeferred<Unit>()
             val blocked = CompletableDeferred<Unit>()
             val release = CompletableDeferred<Unit>()
             val slow =
                 async {
                     runCatching {
-                        EventStreamer(log, bufferSize = 2).stream("ses_1", 0) {
-                            blocked.complete(Unit)
-                            release.await()
+                        // It reads the replay of the two seeded events, then stops at the first live one.
+                        EventStreamer(log, bufferSize = 2).stream("ses_1", 0) { event ->
+                            if (event.seq == 2L) replayed.complete(Unit)
+                            if (event.seq == 3L) {
+                                blocked.complete(Unit)
+                                release.await()
+                            }
                         }
                     }.exceptionOrNull()
                 }
+            replayed.await()
+            // The streamer subscribes once its replay finds nothing more. A replay that stalls holds no buffer, so
+            // only a reader that stalls on live events is cut off.
+            delay(SUBSCRIBE_WAIT_MS)
+            log.append("ses_1", delta(0))
             blocked.await()
             val healthy = log.subscribe("ses_1", capacity = 100)
 
             repeat(5) { log.append("ses_1", delta(it)) }
 
-            assertEquals((3L..7L).toList(), List(5) { healthy.events.receive().seq })
+            assertEquals((4L..8L).toList(), List(5) { healthy.events.receive().seq })
             release.complete(Unit)
             val outcome =
                 try {
@@ -102,5 +115,49 @@ class EventStreamerTest {
     private companion object {
         // Generous for a loaded machine. It only bounds the failure case, where the reader is never cut off.
         const val SLOW_CLIENT_WAIT_MS = 10_000L
+
+        // Far longer than one empty page read and a subscribe on an idle machine.
+        const val SUBSCRIBE_WAIT_MS = 1_000L
     }
+
+    // Seen on the phone: opening a busy session replays its whole log, and the events the session added meanwhile
+    // overflowed the live buffer, so the bridge cut Chat off as too slow and it showed the link as lost.
+    @Test
+    fun a_busy_session_does_not_overflow_the_live_buffer_while_a_slow_phone_replays_its_log() =
+        runBlocking {
+            val log = open()
+            repeat(20) { log.append("ses_1", delta(it)) }
+            val last = log.after("ses_1", 0, 1000).last().seq
+            val seen = mutableListOf<Long>()
+            val caughtUp = CompletableDeferred<Unit>()
+            val liveArrived = CompletableDeferred<Unit>()
+            val streaming =
+                async {
+                    runCatching {
+                        EventStreamer(log, bufferSize = 4, pageSize = 5).stream("ses_1", 0) { event ->
+                            seen += event.seq
+                            // Each replayed event takes long enough for the session to add two more.
+                            if (event.seq <= last) repeat(2) { log.append("ses_1", delta(it)) }
+                            // Every original event added two, so the replay ends at three times where the log started.
+                            if (event.seq == last * 3) caughtUp.complete(Unit)
+                            if (event.seq == last * 3 + 1) liveArrived.complete(Unit)
+                        }
+                    }.exceptionOrNull()
+                }
+            withTimeout(10_000) { caughtUp.await() }
+            delay(SUBSCRIBE_WAIT_MS)
+            log.append("ses_1", delta(99))
+            val outcome =
+                withTimeout(10_000) {
+                    select {
+                        liveArrived.onAwait { null }
+                        streaming.onAwait { it ?: IllegalStateException("The stream ended.") }
+                    }
+                }
+            streaming.cancel()
+
+            assertNull(outcome, "the stream was cut off: $outcome")
+            assertEquals(seen.sorted(), seen, "in order")
+            assertEquals(seen.toSet().size, seen.size, "each once")
+        }
 }

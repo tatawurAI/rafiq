@@ -36,8 +36,10 @@ internal object BridgeClients {
     private const val CALL_TIMEOUT_S = 20L
 
     // OkHttp fails a socket when a ping's pong has not come back by the next ping, so a link that died
-    // silently is noticed within one to two intervals. The bridge (Ktor) answers pings on its own.
-    private const val PING_INTERVAL_S = 5L
+    // silently is noticed within one to two intervals. The bridge (Ktor) answers pings on its own. Five
+    // seconds dropped working sockets on a mobile link whenever one answer was slow; losing the network
+    // itself is noticed at once by the network callback.
+    private const val PING_INTERVAL_S = 15L
 
     /**
      * For REST calls. [onDeviceRevoked] hears the token of any request the bridge answered with

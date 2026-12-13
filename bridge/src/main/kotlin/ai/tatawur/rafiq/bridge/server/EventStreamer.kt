@@ -8,11 +8,12 @@ import ai.tatawur.rafiq.protocol.Event
  * Feeds one client a session's events: first the stored events after a given `seq`, then live ones,
  * with no gap and no repeat where the two meet.
  *
- * The order that makes it work: subscribe first, so nothing appended from then on can be missed, then
- * read the log until it has nothing newer, then drain what was buffered meanwhile, skipping what the
- * replay already sent.
+ * The order that makes it work: read the log until it has nothing newer, then subscribe, so nothing appended
+ * from then on can be missed, then read the log again from where the first pass ended, then drain what was
+ * buffered meanwhile, skipping what the replays already sent. The long first pass holds no buffer, so a busy
+ * session cannot overflow it while a slow phone catches up.
  *
- * @param bufferSize how many live events may wait while the client is slow, replay included.
+ * @param bufferSize how many live events may wait while the client is slow, the short second pass included.
  *   Past that the stream fails with [SlowConsumerException] and the client reconnects and replays.
  */
 class EventStreamer(
@@ -31,17 +32,13 @@ class EventStreamer(
         afterSeq: Long,
         send: suspend (Event) -> Unit,
     ) {
+        // The long replay runs before the subscription, so events a busy session adds while a slow phone catches
+        // up wait in the log, not in the live buffer, and cannot overflow it. Only the short second pass, from
+        // where the first ended, overlaps the subscription.
+        var last = replay(sessionId, afterSeq, send)
         val subscription = log.subscribe(sessionId, bufferSize)
         try {
-            var last = afterSeq
-            while (true) {
-                val page = log.after(sessionId, last, pageSize)
-                if (page.isEmpty()) break
-                for (event in page) {
-                    send(event)
-                    last = event.seq
-                }
-            }
+            last = replay(sessionId, last, send)
             for (event in subscription.events) {
                 if (event.seq <= last) continue
                 send(event)
@@ -49,6 +46,23 @@ class EventStreamer(
             }
         } finally {
             subscription.close()
+        }
+    }
+
+    /** Sends every stored event after [afterSeq], page by page, and returns the last seq sent. */
+    private suspend fun replay(
+        sessionId: String,
+        afterSeq: Long,
+        send: suspend (Event) -> Unit,
+    ): Long {
+        var last = afterSeq
+        while (true) {
+            val page = log.after(sessionId, last, pageSize)
+            if (page.isEmpty()) return last
+            for (event in page) {
+                send(event)
+                last = event.seq
+            }
         }
     }
 

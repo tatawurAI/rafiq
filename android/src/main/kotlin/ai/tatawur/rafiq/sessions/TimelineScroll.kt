@@ -47,6 +47,8 @@ internal class TimelineScroll(
 
     fun jumpedAway() = apply(rule.jumpedAway())
 
+    fun resized(atBottom: Boolean) = apply(rule.resized(atBottom))
+
     fun scrolledToEnd() {
         pendingScrollToEnd = false
     }

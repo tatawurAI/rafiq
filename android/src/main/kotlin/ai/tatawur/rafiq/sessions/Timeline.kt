@@ -46,9 +46,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -61,6 +63,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
@@ -93,7 +97,7 @@ internal fun Timeline(
     val trailing = (if (progress != null) 1 else 0) + echoes.size
     val listState = scroll.listState(items.lastIndex + trailing)
     val lastIndex by rememberUpdatedState(items.lastIndex + trailing)
-    FollowWhileAtBottom(listState, scroll::userSettled)
+    val offBottom by trackBottom(listState, scroll)
     ReportPinnedCard(listState, items, state.pinned?.id, onPinnedCardOnScreen)
 
     // Runs each time Chat is shown again, for example after Terminal or another screen.
@@ -142,7 +146,7 @@ internal fun Timeline(
         val toBottom = Modifier.align(Alignment.BottomCenter)
         when {
             rule.newBelow -> NewMessagesPill(onClick = scroll::jumpedToLatest, modifier = toBottom)
-            !rule.following -> JumpToLatestButton(onClick = scroll::jumpedToLatest, modifier = toBottom)
+            rule.showsJump(atBottom = !offBottom) -> JumpToLatestButton(scroll::jumpedToLatest, toBottom)
         }
     }
 }
@@ -245,32 +249,6 @@ private fun NewMessagesPillPreview() {
 }
 
 /**
- * Decides whether the list follows new content. Only your own scrolling changes it: when a drag
- * and its fling settle, the list follows again if they ended at the bottom. Scrolls the screen
- * makes itself never turn following off.
- */
-@Composable
-private fun FollowWhileAtBottom(
-    listState: LazyListState,
-    onFollowChange: (Boolean) -> Unit,
-) {
-    var dragged by remember { mutableStateOf(false) }
-    LaunchedEffect(listState) {
-        listState.interactionSource.interactions
-            .filterIsInstance<DragInteraction.Start>()
-            .collect { dragged = true }
-    }
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.isScrollInProgress }
-            .filter { inProgress -> !inProgress && dragged }
-            .collect {
-                dragged = false
-                onFollowChange(!listState.canScrollForward)
-            }
-    }
-}
-
-/**
  * Tells [onChange] whether the tool card carrying approval [pinnedId] is mostly on screen: at
  * least half of it, or half the viewport for a card taller than that.
  */
@@ -302,12 +280,6 @@ private fun ReportPinnedCard(
         }.distinctUntilChanged()
             .collect { latestOnChange(it) }
     }
-}
-
-private suspend fun LazyListState.scrollToEnd(lastIndex: Int) {
-    if (lastIndex < 0) return
-    // An offset past the item's height clamps to the end, so a tall last message shows its bottom.
-    scrollToItem(lastIndex, Int.MAX_VALUE)
 }
 
 /**

@@ -172,14 +172,11 @@ internal fun approvalDescription(
         } else {
             summarise(tool, input)
         }
-    val lines = if (detail.lineCount > 1) " (${detail.lineCount} lines)" else ""
+    // A question's lines are its options, which the card shows as buttons.
+    val lines = if (detail.lineCount > 1 && tool != ASK_USER_QUESTION) " (${detail.lineCount} lines)" else ""
     val cut = if (detail.truncated) " (cut)" else ""
     return summary + lines + cut
 }
-
-/** The single question of an `AskUserQuestion` call, or null when it asks none or several. */
-internal fun singleQuestion(input: JsonObject): JsonObject? =
-    input.arr("questions")?.takeIf { it.size == 1 }?.firstOrNull() as? JsonObject
 
 private fun firstQuestion(input: JsonObject): JsonObject? = input.arr("questions")?.firstOrNull() as? JsonObject
 

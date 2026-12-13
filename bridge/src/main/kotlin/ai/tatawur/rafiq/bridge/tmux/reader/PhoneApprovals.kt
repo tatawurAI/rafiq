@@ -9,7 +9,12 @@ import ai.tatawur.rafiq.protocol.ApprovalOptionKind
 import ai.tatawur.rafiq.protocol.ApprovalOutcome
 import ai.tatawur.rafiq.protocol.EventPayload
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -24,11 +29,18 @@ internal class PendingPhoneApproval(
     val toolInput: JsonObject,
     val toolCallId: String,
     val rule: String?,
-    /** The question, for an `AskUserQuestion` request. Its options are the answer labels. */
+    /** The question this card asks, for an `AskUserQuestion` request. Its options are the answer labels. */
     val question: JsonObject?,
     val options: List<ApprovalOption>,
     val reply: CompletableDeferred<HookReply?>,
+    /** Which of the request's questions this card asks, counted from 0. A phone answers them one at a time. */
+    val part: Int = 0,
+    /** The answers given to the request's earlier questions, by question text. */
+    val answers: Map<String, String> = emptyMap(),
 ) {
+    /** When the phone's turn to answer ends. Every card of one request shares it. */
+    var expiresAtMs: Long = 0
+
     /** Registrations with the connection registry, closed when the approval settles. */
     val revocations = CopyOnWriteArrayList<AutoCloseable>()
 
@@ -61,6 +73,12 @@ internal class PhoneApprovals(
 ) {
     private val pending = ConcurrentHashMap<String, PendingPhoneApproval>()
 
+    /**
+     * Guards every removal from [pending], and the swap from one question of a request to the next, so whoever
+     * settles a request always finds the card that holds it.
+     */
+    private val lock = Mutex()
+
     fun owns(approvalId: String): Boolean = pending.containsKey(approvalId)
 
     fun hasPendingFor(paneId: String): Boolean = pending.values.any { it.paneId == paneId }
@@ -72,8 +90,9 @@ internal class PhoneApprovals(
         pending.size < maxTotal && pending.values.count { it.sessionId == sessionId } < maxPerSession
 
     /**
-     * Builds an approval for a request, or null when a phone cannot answer it: a question with several parts or
-     * several choices goes to the desk.
+     * Builds an approval for a request, or null when a phone cannot answer it: a question where you pick several
+     * options, or one with no options, goes to the desk. A request with several questions asks the first; the
+     * phone gets the next once you answer it.
      */
     fun build(
         sessionId: String,
@@ -83,7 +102,8 @@ internal class PhoneApprovals(
         toolCallId: String?,
     ): PendingPhoneApproval? {
         val id = "tap_" + UUID.randomUUID().toString().replace("-", "")
-        val question = if (toolName == ASK_USER_QUESTION) singleQuestion(toolInput) else null
+        val questions = if (toolName == ASK_USER_QUESTION) phoneQuestions(toolInput) ?: return null else null
+        val question = questions?.first()
         val rule = sessionRuleFor(toolName, toolInput)
         val options = if (toolName == ASK_USER_QUESTION) answerOptions(question) else toolOptions(toolName, rule)
         return options?.let {
@@ -148,7 +168,7 @@ internal class PhoneApprovals(
                     SessionException.Invalid("invalid_option", "That is not one of the approval's options.")
                 }
 
-                !settle(approvalId, ApprovalOutcome.SELECTED, optionId, replyFor(approval, optionId)) -> {
+                !answerWith(approval, optionId) -> {
                     SessionException.Conflict("approval_gone", "That approval is already resolved.")
                 }
 
@@ -158,6 +178,59 @@ internal class PhoneApprovals(
             }
         if (refusal != null) throw refusal
         return checkNotNull(approval).sessionId
+    }
+
+    /** Settles [approval] with your answer, or moves on to its request's next question. False if it settled. */
+    private suspend fun answerWith(
+        approval: PendingPhoneApproval,
+        optionId: String,
+    ): Boolean {
+        val next =
+            nextQuestion(approval, optionId)
+                ?: return settle(approval.id, ApprovalOutcome.SELECTED, optionId, replyFor(approval, optionId))
+        val swapped =
+            lock.withLock {
+                (pending.remove(approval.id) != null).also { if (it) pending[next.id] = next }
+            }
+        if (swapped) moveOn(approval, optionId, next)
+        return swapped
+    }
+
+    private suspend fun moveOn(
+        approval: PendingPhoneApproval,
+        optionId: String,
+        next: PendingPhoneApproval,
+    ) {
+        approval.revocations.forEach(AutoCloseable::close)
+        log.append(approval.sessionId, EventPayload.ApprovalResolved(approval.id, ApprovalOutcome.SELECTED, optionId))
+        log.append(next.sessionId, approvalRequest(next, next.expiresAtMs))
+        for (device in devices()) register(next, device)
+        onSettled(approval)
+    }
+
+    /** The card for the question after [approval]'s, once [optionId] answers it, or null when none is left. */
+    private fun nextQuestion(
+        approval: PendingPhoneApproval,
+        optionId: String,
+    ): PendingPhoneApproval? {
+        val questions = approval.question?.let { phoneQuestions(approval.toolInput) }
+        val question = questions?.getOrNull(approval.part + 1)
+        if (question == null || !optionId.startsWith(ANSWER)) return null
+        val id = "tap_" + UUID.randomUUID().toString().replace("-", "")
+        return PendingPhoneApproval(
+            id = id,
+            sessionId = approval.sessionId,
+            paneId = approval.paneId,
+            toolName = approval.toolName,
+            toolInput = approval.toolInput,
+            toolCallId = approval.toolCallId,
+            rule = null,
+            question = question,
+            options = checkNotNull(answerOptions(question)),
+            reply = approval.reply,
+            part = approval.part + 1,
+            answers = answersWith(approval, optionId),
+        ).also { it.expiresAtMs = approval.expiresAtMs }
     }
 
     /**
@@ -171,12 +244,38 @@ internal class PhoneApprovals(
         optionId: String? = null,
         reply: HookReply? = null,
     ): Boolean {
-        val approval = pending.remove(approvalId) ?: return false
+        val approval = lock.withLock { pending.remove(approvalId) } ?: return false
+        finish(approval, outcome, optionId, reply)
+        return true
+    }
+
+    /**
+     * Settles whichever card holds the request that waits on [reply]: the first question's card, or a later one.
+     *
+     * @return false when the request had already settled.
+     */
+    suspend fun settleRequest(
+        reply: CompletableDeferred<HookReply?>,
+        outcome: ApprovalOutcome,
+    ): Boolean {
+        val approval =
+            lock.withLock {
+                pending.values.firstOrNull { it.reply === reply }?.also { pending.remove(it.id) }
+            } ?: return false
+        finish(approval, outcome, null, null)
+        return true
+    }
+
+    private suspend fun finish(
+        approval: PendingPhoneApproval,
+        outcome: ApprovalOutcome,
+        optionId: String?,
+        reply: HookReply?,
+    ) {
         approval.reply.complete(reply)
         approval.revocations.forEach(AutoCloseable::close)
-        log.append(approval.sessionId, EventPayload.ApprovalResolved(approvalId, outcome, optionId))
+        log.append(approval.sessionId, EventPayload.ApprovalResolved(approval.id, outcome, optionId))
         onSettled(approval)
-        return true
     }
 
     /** The desk answered first: the tool ran or was refused. Matched by tool use id, or by name and input. */
@@ -218,11 +317,15 @@ internal fun approvalRequest(
     approval: PendingPhoneApproval,
     expiresAtMs: Long,
 ): EventPayload.ApprovalRequest {
-    val detail = approvalDetail(approval.toolName, approval.toolInput, approval.rule)
+    val asked = approval.question?.let { buildJsonObject { put("questions", JsonArray(listOf(it))) } }
+    val input = asked ?: approval.toolInput
+    val detail = approvalDetail(approval.toolName, input, approval.rule)
+    val count = phoneQuestions(approval.toolInput)?.size ?: 1
+    val part = if (asked != null && count > 1) "Question ${approval.part + 1} of $count: " else ""
     return EventPayload.ApprovalRequest(
         id = approval.id,
         toolCallId = approval.toolCallId,
-        description = approvalDescription(approval.toolName, approval.toolInput, detail),
+        description = part + approvalDescription(approval.toolName, input, detail),
         options = approval.options,
         expiresAtMs = expiresAtMs,
         detail = detail,
@@ -271,11 +374,31 @@ private fun replyFor(
         }
 
         optionId.startsWith(ANSWER) -> {
-            val label = approval.options.first { it.id == optionId }.label
-            HookReply(HookDecision.ANSWERS, answers = mapOf(approval.question?.str("question").orEmpty() to label))
+            HookReply(HookDecision.ANSWERS, answers = answersWith(approval, optionId))
         }
 
         else -> {
             HookReply(HookDecision.ALLOW)
         }
     }
+
+/** The answers so far once [optionId] answers [approval]'s question, by question text. */
+private fun answersWith(
+    approval: PendingPhoneApproval,
+    optionId: String,
+): Map<String, String> {
+    val label = approval.options.first { it.id == optionId }.label
+    return approval.answers + (approval.question?.str("question").orEmpty() to label)
+}
+
+/**
+ * The questions of an `AskUserQuestion` call when a phone can answer every one: each has its text and options,
+ * and none asks you to pick several. Null otherwise, and the desk asks them.
+ */
+internal fun phoneQuestions(input: JsonObject): List<JsonObject>? {
+    val questions = input.arr("questions")?.map { it as? JsonObject ?: return null }
+    val answerable =
+        questions?.all { q -> !q.str("question").isNullOrBlank() && answerOptions(q) != null } == true &&
+            questions.map { it.str("question") }.toSet().size == questions.size
+    return questions?.takeIf { answerable && it.isNotEmpty() }
+}

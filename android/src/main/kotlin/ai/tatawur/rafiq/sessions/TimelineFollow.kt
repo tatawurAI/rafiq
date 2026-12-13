@@ -11,11 +11,13 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Feeds the timeline's [scroll] rule from [listState]: your own scrolls, and size changes that are not yours.
@@ -124,6 +126,44 @@ private fun offBottom(listState: LazyListState): State<Boolean> =
     }
 
 private const val OFF_BOTTOM_MS = 400L
+
+/**
+ * Scrolls to the end, then keeps the list there for a moment while rows settle: an image that loads or a message
+ * that lays out late can grow a row above the last one and push the bottom down. Your own scroll ends it at once.
+ */
+internal suspend fun LazyListState.settleAtEnd(lastIndex: () -> Int) {
+    scrollToEnd(lastIndex())
+    withTimeoutOrNull(END_SETTLE_MS) {
+        var step = EndSettle.KEEP
+        while (step != EndSettle.DONE) {
+            withFrameNanos { }
+            step = EndSettle.next(userScrolling = isScrollInProgress, aboveBottom = canScrollForward)
+            if (step == EndSettle.SCROLL) scrollToEnd(lastIndex())
+        }
+    }
+}
+
+/** One frame of [settleAtEnd]: stop for your own scroll, scroll again if the bottom moved, or keep watching. */
+internal enum class EndSettle {
+    KEEP,
+    SCROLL,
+    DONE,
+    ;
+
+    companion object {
+        fun next(
+            userScrolling: Boolean,
+            aboveBottom: Boolean,
+        ): EndSettle =
+            when {
+                userScrolling -> DONE
+                aboveBottom -> SCROLL
+                else -> KEEP
+            }
+    }
+}
+
+private const val END_SETTLE_MS = 1_500L
 
 internal suspend fun LazyListState.scrollToEnd(lastIndex: Int) {
     if (lastIndex < 0) return

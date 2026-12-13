@@ -62,4 +62,38 @@ class ChatFollowTest {
         assertTrue(scrolledDown.following)
         assertFalse(scrolledDown.newBelow)
     }
+
+    // Seen on the phone: tapping the composer opened the keyboard, the list kept its top in place, and the latest
+    // messages slid under the composer with no button to get back.
+    @Test
+    fun a_list_that_follows_goes_back_to_the_bottom_when_the_keyboard_shrinks_it() {
+        assertTrue(ChatFollow().resized(atBottom = false).scrollToEnd)
+        assertFalse(ChatFollow().resized(atBottom = true).scrollToEnd)
+    }
+
+    @Test
+    fun a_resize_while_reading_higher_up_keeps_your_place() {
+        val step = readingUp.resized(atBottom = false)
+
+        assertFalse(step.scrollToEnd)
+        assertEquals(readingUp, step.next)
+    }
+
+    @Test
+    fun the_jump_button_shows_whenever_the_list_is_above_its_bottom_unless_the_pill_does() {
+        assertFalse(ChatFollow().showsJump(atBottom = true))
+        assertTrue(ChatFollow().showsJump(atBottom = false), "the list follows but ended up above its bottom")
+        assertTrue(readingUp.showsJump(atBottom = false))
+        assertFalse(readingUp.contentChanged("m2").next.showsJump(atBottom = false), "the pill shows instead")
+    }
+
+    @Test
+    fun opening_a_card_higher_up_does_not_move_the_bottom_but_the_keyboard_and_new_items_do() {
+        val atBottom = ListShape(viewportHeight = 1600, itemCount = 12, lastItemHeight = 300)
+
+        assertFalse(atBottom.copy(lastItemHeight = null).movesTheBottom(atBottom), "a card above was opened")
+        assertTrue(atBottom.copy(viewportHeight = 900).movesTheBottom(atBottom), "the keyboard opened")
+        assertTrue(atBottom.copy(itemCount = 13, lastItemHeight = null).movesTheBottom(atBottom), "a new item")
+        assertTrue(atBottom.copy(lastItemHeight = 420).movesTheBottom(atBottom), "the last message grew")
+    }
 }

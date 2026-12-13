@@ -4,13 +4,8 @@ import ai.tatawur.rafiq.R
 import ai.tatawur.rafiq.ui.components.horizontalFadingEdges
 import ai.tatawur.rafiq.ui.theme.RafiqTheme
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
-import androidx.compose.foundation.content.MediaType
-import androidx.compose.foundation.content.consume
-import androidx.compose.foundation.content.contentReceiver
-import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -128,7 +123,8 @@ data class ImageControl(
 )
 
 /**
- * Quick-reply chips over a text field, a mic and a send button.
+ * Quick-reply chips over a text field and one round button: the mic while the field is empty, send once there is
+ * something to send. The image button sits inside the field.
  *
  * You can type while the agent works, but send and the prompt chips wait for `canPrompt`. "Stop"
  * is the opposite: it is enabled only while there is a turn to stop.
@@ -163,10 +159,18 @@ fun Composer(
                 } else {
                     stringResource(R.string.composer_hint_busy)
                 }
-            if (images != null) AttachButton(images.onPick)
-            DraftField(state.draft, state.draftVersion, hint, onDraftChange, images?.onPasted, Modifier.weight(1f))
-            if (dictation != null) MicButton(dictation)
-            SendButton(state.canSend, onSend)
+            DraftField(
+                state.draft,
+                state.draftVersion,
+                hint,
+                onDraftChange,
+                images,
+                Modifier.weight(1f),
+            )
+            when (composerAction(state.draft, state.canSend, dictation?.listening)) {
+                ComposerAction.DICTATE -> MicButton(checkNotNull(dictation))
+                ComposerAction.SEND -> SendButton(state.canSend, onSend)
+            }
         }
     }
 }
@@ -206,16 +210,16 @@ private fun QuickReplyRow(
  * only when [draftVersion] changes. With [onImagePasted], an image pasted from the clipboard or sent by the keyboard
  * becomes the attachment, the first one when there are several, and any text in the same paste goes into the field.
  */
-@OptIn(ExperimentalFoundationApi::class) // contentReceiver is how a text field takes rich content.
 @Composable
 private fun DraftField(
     draft: String,
     draftVersion: Int,
     hint: String,
     onDraftChange: (String) -> Unit,
-    onImagePasted: ((uri: String) -> Unit)?,
+    images: ImageControl?,
     modifier: Modifier = Modifier,
 ) {
+    val onImagePasted = images?.onPasted
     val spacing = RafiqTheme.spacing
     val colors = RafiqTheme.colors
     val field = rememberTextFieldState(draft)
@@ -227,19 +231,7 @@ private fun DraftField(
     LaunchedEffect(field) {
         snapshotFlow { field.text.toString() }.collect { text -> if (text != latestDraft) latestOnChange(text) }
     }
-    val receiver =
-        onImagePasted?.let { pasted ->
-            Modifier.contentReceiver { content ->
-                if (!content.hasMediaType(MediaType.Image)) return@contentReceiver content
-                var first = true
-                content.consume { item ->
-                    val uri = item.uri ?: return@consume false
-                    if (first) pasted(uri.toString())
-                    first = false
-                    true
-                }
-            }
-        } ?: Modifier
+    val receiver = onImagePasted?.let { Modifier.imagePaste(it) } ?: Modifier
     BasicTextField(
         state = field,
         modifier = modifier.then(receiver).semantics { contentDescription = hint },
@@ -253,34 +245,41 @@ private fun DraftField(
                     Modifier
                         .heightIn(min = spacing.composerHeight)
                         .border(spacing.hairline, colors.borderStrong, RafiqTheme.shapes.composerField)
-                        .padding(horizontal = spacing.medium, vertical = spacing.smallMedium),
-                contentAlignment = Alignment.CenterStart,
+                        .padding(
+                            start = if (images != null) spacing.hairline else spacing.medium,
+                            end = spacing.medium,
+                        ),
+                contentAlignment = Alignment.BottomStart,
             ) {
-                if (field.text.isEmpty()) {
-                    Text(
-                        hint,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = colors.textMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                Row(verticalAlignment = Alignment.Bottom) {
+                    if (images != null) AttachButton(images.onPick)
+                    Box(
+                        modifier = Modifier.weight(1f).padding(vertical = spacing.smallMedium),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (field.text.isEmpty()) {
+                            Text(
+                                hint,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = colors.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        inner()
+                    }
                 }
-                inner()
             }
         },
     )
 }
 
-/** The photo picker button, a ring like the mic. */
+/** The photo picker button, a bare icon at the start of the field. */
 @Composable
 private fun AttachButton(onPick: () -> Unit) {
     val spacing = RafiqTheme.spacing
     val colors = RafiqTheme.colors
-    OutlinedIconButton(
-        onClick = onPick,
-        modifier = Modifier.size(spacing.composerHeight),
-        border = BorderStroke(spacing.hairline, colors.borderStrong),
-    ) {
+    IconButton(onClick = onPick, modifier = Modifier.size(spacing.composerHeight)) {
         Icon(
             painter = painterResource(R.drawable.ic_image),
             contentDescription = stringResource(R.string.composer_attach_image),
@@ -419,7 +418,7 @@ private fun SendButton(
     }
 }
 
-private const val MAX_LINES = 6
+private const val MAX_LINES = 5
 private const val DISABLED_ALPHA = 0.6f
 
 @Preview(name = "Composer, ready", widthDp = 360)

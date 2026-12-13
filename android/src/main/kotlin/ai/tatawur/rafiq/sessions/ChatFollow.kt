@@ -46,4 +46,17 @@ internal data class ChatFollow(
 
     /** The screen brought an older item into view, for example after "Jump to it". */
     fun jumpedAway(): Step = Step(copy(following = false), scrollToEnd = false)
+
+    /**
+     * The list changed size, or its last item did, without your own scroll: the keyboard opened, the fold moved
+     * or the last message grew. A list that follows goes back to the bottom, so your latest messages do not slide
+     * under the composer.
+     */
+    fun resized(atBottom: Boolean): Step = Step(this, scrollToEnd = following && !atBottom)
+
+    /**
+     * Whether the jump button shows: you are reading higher up, or the list sits above its bottom anyway. The new
+     * messages pill shows instead when there is something new below.
+     */
+    fun showsJump(atBottom: Boolean): Boolean = !newBelow && (!following || !atBottom)
 }

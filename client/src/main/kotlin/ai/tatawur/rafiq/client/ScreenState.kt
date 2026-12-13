@@ -4,11 +4,13 @@ import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.ApprovalDetail
 import ai.tatawur.rafiq.protocol.ApprovalOption
 import ai.tatawur.rafiq.protocol.ApprovalOptionKind
+import ai.tatawur.rafiq.protocol.ApprovalQuestion
 import ai.tatawur.rafiq.protocol.AuthKind
 import ai.tatawur.rafiq.protocol.AuthOutcome
 import ai.tatawur.rafiq.protocol.ContentBlock
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
+import ai.tatawur.rafiq.protocol.QUESTION_ANSWERS_OPTION
 import ai.tatawur.rafiq.protocol.Session
 import ai.tatawur.rafiq.protocol.ThreadKind
 import ai.tatawur.rafiq.protocol.ToolCallKind
@@ -37,6 +39,8 @@ data class SessionListItem(
  * @property options in display order: allow once, allow always, deny, then unknown kinds.
  * @property detail the full text being approved and the rule "allow for this session" adds, or null when
  *   the agent gave neither. The card then shows [description]. See [ApprovalText].
+ * @property questions the questions the agent asks, or null for a permission. A set is answered as a whole with
+ *   [ai.tatawur.rafiq.protocol.QUESTION_ANSWERS_OPTION]; one question with a single choice by its options.
  */
 data class ApprovalCard(
     val id: String,
@@ -47,7 +51,11 @@ data class ApprovalCard(
     val options: List<ApprovalOption>,
     val expiresAtMs: Long?,
     val detail: ApprovalDetail? = null,
+    val questions: List<ApprovalQuestion>? = null,
 ) {
+    /** True when the questions are answered as one set, on a screen that shows them, never by a single button. */
+    val answersAsSet: Boolean get() = questions != null && options.any { it.id == QUESTION_ANSWERS_OPTION }
+
     companion object {
         private val kindOrder =
             listOf(ApprovalOptionKind.ALLOW_ONCE, ApprovalOptionKind.ALLOW_ALWAYS, ApprovalOptionKind.DENY)

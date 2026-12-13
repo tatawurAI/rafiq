@@ -145,10 +145,16 @@ data class TerminalHistory(
 /** The most lines `GET /terminal/history` returns. */
 const val MAX_HISTORY_LINES = 5000
 
-/** Body of `POST /approvals/{id}`. */
+/**
+ * Body of `POST /approvals/{id}`.
+ *
+ * @property answers for a request with questions, each question's text mapped to your answer, sent with the
+ *   option [ai.tatawur.rafiq.protocol.QUESTION_ANSWERS_OPTION]. Null for any other option.
+ */
 @Serializable
 data class ApprovalAnswer(
     @SerialName("option_id") val optionId: String,
+    @SerialName("answers") val answers: Map<String, String>? = null,
 )
 
 /** Every error response has this shape. Branch on [ApiErrorDetail.code], not on the message. */

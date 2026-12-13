@@ -144,6 +144,7 @@ internal fun SessionBottomPane(
                                 approval = pinned,
                                 answering = pinned.id in state.answering,
                                 onAnswer = { optionId -> actions.onApprove(pinned.id, optionId) },
+                                onAnswerQuestions = { answers -> actions.onAnswerQuestions(pinned.id, answers) },
                                 onJump = pinned.threadId?.let { { actions.onJump(pinned) } },
                             )
                         }

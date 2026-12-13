@@ -98,6 +98,10 @@ sealed interface EventPayload {
      * @property expiresAtMs when the request lapses, in milliseconds since the Unix epoch, or null if it does not.
      * @property detail the full text you are approving and the rule "allow for this session" adds. Null from an
      *   agent that gives neither, in which case the app shows [description].
+     * @property questions set when the agent asks you questions rather than for a permission, so a screen never
+     *   answers them with one tap. When an option's id is [QUESTION_ANSWERS_OPTION], the app shows them as one set
+     *   you move through and sends every answer with it. Otherwise each option answers the one question. Null for
+     *   an ordinary approval.
      */
     @Serializable
     @SerialName("approval_request")
@@ -108,6 +112,7 @@ sealed interface EventPayload {
         @SerialName("options") val options: List<ApprovalOption>,
         @SerialName("expires_at_ms") val expiresAtMs: Long? = null,
         @SerialName("detail") val detail: ApprovalDetail? = null,
+        @SerialName("questions") val questions: List<ApprovalQuestion>? = null,
     ) : Known
 
     /**

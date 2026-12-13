@@ -7,14 +7,14 @@ import ai.tatawur.rafiq.bridge.sessions.SessionException
 import ai.tatawur.rafiq.protocol.ApprovalOption
 import ai.tatawur.rafiq.protocol.ApprovalOptionKind
 import ai.tatawur.rafiq.protocol.ApprovalOutcome
+import ai.tatawur.rafiq.protocol.ApprovalQuestion
 import ai.tatawur.rafiq.protocol.EventPayload
+import ai.tatawur.rafiq.protocol.QUESTION_ANSWERS_OPTION
+import ai.tatawur.rafiq.protocol.QuestionOption
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -29,14 +29,10 @@ internal class PendingPhoneApproval(
     val toolInput: JsonObject,
     val toolCallId: String,
     val rule: String?,
-    /** The question this card asks, for an `AskUserQuestion` request. Its options are the answer labels. */
-    val question: JsonObject?,
+    /** The questions of an `AskUserQuestion` request, all answered together. Null for any other tool. */
+    val questions: List<JsonObject>?,
     val options: List<ApprovalOption>,
     val reply: CompletableDeferred<HookReply?>,
-    /** Which of the request's questions this card asks, counted from 0. A phone answers them one at a time. */
-    val part: Int = 0,
-    /** The answers given to the request's earlier questions, by question text. */
-    val answers: Map<String, String> = emptyMap(),
 ) {
     /** When the phone's turn to answer ends. Every card of one request shares it. */
     var expiresAtMs: Long = 0
@@ -90,9 +86,9 @@ internal class PhoneApprovals(
         pending.size < maxTotal && pending.values.count { it.sessionId == sessionId } < maxPerSession
 
     /**
-     * Builds an approval for a request, or null when a phone cannot answer it: a question where you pick several
-     * options, or one with no options, goes to the desk. A request with several questions asks the first; the
-     * phone gets the next once you answer it.
+     * Builds an approval for a request, or null when a phone cannot answer it: a question with no options goes to
+     * the desk. One question with a single choice offers its labels as options. Any other set of questions offers
+     * one option that sends every answer together, as [ApprovalAnswer] answers.
      */
     fun build(
         sessionId: String,
@@ -103,10 +99,9 @@ internal class PhoneApprovals(
     ): PendingPhoneApproval? {
         val id = "tap_" + UUID.randomUUID().toString().replace("-", "")
         val questions = if (toolName == ASK_USER_QUESTION) phoneQuestions(toolInput) ?: return null else null
-        val question = questions?.first()
         val rule = sessionRuleFor(toolName, toolInput)
-        val options = if (toolName == ASK_USER_QUESTION) answerOptions(question) else toolOptions(toolName, rule)
-        return options?.let {
+        val options = if (questions != null) questionOptions(questions) else toolOptions(toolName, rule)
+        return options.let {
             PendingPhoneApproval(
                 id = id,
                 sessionId = sessionId,
@@ -115,7 +110,7 @@ internal class PhoneApprovals(
                 toolInput = toolInput,
                 toolCallId = toolCallId ?: "perm-$id",
                 rule = rule,
-                question = question,
+                questions = questions,
                 options = it,
                 reply = CompletableDeferred(),
             )
@@ -155,6 +150,7 @@ internal class PhoneApprovals(
     suspend fun answer(
         approvalId: String,
         optionId: String,
+        answers: Map<String, String>? = null,
     ): String {
         val approval = pending[approvalId]
         // The settle runs only once the answer is known to be valid, and it is what can still lose a race.
@@ -168,7 +164,11 @@ internal class PhoneApprovals(
                     SessionException.Invalid("invalid_option", "That is not one of the approval's options.")
                 }
 
-                !answerWith(approval, optionId) -> {
+                optionId == QUESTION_ANSWERS_OPTION && !fits(answers, approval.questions) -> {
+                    SessionException.Invalid("invalid_answers", "Answer every question with one of its options.")
+                }
+
+                !settle(approvalId, ApprovalOutcome.SELECTED, optionId, replyFor(approval, optionId, answers)) -> {
                     SessionException.Conflict("approval_gone", "That approval is already resolved.")
                 }
 
@@ -178,59 +178,6 @@ internal class PhoneApprovals(
             }
         if (refusal != null) throw refusal
         return checkNotNull(approval).sessionId
-    }
-
-    /** Settles [approval] with your answer, or moves on to its request's next question. False if it settled. */
-    private suspend fun answerWith(
-        approval: PendingPhoneApproval,
-        optionId: String,
-    ): Boolean {
-        val next =
-            nextQuestion(approval, optionId)
-                ?: return settle(approval.id, ApprovalOutcome.SELECTED, optionId, replyFor(approval, optionId))
-        val swapped =
-            lock.withLock {
-                (pending.remove(approval.id) != null).also { if (it) pending[next.id] = next }
-            }
-        if (swapped) moveOn(approval, optionId, next)
-        return swapped
-    }
-
-    private suspend fun moveOn(
-        approval: PendingPhoneApproval,
-        optionId: String,
-        next: PendingPhoneApproval,
-    ) {
-        approval.revocations.forEach(AutoCloseable::close)
-        log.append(approval.sessionId, EventPayload.ApprovalResolved(approval.id, ApprovalOutcome.SELECTED, optionId))
-        log.append(next.sessionId, approvalRequest(next, next.expiresAtMs))
-        for (device in devices()) register(next, device)
-        onSettled(approval)
-    }
-
-    /** The card for the question after [approval]'s, once [optionId] answers it, or null when none is left. */
-    private fun nextQuestion(
-        approval: PendingPhoneApproval,
-        optionId: String,
-    ): PendingPhoneApproval? {
-        val questions = approval.question?.let { phoneQuestions(approval.toolInput) }
-        val question = questions?.getOrNull(approval.part + 1)
-        if (question == null || !optionId.startsWith(ANSWER)) return null
-        val id = "tap_" + UUID.randomUUID().toString().replace("-", "")
-        return PendingPhoneApproval(
-            id = id,
-            sessionId = approval.sessionId,
-            paneId = approval.paneId,
-            toolName = approval.toolName,
-            toolInput = approval.toolInput,
-            toolCallId = approval.toolCallId,
-            rule = null,
-            question = question,
-            options = checkNotNull(answerOptions(question)),
-            reply = approval.reply,
-            part = approval.part + 1,
-            answers = answersWith(approval, optionId),
-        ).also { it.expiresAtMs = approval.expiresAtMs }
     }
 
     /**
@@ -317,18 +264,17 @@ internal fun approvalRequest(
     approval: PendingPhoneApproval,
     expiresAtMs: Long,
 ): EventPayload.ApprovalRequest {
-    val asked = approval.question?.let { buildJsonObject { put("questions", JsonArray(listOf(it))) } }
-    val input = asked ?: approval.toolInput
-    val detail = approvalDetail(approval.toolName, input, approval.rule)
-    val count = phoneQuestions(approval.toolInput)?.size ?: 1
-    val part = if (asked != null && count > 1) "Question ${approval.part + 1} of $count: " else ""
+    val detail = approvalDetail(approval.toolName, approval.toolInput, approval.rule)
+    val count = approval.questions?.size ?: 0
+    val lead = if (count > 1) "$count questions: " else ""
     return EventPayload.ApprovalRequest(
         id = approval.id,
         toolCallId = approval.toolCallId,
-        description = part + approvalDescription(approval.toolName, input, detail),
+        description = lead + approvalDescription(approval.toolName, approval.toolInput, detail),
         options = approval.options,
         expiresAtMs = expiresAtMs,
         detail = detail,
+        questions = approval.questions?.map(::wireQuestion),
     )
 }
 
@@ -343,25 +289,17 @@ private fun toolOptions(
     )
 
 /** One option per answer of a single question. Null for a question a phone cannot answer, which goes to the desk. */
-private fun answerOptions(question: JsonObject?): List<ApprovalOption>? {
-    val labels =
-        question
-            ?.takeIf { it.bool("multiSelect") != true }
-            ?.arr("options")
-            .orEmpty()
-            .mapNotNull { (it as? JsonObject)?.str("label") }
-    return labels.takeIf { it.isNotEmpty() }?.let { found ->
-        found.mapIndexed { index, label -> ApprovalOption("$ANSWER$index", ApprovalOptionKind.ALLOW_ONCE, label) } +
-            ApprovalOption(DENY, ApprovalOptionKind.DENY, "Skip the question")
-    }
-}
-
 private fun replyFor(
     approval: PendingPhoneApproval,
     optionId: String,
+    answers: Map<String, String>?,
 ): HookReply =
     when {
-        optionId == DENY && approval.question != null -> {
+        optionId == QUESTION_ANSWERS_OPTION -> {
+            HookReply(HookDecision.ANSWERS, answers = answers)
+        }
+
+        optionId == DENY && approval.questions != null -> {
             HookReply(HookDecision.DENY, message = "The question was skipped from the phone.")
         }
 
@@ -374,7 +312,13 @@ private fun replyFor(
         }
 
         optionId.startsWith(ANSWER) -> {
-            HookReply(HookDecision.ANSWERS, answers = answersWith(approval, optionId))
+            val label = approval.options.first { it.id == optionId }.label
+            val question =
+                approval.questions
+                    ?.single()
+                    ?.str("question")
+                    .orEmpty()
+            HookReply(HookDecision.ANSWERS, answers = mapOf(question to label))
         }
 
         else -> {
@@ -382,23 +326,69 @@ private fun replyFor(
         }
     }
 
-/** The answers so far once [optionId] answers [approval]'s question, by question text. */
-private fun answersWith(
-    approval: PendingPhoneApproval,
-    optionId: String,
-): Map<String, String> {
-    val label = approval.options.first { it.id == optionId }.label
-    return approval.answers + (approval.question?.str("question").orEmpty() to label)
-}
-
 /**
- * The questions of an `AskUserQuestion` call when a phone can answer every one: each has its text and options,
- * and none asks you to pick several. Null otherwise, and the desk asks them.
+ * The questions of an `AskUserQuestion` call when a phone can answer every one: each has its text and at least one
+ * option, and no two share a text. Null otherwise, and the desk asks them.
  */
 internal fun phoneQuestions(input: JsonObject): List<JsonObject>? {
     val questions = input.arr("questions")?.map { it as? JsonObject ?: return null }
     val answerable =
-        questions?.all { q -> !q.str("question").isNullOrBlank() && answerOptions(q) != null } == true &&
+        questions?.all { q -> !q.str("question").isNullOrBlank() && labelsOf(q).isNotEmpty() } == true &&
             questions.map { it.str("question") }.toSet().size == questions.size
     return questions?.takeIf { answerable && it.isNotEmpty() }
 }
+
+private fun labelsOf(question: JsonObject): List<String> =
+    question
+        .arr("options")
+        .orEmpty()
+        .mapNotNull { (it as? JsonObject)?.str("label") }
+        .filter(String::isNotBlank)
+
+private fun isMulti(question: JsonObject): Boolean = question.bool("multiSelect") == true
+
+/** One question with a single choice keeps its labels as buttons. Any other set is answered as a whole. */
+private fun questionOptions(questions: List<JsonObject>): List<ApprovalOption> {
+    val only = questions.singleOrNull()?.takeIf { !isMulti(it) }
+    val answers =
+        only?.let {
+            labelsOf(it).mapIndexed {
+                i,
+                label,
+                ->
+                ApprovalOption("$ANSWER$i", ApprovalOptionKind.ALLOW_ONCE, label)
+            }
+        }
+            ?: listOf(ApprovalOption(QUESTION_ANSWERS_OPTION, ApprovalOptionKind.ALLOW_ONCE, "Send answers"))
+    return answers + ApprovalOption(DENY, ApprovalOptionKind.DENY, "Skip the questions")
+}
+
+/**
+ * True when [answers] answers every one of [questions] and nothing else: a single-choice question with one of its
+ * labels, and a multiple-choice one with distinct labels of its own joined by ", ", as Claude Code sends them.
+ */
+private fun fits(
+    answers: Map<String, String>?,
+    questions: List<JsonObject>?,
+): Boolean {
+    if (answers == null || questions == null || answers.size != questions.size) return false
+    return questions.all { q ->
+        val labels = labelsOf(q)
+        val chosen = answers[q.str("question")]?.split(MULTI_JOIN) ?: emptyList()
+        chosen.isNotEmpty() && chosen.all { it in labels } && chosen.toSet().size == chosen.size &&
+            (isMulti(q) || chosen.size == 1)
+    }
+}
+
+private fun wireQuestion(question: JsonObject): ApprovalQuestion =
+    ApprovalQuestion(
+        question = question.str("question").orEmpty(),
+        header = question.str("header"),
+        options =
+            question.arr("options").orEmpty().mapNotNull { it as? JsonObject }.mapNotNull { option ->
+                option.str("label")?.takeIf(String::isNotBlank)?.let { QuestionOption(it, option.str("description")) }
+            },
+        multiSelect = isMulti(question),
+    )
+
+private const val MULTI_JOIN = ", "

@@ -94,6 +94,7 @@ import kotlinx.coroutines.launch
  * @param landAtLatest true once, after you unfolded the phone onto this session, until Chat has scrolled to the
  *   latest event and called [onLandedAtLatest]. When Terminal shows instead, it is dropped at once.
  */
+@Suppress("LongMethod") // One action for each thing the session screen can ask for, built in one place.
 @Composable
 fun SessionRoute(
     viewModel: SessionViewModel,
@@ -113,6 +114,7 @@ fun SessionRoute(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val dictation = rememberDictation(viewModel::appendDictation)
     val approve = rememberGatedApprove(approvals, viewModel::approve)
+    val answerQuestions = rememberGatedApprove(approvals, viewModel::answerQuestions)
     // Each time the screen shows, so a hook setup you just finished hides the offer.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.checkHooks() }
     val inTmux = state.inTmux
@@ -122,6 +124,7 @@ fun SessionRoute(
             onBack,
             onPairAgain,
             approve,
+            answerQuestions,
             inTmux,
             onOpenHooks,
             onOpenFiles,
@@ -137,6 +140,7 @@ fun SessionRoute(
                 onQuickReply = viewModel::quickReply,
                 onCancel = viewModel::cancel,
                 onApprove = approve,
+                onAnswerQuestions = answerQuestions,
                 onJump = viewModel::jumpTo,
                 onScrolledToKey = viewModel::scrolledToKey,
                 onDismissFeedback = viewModel::dismissFeedback,
@@ -331,6 +335,7 @@ private fun SingleColumnSession(
                         approval = pinned,
                         answering = pinned.id in state.answering,
                         onAnswer = { optionId -> actions.onApprove(pinned.id, optionId) },
+                        onAnswerQuestions = { answers -> actions.onAnswerQuestions(pinned.id, answers) },
                         onJump = pinned.threadId?.let { { actions.onJump(pinned) } },
                     )
                 }

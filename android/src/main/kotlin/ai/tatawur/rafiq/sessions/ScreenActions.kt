@@ -113,6 +113,7 @@ data class SessionActions(
     val onQuickReply: (QuickReply) -> Unit = {},
     val onCancel: (threadId: String) -> Unit = {},
     val onApprove: (approvalId: String, optionId: String) -> Unit = { _, _ -> },
+    val onAnswerQuestions: (approvalId: String, answers: Map<String, String>) -> Unit = { _, _ -> },
     val onJump: (ApprovalCard) -> Unit = {},
     val onScrolledToKey: () -> Unit = {},
     val onDismissFeedback: () -> Unit = {},

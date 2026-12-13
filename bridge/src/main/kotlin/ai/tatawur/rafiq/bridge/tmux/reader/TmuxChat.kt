@@ -28,10 +28,15 @@ interface TmuxChat {
     /** True when [approvalId] is a pending approval of a tmux session. */
     fun ownsApproval(approvalId: String): Boolean
 
-    /** Your answer to an approval for which [ownsApproval] is true. Returns the approval's session id. */
+    /**
+     * Your answer to an approval for which [ownsApproval] is true. Returns the approval's session id.
+     *
+     * @param answers each question's answer, for a request with questions answered as a set.
+     */
     suspend fun respondToApproval(
         approvalId: String,
         optionId: String,
+        answers: Map<String, String>?,
     ): String
 
     /** The agent's permission mode in the session, as last reported, or null when not known. */

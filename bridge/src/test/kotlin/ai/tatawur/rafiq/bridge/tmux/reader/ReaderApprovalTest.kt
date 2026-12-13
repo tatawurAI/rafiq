@@ -3,10 +3,12 @@ package ai.tatawur.rafiq.bridge.tmux.reader
 import ai.tatawur.rafiq.bridge.hook.HookDecision
 import ai.tatawur.rafiq.bridge.hook.HookReply
 import ai.tatawur.rafiq.bridge.server.InMemoryConnectionRegistry
+import ai.tatawur.rafiq.bridge.sessions.SessionException
 import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.ApprovalOptionKind
 import ai.tatawur.rafiq.protocol.ApprovalOutcome
 import ai.tatawur.rafiq.protocol.EventPayload
+import ai.tatawur.rafiq.protocol.QUESTION_ANSWERS_OPTION
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -20,6 +22,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -60,7 +63,7 @@ class ReaderApprovalTest {
             assertEquals("toolu_1", card.toolCallId, "the approval sits on the step's own card")
             assertTrue(log.events.indexOfFirst { it is EventPayload.ToolCall } < log.events.indexOf(card))
 
-            assertEquals(SESSION, reader.respondToApproval(card.id, "allow_session"))
+            assertEquals(SESSION, reader.respondToApproval(card.id, "allow_session", null))
             settle()
 
             assertEquals(HookReply(HookDecision.ALLOW_SESSION, rule = "Bash(npm test)"), reply.getCompleted())
@@ -199,7 +202,7 @@ class ReaderApprovalTest {
             val card = request()
             val blue = card.options.single { it.label == "Blue" }
 
-            reader.respondToApproval(card.id, blue.id)
+            reader.respondToApproval(card.id, blue.id, null)
             settle()
 
             assertEquals(
@@ -223,55 +226,81 @@ class ReaderApprovalTest {
     private fun mainStates() =
         log.all<EventPayload.StatusChanged>().filter { it.threadId == "main" }.map { it.state to it.detail }
 
-    // Seen on a phone: a request with two questions never reached Chat, so only the desk could answer it.
+    // Seen on a phone: a request with two questions never reached Chat, so only the desk could answer it. You want
+    // to move back and forth between them, so the phone gets the whole set and sends every answer at once.
     @Test
-    fun a_request_with_several_questions_asks_them_one_at_a_time_and_answers_them_together() =
+    fun a_set_of_questions_is_one_card_and_every_answer_goes_back_together() =
         runTest {
             val reader = reader(log)
             val input = questions(question("Which colour?", "Red", "Blue"), question("Which size?", "S", "L"))
             val reply = ask(reader, input, tool = ASK_USER_QUESTION)
-            val first = request()
-            assertEquals("Question 1 of 2: Which colour?", first.description)
-
-            reader.respondToApproval(first.id, first.options.single { it.label == "Blue" }.id)
-            settle()
-            val second = request()
-            assertFalse(reply.isCompleted, "the hook waits for every answer")
-            assertEquals("toolu_1", second.toolCallId, "the next question sits on the same step")
-            assertEquals("Question 2 of 2: Which size?", second.description)
-            assertEquals(first.expiresAtMs, second.expiresAtMs)
+            val card = request()
+            assertEquals("2 questions: Which colour?", card.description)
+            assertEquals(listOf("Which colour?", "Which size?"), card.questions!!.map { it.question })
+            assertEquals(
+                listOf("Red", "Blue"),
+                card.questions!!
+                    .first()
+                    .options
+                    .map { it.label },
+            )
+            assertEquals(listOf(QUESTION_ANSWERS_OPTION, "deny"), card.options.map { it.id })
             assertEquals(AgentState.WAITING_ON_YOU to "Waiting for your approval", mainStates().last())
 
-            reader.respondToApproval(second.id, second.options.single { it.label == "L" }.id)
+            val answers = mapOf("Which colour?" to "Blue", "Which size?" to "L")
+            reader.respondToApproval(card.id, QUESTION_ANSWERS_OPTION, answers)
             settle()
 
-            assertEquals(
-                HookReply(HookDecision.ANSWERS, answers = mapOf("Which colour?" to "Blue", "Which size?" to "L")),
-                reply.getCompleted(),
-            )
-            assertEquals(listOf(first.id, second.id), resolved().map { it.id })
+            assertEquals(HookReply(HookDecision.ANSWERS, answers = answers), reply.getCompleted())
+            assertEquals(listOf(card.id), resolved().map { it.id })
         }
 
     @Test
-    fun a_later_question_nobody_answers_goes_back_to_the_desk_at_the_deadline() =
+    fun answers_that_do_not_fit_the_questions_are_refused_and_the_card_stays() =
         runTest {
             val reader = reader(log)
             val input = questions(question("Which colour?", "Red", "Blue"), question("Which size?", "S", "L"))
             val reply = ask(reader, input, tool = ASK_USER_QUESTION)
-            reader.respondToApproval(request().id, request().options.first().id)
+            val card = request()
+
+            for (wrong in listOf(
+                null,
+                mapOf("Which colour?" to "Blue"),
+                mapOf("Which colour?" to "Green", "Which size?" to "L"),
+                mapOf("Which colour?" to "Red, Blue", "Which size?" to "L"),
+            )) {
+                assertFailsWith<SessionException.Invalid> {
+                    reader.respondToApproval(card.id, QUESTION_ANSWERS_OPTION, wrong)
+                }
+            }
+
+            assertFalse(reply.isCompleted)
+            assertTrue(resolved().isEmpty())
+        }
+
+    @Test
+    fun a_question_where_you_pick_several_options_is_answered_on_the_phone() =
+        runTest {
+            val reader = reader(log)
+            val input = questions(question("Which parts?", "A", "B", "C", multiSelect = true))
+            val reply = ask(reader, input, tool = ASK_USER_QUESTION)
+            val card = request()
+            assertTrue(card.questions!!.single().multiSelect)
+
+            reader.respondToApproval(card.id, QUESTION_ANSWERS_OPTION, mapOf("Which parts?" to "A, C"))
             settle()
 
-            settle(DEADLINE_MS)
-
-            assertNull(reply.getCompleted())
-            assertEquals(ApprovalOutcome.ASK_AT_DESK, resolved().last().outcome)
+            assertEquals(
+                HookReply(HookDecision.ANSWERS, answers = mapOf("Which parts?" to "A, C")),
+                reply.getCompleted(),
+            )
         }
 
     @Test
     fun a_question_only_the_desk_can_answer_still_shows_the_session_waiting_on_you() =
         runTest {
             val reader = reader(log)
-            val input = questions(question("Which parts?", "A", "B", multiSelect = true))
+            val input = questions(question("Anything else?"))
             val reply = ask(reader, input, tool = ASK_USER_QUESTION)
 
             assertNull(reply.getCompleted(), "the desk asks it")

@@ -244,10 +244,11 @@ class BridgeApi(
     suspend fun approve(
         approvalId: String,
         optionId: String,
+        answers: Map<String, String>? = null,
     ): CommandResult<Unit> =
         command(
             "/approvals/${segment(approvalId)}",
-            protocolJson.encodeToString(ApprovalAnswer.serializer(), ApprovalAnswer(optionId)),
+            protocolJson.encodeToString(ApprovalAnswer.serializer(), ApprovalAnswer(optionId, answers)),
         )
 
     /**

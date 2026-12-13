@@ -136,6 +136,17 @@
   <string name="tool_failed">Failed</string>
   <string name="tool_unknown">Unknown</string>
   <string name="tool_no_output">No output.</string>
+  <string name="question_step">Question %1$d of %2$d</string>
+  <string name="question_review">Review your answers</string>
+  <string name="question_back">Back</string>
+  <string name="question_next">Next</string>
+  <string name="question_send">Send answers (%1$d)</string>
+  <string name="question_multi_hint">Choose all that apply.</string>
+  <string name="question_not_answered">Not answered</string>
+  <string name="question_skip">Skip the questions</string>
+  <string name="question_dot">Question %1$d</string>
+  <string name="question_dot_answered">Question %1$d, answered</string>
+  <string name="question_change">Change</string>
   <plurals name="tool_steps">
     <item quantity="one">%1$d step</item>
     <item quantity="other">%1$d steps</item>

@@ -6,12 +6,15 @@ import ai.tatawur.rafiq.protocol.ApprovalDetail
 import ai.tatawur.rafiq.protocol.ApprovalOption
 import ai.tatawur.rafiq.protocol.ApprovalOptionKind
 import ai.tatawur.rafiq.protocol.ApprovalOutcome
+import ai.tatawur.rafiq.protocol.ApprovalQuestion
 import ai.tatawur.rafiq.protocol.AuthKind
 import ai.tatawur.rafiq.protocol.AuthOutcome
 import ai.tatawur.rafiq.protocol.ContentBlock
 import ai.tatawur.rafiq.protocol.Event
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
+import ai.tatawur.rafiq.protocol.QUESTION_ANSWERS_OPTION
+import ai.tatawur.rafiq.protocol.QuestionOption
 import ai.tatawur.rafiq.protocol.Session
 import ai.tatawur.rafiq.protocol.ThreadKind
 import ai.tatawur.rafiq.protocol.ToolCallKind
@@ -23,6 +26,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class SessionReducerTest {
     private val session = Session("ses_1", "fake", "/work/weather-app", "weather-app", AgentState.DONE, 1, 1)
@@ -97,6 +101,47 @@ class SessionReducerTest {
                     EventPayload.StatusChanged(threadId = "t_helper", state = AgentState.DONE),
             )
         assertEquals(AgentState.WAITING_ON_YOU, waiting.session?.status)
+    }
+
+    @Test
+    fun a_set_of_questions_reaches_the_card_whole_and_is_answered_as_a_set() {
+        val questions =
+            listOf(
+                ApprovalQuestion(
+                    "Which colour?",
+                    "Colour",
+                    listOf(QuestionOption("Red", "Warm"), QuestionOption("Blue")),
+                ),
+                ApprovalQuestion(
+                    "Which parts?",
+                    options = listOf(QuestionOption("A"), QuestionOption("B")),
+                    multiSelect = true,
+                ),
+            )
+        val asked =
+            opening +
+                EventPayload.ToolCall(
+                    "call_q",
+                    "main",
+                    ToolCallKind.OTHER,
+                    "AskUserQuestion",
+                    status = ToolCallStatus.PENDING,
+                ) +
+                EventPayload.ApprovalRequest(
+                    "appr_q",
+                    "call_q",
+                    "2 questions: Which colour?",
+                    listOf(
+                        ApprovalOption(QUESTION_ANSWERS_OPTION, ApprovalOptionKind.ALLOW_ONCE, "Send answers"),
+                        ApprovalOption("deny", ApprovalOptionKind.DENY, "Skip the questions"),
+                    ),
+                    questions = questions,
+                )
+
+        val card = fold(asked).openApprovals.single()
+
+        assertEquals(questions, card.questions)
+        assertTrue(card.answersAsSet)
     }
 
     @Test

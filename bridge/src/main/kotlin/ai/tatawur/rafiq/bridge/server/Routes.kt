@@ -185,7 +185,7 @@ internal fun Route.sessionRoutes(
     post("/approvals/{id}") {
         val answer = call.receive<ApprovalAnswer>()
         val approvalId = call.parameters.getOrFail("id")
-        val sessionId = sessions.respondToApproval(approvalId, answer.optionId)
+        val sessionId = sessions.respondToApproval(approvalId, answer.optionId, answer.answers)
         audit.approvalAnswer(deviceOf(call), sessionId, approvalId, answer.optionId)
         call.respond(HttpStatusCode.Accepted, Accepted())
     }

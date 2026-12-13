@@ -31,4 +31,5 @@ internal fun EventPayload.ApprovalRequest.toCard(
         options = ApprovalCard.ordered(options),
         expiresAtMs = expiresAtMs,
         detail = detail,
+        questions = questions,
     )

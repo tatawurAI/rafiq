@@ -96,6 +96,7 @@ private fun toolStatusLabel(status: ToolCallStatus): Int =
  *   already carries them. The same buttons never show twice on one screen.
  * @param onShowChange opens the change to the file an edit card names, or null to offer no link.
  * @param grouped draws the card as a bare row, for a step inside [StepsCard], which carries the border.
+ * @param onAnswerQuestions sends the answers to a set of questions the approval asks.
  */
 @Composable
 fun ToolCard(
@@ -108,6 +109,7 @@ fun ToolCard(
     answerBelow: Boolean = false,
     onShowChange: ((path: String) -> Unit)? = null,
     grouped: Boolean = false,
+    onAnswerQuestions: (answers: Map<String, String>) -> Unit = {},
 ) {
     val spacing = RafiqTheme.spacing
     val colors = RafiqTheme.colors
@@ -158,8 +160,9 @@ fun ToolCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.needsYou,
                     )
-                    ApprovalRequestText(approval)
-                    if (!answerBelow) ApprovalOptions(approval.options, answering, onAnswer)
+                    // A set of questions shows each question in turn, so the request line would repeat the first.
+                    if (answerBelow || !approval.answersAsSet) ApprovalRequestText(approval)
+                    if (!answerBelow) ApprovalAnswers(approval, answering, onAnswer, onAnswerQuestions)
                 }
             }
         }

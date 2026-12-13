@@ -137,6 +137,7 @@ fun PinnedApproval(
     onAnswer: (optionId: String) -> Unit,
     onJump: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    onAnswerQuestions: (answers: Map<String, String>) -> Unit = {},
 ) {
     val spacing = RafiqTheme.spacing
     var expanded by rememberSaveable(approval.id) { mutableStateOf(false) }
@@ -152,7 +153,7 @@ fun PinnedApproval(
                 verticalArrangement = Arrangement.spacedBy(spacing.small),
             ) {
                 ApprovalRequestText(approval)
-                ApprovalOptions(approval.options, answering, onAnswer)
+                ApprovalAnswers(approval, answering, onAnswer, onAnswerQuestions)
             }
         } else {
             val jumpLabel = stringResource(R.string.approval_jump)
@@ -202,6 +203,7 @@ fun PinnedApprovalFull(
     onAnswer: (optionId: String) -> Unit,
     onJump: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    onAnswerQuestions: (answers: Map<String, String>) -> Unit = {},
 ) {
     val spacing = RafiqTheme.spacing
     // A request a short card cannot show in full is answered only after you have seen all of it.
@@ -220,7 +222,7 @@ fun PinnedApprovalFull(
             when {
                 full -> {
                     ApprovalRequestText(approval)
-                    ApprovalOptions(approval.options, answering, onAnswer, twoColumns = true)
+                    ApprovalAnswers(approval, answering, onAnswer, onAnswerQuestions, twoColumns = true)
                 }
 
                 fullViewFirst -> {
@@ -243,7 +245,7 @@ fun PinnedApprovalFull(
                                 Modifier
                             },
                     )
-                    ApprovalOptions(approval.options, answering, onAnswer, twoColumns = true)
+                    ApprovalAnswers(approval, answering, onAnswer, onAnswerQuestions, twoColumns = true)
                 }
             }
         }

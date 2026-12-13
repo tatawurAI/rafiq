@@ -394,16 +394,19 @@ class SessionManager(
      *
      * @return the id of the session the approval belongs to, for the audit log.
      * @throws SessionException.NotFound when the bridge never saw a request with this id.
-     * @throws SessionException.Invalid when [optionId] is not one of the request's options.
+     * @param answers each question's answer, for a tmux request with questions answered as a set.
+     * @throws SessionException.Invalid when [optionId] is not one of the request's options, or [answers] do not
+     *   answer the request's questions.
      * @throws SessionException.Conflict when the request is already resolved, or the session is no
      *   longer running.
      */
     suspend fun respondToApproval(
         approvalId: String,
         optionId: String,
+        answers: Map<String, String>? = null,
     ): String {
         val chat = tmuxChat
-        if (chat != null && chat.ownsApproval(approvalId)) return chat.respondToApproval(approvalId, optionId)
+        if (chat != null && chat.ownsApproval(approvalId)) return chat.respondToApproval(approvalId, optionId, answers)
         val pending = pendingApproval(approvalId)
         if (optionId !in pending.optionIds) {
             throw SessionException.Invalid("invalid_option", "That is not one of the approval's options.")

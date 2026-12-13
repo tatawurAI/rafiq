@@ -99,11 +99,13 @@ internal class PushNotifier(
                 .setStyle(Notification.BigTextStyle().bigText(body))
                 .setCategory(Notification.CATEGORY_REMINDER)
         card.expiresAtMs?.let { at -> (at - nowMs()).takeIf { it > 0 }?.let(builder::setTimeoutAfter) }
-        card.options.firstOrNull { it.kind == ApprovalOptionKind.DENY }?.let { deny ->
+        // Questions are answered in the session, which tapping the notification opens.
+        val actions = if (card.questions != null) emptyList() else card.options
+        actions.firstOrNull { it.kind == ApprovalOptionKind.DENY }?.let { deny ->
             val intent = NotificationActionReceiver.deny(context, card.id, deny.id, session.id, tag)
             builder.addAction(action(R.string.push_action_deny, broadcast(tag, DENY, intent, mutable = false)).build())
         }
-        if (card.options.any { it.kind != ApprovalOptionKind.DENY }) {
+        if (actions.any { it.kind != ApprovalOptionKind.DENY }) {
             val open =
                 PendingIntent.getActivity(
                     context,

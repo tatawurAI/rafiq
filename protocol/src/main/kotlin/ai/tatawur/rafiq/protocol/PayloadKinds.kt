@@ -120,6 +120,28 @@ data class ApprovalDetail(
     @SerialName("session_rule") val sessionRule: String? = null,
 )
 
+/**
+ * One question of a set the agent asks you, for [EventPayload.ApprovalRequest.questions].
+ *
+ * @property question the text you answer. Answers are keyed by it, so it is unique within a set.
+ * @property header a short label for the question, such as "Size", or null.
+ * @property multiSelect true when you may pick several options. Their labels are sent joined by ", ".
+ */
+@Serializable
+data class ApprovalQuestion(
+    @SerialName("question") val question: String,
+    @SerialName("header") val header: String? = null,
+    @SerialName("options") val options: List<QuestionOption> = emptyList(),
+    @SerialName("multi_select") val multiSelect: Boolean = false,
+)
+
+/** One choice of an [ApprovalQuestion]: its [label] is the answer, and [description] says more about it. */
+@Serializable
+data class QuestionOption(
+    @SerialName("label") val label: String,
+    @SerialName("description") val description: String? = null,
+)
+
 /** What a turn is doing right now, for [EventPayload.TurnProgress]. */
 @Serializable
 enum class TurnPhase {
@@ -226,3 +248,6 @@ enum class FileChangeKind {
     @SerialName("unknown")
     UNKNOWN,
 }
+
+/** The id of the option that sends your answers to an approval with questions, with [ApprovalQuestion]. */
+const val QUESTION_ANSWERS_OPTION: String = "answers"

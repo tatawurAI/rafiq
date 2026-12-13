@@ -15,6 +15,7 @@ import ai.tatawur.rafiq.client.terminal.Scrollback
 import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
+import ai.tatawur.rafiq.protocol.QUESTION_ANSWERS_OPTION
 import ai.tatawur.rafiq.protocol.api.SendRefusal
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
 import androidx.lifecycle.ViewModel
@@ -326,11 +327,23 @@ class SessionViewModel(
     fun approve(
         approvalId: String,
         optionId: String,
+    ) = answer(approvalId, optionId, null)
+
+    /** Sends every answer to an approval's set of questions at once. It is held like any other answer. */
+    fun answerQuestions(
+        approvalId: String,
+        answers: Map<String, String>,
+    ) = answer(approvalId, QUESTION_ANSWERS_OPTION, answers)
+
+    private fun answer(
+        approvalId: String,
+        optionId: String,
+        answers: Map<String, String>?,
     ) {
         if (approvalId in local.value.answering) return
         local.update { it.copy(answering = it.answering + approvalId) }
         viewModelScope.launch {
-            val result = repository.approve(approvalId, optionId)
+            val result = repository.approve(approvalId, optionId, answers)
             local.update {
                 it.copy(
                     answering = if (result.canRetryAnswer()) it.answering - approvalId else it.answering,

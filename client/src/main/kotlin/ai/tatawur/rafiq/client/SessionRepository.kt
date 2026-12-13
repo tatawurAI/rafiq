@@ -120,10 +120,14 @@ interface SessionRepository {
     /**
      * Answers an approval with one of its option ids. The card stays until `approval_resolved`
      * arrives, so a lost answer is never shown as answered.
+     *
+     * @param answers each question's answer, sent with [ai.tatawur.rafiq.protocol.QUESTION_ANSWERS_OPTION] for
+     *   an approval with questions. Null otherwise.
      */
     suspend fun approve(
         approvalId: String,
         optionId: String,
+        answers: Map<String, String>? = null,
     ): CommandResult<Unit>
 
     /**

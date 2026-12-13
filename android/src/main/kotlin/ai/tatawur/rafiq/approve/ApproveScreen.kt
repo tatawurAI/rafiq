@@ -7,6 +7,7 @@ import ai.tatawur.rafiq.client.push.ApproveState
 import ai.tatawur.rafiq.protocol.ApprovalDetail
 import ai.tatawur.rafiq.protocol.ApprovalOption
 import ai.tatawur.rafiq.protocol.ApprovalOptionKind
+import ai.tatawur.rafiq.protocol.QUESTION_ANSWERS_OPTION
 import ai.tatawur.rafiq.sessions.ApprovalOptions
 import ai.tatawur.rafiq.ui.theme.RafiqTheme
 import ai.tatawur.rafiq.ui.theme.plexMono
@@ -144,7 +145,16 @@ private fun Request(
             )
         }
     }
-    ApprovalOptions(options = approval.options, answering = state.answering, onAnswer = onAnswer)
+    // A set of questions needs the session's card. Here it can only be skipped.
+    val options =
+        if (approval.answersAsSet) {
+            approval.options.filter {
+                it.id != QUESTION_ANSWERS_OPTION
+            }
+        } else {
+            approval.options
+        }
+    ApprovalOptions(options = options, answering = state.answering, onAnswer = onAnswer)
 }
 
 @Composable

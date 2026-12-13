@@ -143,7 +143,8 @@ class ClaudeReader(
     override suspend fun respondToApproval(
         approvalId: String,
         optionId: String,
-    ) = approvals.answer(approvalId, optionId)
+        answers: Map<String, String>?,
+    ) = approvals.answer(approvalId, optionId, answers)
 
     /**
      * A device was paired. Approvals already waiting register it too, so revoking it releases them. The device

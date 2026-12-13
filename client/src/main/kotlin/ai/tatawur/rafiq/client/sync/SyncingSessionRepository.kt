@@ -171,7 +171,8 @@ class SyncingSessionRepository(
     override suspend fun approve(
         approvalId: String,
         optionId: String,
-    ): CommandResult<Unit> = api.approve(approvalId, optionId).noting()
+        answers: Map<String, String>?,
+    ): CommandResult<Unit> = api.approve(approvalId, optionId, answers).noting()
 
     override suspend fun postAuthCallback(
         authId: String,

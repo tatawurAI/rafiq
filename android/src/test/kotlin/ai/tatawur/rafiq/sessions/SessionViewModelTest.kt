@@ -132,6 +132,7 @@ class SessionViewModelTest {
         override suspend fun approve(
             approvalId: String,
             optionId: String,
+            answers: Map<String, String>?,
         ): CommandResult<Unit> = approveResult
 
         override suspend fun hookSetup(sessionId: String): CommandResult<HookSetupPreview> = CommandResult.NotFound

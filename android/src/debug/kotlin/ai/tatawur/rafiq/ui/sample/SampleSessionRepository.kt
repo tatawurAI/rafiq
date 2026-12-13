@@ -220,6 +220,7 @@ class SampleSessionRepository(
     override suspend fun approve(
         approvalId: String,
         optionId: String,
+        answers: Map<String, String>?,
     ): CommandResult<Unit> {
         val card = states.value.values.firstNotNullOfOrNull { s -> s.openApprovals.firstOrNull { it.id == approvalId } }
         val option = card?.options?.firstOrNull { it.id == optionId }

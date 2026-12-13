@@ -46,8 +46,9 @@ class TmuxChatRoutingTest {
         override suspend fun respondToApproval(
             approvalId: String,
             optionId: String,
+            answers: Map<String, String>?,
         ): String {
-            answers += approvalId to optionId
+            this.answers += approvalId to optionId
             return ID
         }
 

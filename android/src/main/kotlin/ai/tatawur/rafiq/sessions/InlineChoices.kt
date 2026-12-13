@@ -22,11 +22,18 @@ data class InlineChoices(
         get() = approve != null || deny != null
 
     companion object {
-        /** Picks the row buttons for [card], taking the first option of each kind in the agent's order. */
+        /**
+         * Picks the row buttons for [card], taking the first option of each kind in the agent's order. Questions get
+         * none: they are answered in the session, where you see them.
+         */
         fun of(card: ApprovalCard): InlineChoices =
-            InlineChoices(
-                approve = card.options.firstOrNull { it.kind == ApprovalOptionKind.ALLOW_ONCE },
-                deny = card.options.firstOrNull { it.kind == ApprovalOptionKind.DENY },
-            )
+            if (card.questions != null) {
+                InlineChoices(approve = null, deny = null)
+            } else {
+                InlineChoices(
+                    approve = card.options.firstOrNull { it.kind == ApprovalOptionKind.ALLOW_ONCE },
+                    deny = card.options.firstOrNull { it.kind == ApprovalOptionKind.DENY },
+                )
+            }
     }
 }

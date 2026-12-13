@@ -218,6 +218,7 @@ class ProjectPickerModelTest {
         override suspend fun approve(
             approvalId: String,
             optionId: String,
+            answers: Map<String, String>?,
         ): CommandResult<Unit> = CommandResult.NotFound
     }
 }

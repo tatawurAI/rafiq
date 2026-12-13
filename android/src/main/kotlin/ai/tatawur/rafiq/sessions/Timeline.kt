@@ -169,6 +169,7 @@ private fun TimelineEntry(
                 onToggle = { expanded = !expanded },
                 answering = item.approval?.id in answering,
                 onAnswer = { optionId -> item.approval?.let { actions.onApprove(it.id, optionId) } },
+                onAnswerQuestions = { answers -> item.approval?.let { actions.onAnswerQuestions(it.id, answers) } },
                 answerBelow = answerBelow,
                 onShowChange = actions.onShowChange,
             )

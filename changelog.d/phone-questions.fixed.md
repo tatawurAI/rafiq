@@ -1,1 +1,0 @@
-Chat shows every question Claude asks you. A question with several parts is asked on your phone one part at a time. One your phone cannot answer, such as one where you pick several options, shows the session as waiting on you, with a note that the question is in Terminal.

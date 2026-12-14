@@ -3,9 +3,13 @@ package ai.tatawur.rafiq.ui.sample
 import ai.tatawur.rafiq.client.ApprovalCard
 import ai.tatawur.rafiq.client.CommandResult
 import ai.tatawur.rafiq.client.ConnectionState
+import ai.tatawur.rafiq.client.NoticeDetail
+import ai.tatawur.rafiq.client.NoticeKind
+import ai.tatawur.rafiq.client.PortOpen
 import ai.tatawur.rafiq.client.SessionListItem
 import ai.tatawur.rafiq.client.SessionRepository
 import ai.tatawur.rafiq.client.SessionScreenState
+import ai.tatawur.rafiq.client.SignInStart
 import ai.tatawur.rafiq.client.ThreadTab
 import ai.tatawur.rafiq.client.TimelineItem
 import ai.tatawur.rafiq.protocol.AgentState
@@ -19,7 +23,9 @@ import ai.tatawur.rafiq.protocol.ThreadKind
 import ai.tatawur.rafiq.protocol.ToolCallKind
 import ai.tatawur.rafiq.protocol.ToolCallStatus
 import ai.tatawur.rafiq.protocol.api.AuthCallbackResponse
+import ai.tatawur.rafiq.protocol.api.BusyPreview
 import ai.tatawur.rafiq.protocol.api.HookSetupPreview
+import ai.tatawur.rafiq.protocol.api.PortPreviewResponse
 import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
 import ai.tatawur.rafiq.protocol.api.ProjectFolderListing
 import ai.tatawur.rafiq.protocol.api.ProjectsOverview
@@ -260,13 +266,74 @@ class SampleSessionRepository(
         lines: Int,
     ): CommandResult<TerminalHistory> = CommandResult.NotFound
 
-    // The sample has no server behind it, so there is no sign-in to relay and no preview to open.
+    // The sample has no server behind it, so there is no sign-in to relay and no page behind a preview.
     override suspend fun postAuthCallback(
         authId: String,
         url: String,
     ): CommandResult<AuthCallbackResponse> = CommandResult.NotFound
 
     override suspend fun openPreview(previewId: String): CommandResult<PreviewOpenResponse> = CommandResult.NotFound
+
+    /**
+     * Port [SAMPLE_OPEN_PORT] opens: its preview card appears, as `preview_available` would add it. Port
+     * [SAMPLE_BUSY_PORT] finds every slot busy. Any other port is not the session's.
+     */
+    override suspend fun openPort(
+        sessionId: String,
+        port: Int,
+    ): CommandResult<PortOpen> =
+        when (port) {
+            SAMPLE_OPEN_PORT -> {
+                val preview =
+                    PortPreviewResponse(
+                        "pv-sample-$port",
+                        "https://preview.example.ts.net:8443",
+                        "node on port $port",
+                        port,
+                    )
+                addPreview(sessionId, preview)
+                CommandResult.Ok(PortOpen.Opened(preview))
+            }
+
+            SAMPLE_BUSY_PORT -> {
+                CommandResult.Ok(PortOpen.SlotsBusy(busyPreviews(nowMs())))
+            }
+
+            else -> {
+                CommandResult.NotFound
+            }
+        }
+
+    override suspend fun closePreview(previewId: String): CommandResult<Unit> = CommandResult.Ok(Unit)
+
+    override suspend fun startSignIn(
+        sessionId: String,
+        url: String,
+    ): CommandResult<SignInStart> = CommandResult.NotFound
+
+    private fun addPreview(
+        sessionId: String,
+        preview: PortPreviewResponse,
+    ) = updateState(sessionId) { state ->
+        val key = "preview:${preview.id}"
+        val threadId = state.mainThread?.id ?: return@updateState state
+        if (state.timelines.values
+                .flatten()
+                .any { it.key == key }
+        ) {
+            return@updateState state
+        }
+        val notice =
+            TimelineItem.Notice(
+                key,
+                seq(),
+                NoticeKind.PREVIEW,
+                preview.label,
+                preview.url,
+                NoticeDetail.Preview(preview.id, preview.label, preview.port),
+            )
+        state.copy(timelines = state.timelines + (threadId to state.timelines[threadId].orEmpty() + notice))
+    }
 
     private suspend fun resolve(
         card: ApprovalCard,
@@ -426,6 +493,30 @@ class SampleSessionRepository(
         const val SEND_DELAY_MS = 250L
         const val RESOLVE_DELAY_MS = 700L
         const val TOOL_RUN_MS = 1_800L
+        const val SAMPLE_OPEN_PORT = 5173
+        const val SAMPLE_BUSY_PORT = 8000
+        const val DOCS_PORT = 3000
+        const val API_PORT = 4000
+        const val BUSY_MINUTES_AGO_MS = 12 * 60_000L
+        const val RECENT_MINUTES_AGO_MS = 2 * 60_000L
+
+        fun busyPreviews(now: Long) =
+            listOf(
+                BusyPreview(
+                    "pv-sample-docs",
+                    SampleIds.DOCS,
+                    DOCS_PORT,
+                    "node on port $DOCS_PORT",
+                    now - BUSY_MINUTES_AGO_MS,
+                ),
+                BusyPreview(
+                    "pv-sample-api",
+                    SampleIds.API,
+                    API_PORT,
+                    "python3 on port $API_PORT",
+                    now - RECENT_MINUTES_AGO_MS,
+                ),
+            )
 
         fun threadKey(
             sessionId: String,

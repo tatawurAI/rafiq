@@ -208,6 +208,18 @@ class ProjectPickerModelTest {
             url: String,
         ): CommandResult<AuthCallbackResponse> = CommandResult.NotFound
 
+        override suspend fun openPort(
+            sessionId: String,
+            port: Int,
+        ): CommandResult<PortOpen> = CommandResult.NotFound
+
+        override suspend fun closePreview(previewId: String): CommandResult<Unit> = CommandResult.NotFound
+
+        override suspend fun startSignIn(
+            sessionId: String,
+            url: String,
+        ): CommandResult<SignInStart> = CommandResult.NotFound
+
         override suspend fun openPreview(previewId: String): CommandResult<PreviewOpenResponse> = CommandResult.NotFound
 
         override suspend fun cancel(

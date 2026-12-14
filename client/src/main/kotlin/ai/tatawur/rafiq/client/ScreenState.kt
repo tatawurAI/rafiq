@@ -10,6 +10,7 @@ import ai.tatawur.rafiq.protocol.AuthOutcome
 import ai.tatawur.rafiq.protocol.ContentBlock
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
+import ai.tatawur.rafiq.protocol.OpenPort
 import ai.tatawur.rafiq.protocol.QUESTION_ANSWERS_OPTION
 import ai.tatawur.rafiq.protocol.Session
 import ai.tatawur.rafiq.protocol.ThreadKind
@@ -94,6 +95,8 @@ data class ThreadTab(
  * @property deliveries the latest delivery state of each prompt you sent, keyed by its client id.
  * @property authOutcomes how each sign-in that went away ended, keyed by its auth id. Its card is gone by then,
  *   and an open sign-in browser reads the outcome here.
+ * @property openPorts the ports the session listens on now, from its latest `session_ports_changed`, in your
+ *   server's order. Empty until the first one arrives.
  */
 data class SessionScreenState(
     val sessionId: String,
@@ -105,6 +108,7 @@ data class SessionScreenState(
     val progress: Map<String, EventPayload.TurnProgress> = emptyMap(),
     val deliveries: Map<String, EventPayload.PromptDelivery> = emptyMap(),
     val authOutcomes: Map<String, AuthOutcome> = emptyMap(),
+    val openPorts: List<OpenPort> = emptyList(),
 ) {
     /** The main thread, once its `thread_updated` event has arrived. Prompts go to it. */
     val mainThread: ThreadTab?
@@ -175,6 +179,19 @@ sealed interface TimelineItem {
         val text: String,
         val url: String?,
         val detail: NoticeDetail? = null,
+    ) : TimelineItem
+
+    /**
+     * A port the session started listening on, with a way to open it. Added once each time the port appears in
+     * [SessionScreenState.openPorts] after being absent, so a port that closes and opens again gets a new card.
+     *
+     * @property label what is listening, as `<command name> on port <n>`. Untrusted text, shown as plain text.
+     */
+    data class PortOpened(
+        override val key: String,
+        override val seq: Long,
+        val port: Int,
+        val label: String,
     ) : TimelineItem
 }
 

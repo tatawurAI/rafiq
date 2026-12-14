@@ -2,11 +2,13 @@ package ai.tatawur.rafiq.client.sync
 
 import ai.tatawur.rafiq.client.CommandResult
 import ai.tatawur.rafiq.client.ConnectionState
+import ai.tatawur.rafiq.client.PortOpen
 import ai.tatawur.rafiq.client.Reduction
 import ai.tatawur.rafiq.client.SessionListItem
 import ai.tatawur.rafiq.client.SessionReducer
 import ai.tatawur.rafiq.client.SessionRepository
 import ai.tatawur.rafiq.client.SessionScreenState
+import ai.tatawur.rafiq.client.SignInStart
 import ai.tatawur.rafiq.client.toListItems
 import ai.tatawur.rafiq.protocol.Event
 import ai.tatawur.rafiq.protocol.Session
@@ -181,6 +183,18 @@ class SyncingSessionRepository(
 
     override suspend fun openPreview(previewId: String): CommandResult<PreviewOpenResponse> =
         api.openPreview(previewId).noting()
+
+    override suspend fun openPort(
+        sessionId: String,
+        port: Int,
+    ): CommandResult<PortOpen> = api.openPort(sessionId, port).noting()
+
+    override suspend fun closePreview(previewId: String): CommandResult<Unit> = api.closePreview(previewId).noting()
+
+    override suspend fun startSignIn(
+        sessionId: String,
+        url: String,
+    ): CommandResult<SignInStart> = api.startSignIn(sessionId, url).noting()
 
     override fun noteResult(result: CommandResult<*>) {
         result.noting()

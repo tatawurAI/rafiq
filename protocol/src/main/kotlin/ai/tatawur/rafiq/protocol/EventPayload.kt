@@ -213,6 +213,20 @@ sealed interface EventPayload {
     ) : Known
 
     /**
+     * The ports a process of the session listens on, which your phone can open as a preview. The bridge sends the
+     * whole list each time it changes, once a change has held for two polls, so a port that flickers sends nothing.
+     * Nothing takes a preview slot until you tap Open, which calls `POST /sessions/{id}/ports/{port}/preview`.
+     *
+     * The app keeps only the latest list of a session. A port in this list that was not in the one before it gets a
+     * card in the timeline. An empty list means the session listens on nothing now.
+     */
+    @Serializable
+    @SerialName("session_ports_changed")
+    data class SessionPortsChanged(
+        @SerialName("ports") val ports: List<OpenPort>,
+    ) : Known
+
+    /**
      * A file in the session's project changed.
      *
      * @property path relative to the session's project root.

@@ -20,7 +20,13 @@ data class PreviewOpenResponse(
     override fun toString(): String = "PreviewOpenResponse(url=<redacted>, expiresAtMs=$expiresAtMs)"
 }
 
-/** Error codes of `POST /previews/{id}/open`. Branch on these, not on messages. */
+/**
+ * Error codes of the preview routes: `POST /previews/{id}/open`, `POST /previews/{id}/close` and
+ * `POST /sessions/{id}/ports/{port}/preview`. Branch on these, not on messages.
+ *
+ * `POST /previews/{id}/close` answers 204, also for a preview that already ended, and 404 [UNKNOWN_PREVIEW] for an
+ * id your server never had.
+ */
 object PreviewErrorCodes {
     /** 404: there is no preview with this id. */
     const val UNKNOWN_PREVIEW = "unknown_preview"
@@ -30,4 +36,56 @@ object PreviewErrorCodes {
 
     /** 429: too many opens from this device. The `Retry-After` header says how many seconds to wait. */
     const val TOO_MANY_ATTEMPTS = AuthErrorCodes.TOO_MANY_ATTEMPTS
+
+    /** 404 on `POST /sessions/{id}/ports/{port}/preview`: no process of the session listens on that port now. */
+    const val PORT_NOT_ELIGIBLE = "port_not_eligible"
+
+    /** 409 on `POST /sessions/{id}/ports/{port}/preview`: every slot holds a preview. The body is [SlotsBusyError]. */
+    const val SLOTS_BUSY = "slots_busy"
 }
+
+/**
+ * 200 answer to `POST /sessions/{id}/ports/{port}/preview`: the preview that now holds a slot for the port. It has
+ * the fields of [ai.tatawur.rafiq.protocol.EventPayload.PreviewAvailable], which the bridge also appends. The app
+ * opens it like any preview, through `POST /previews/{id}/open`.
+ *
+ * @property url the preview's public origin on your server. It carries no ticket and is not opened directly.
+ * @property label what is listening, as `<command name> on port <n>`. Untrusted text, shown as plain text.
+ * @property port the port the dev server listens on, on your server.
+ */
+@Serializable
+data class PortPreviewResponse(
+    @SerialName("id") val id: String,
+    @SerialName("url") val url: String,
+    @SerialName("label") val label: String,
+    @SerialName("port") val port: Int,
+)
+
+/**
+ * A preview that holds a slot, in a [SlotsBusyError]. The app offers to close the one used least recently.
+ *
+ * @property label what is listening, as `<command name> on port <n>`. Untrusted text, shown as plain text.
+ * @property lastUsedAtMs when a request last went through the preview, or when it opened if none has, in
+ *   milliseconds since the Unix epoch.
+ */
+@Serializable
+data class BusyPreview(
+    @SerialName("id") val id: String,
+    @SerialName("session_id") val sessionId: String,
+    @SerialName("port") val port: Int,
+    @SerialName("label") val label: String,
+    @SerialName("last_used_at_ms") val lastUsedAtMs: Long,
+)
+
+/**
+ * 409 body of `POST /sessions/{id}/ports/{port}/preview` when every slot holds a preview. It is an [ApiError] with
+ * one more field, so a client that reads only [ApiError] still sees [PreviewErrorCodes.SLOTS_BUSY]. Your server
+ * never closes a preview to make room: the app asks you first, then calls `POST /previews/{id}/close`.
+ *
+ * @property previews every preview that holds a slot, in no particular order.
+ */
+@Serializable
+data class SlotsBusyError(
+    @SerialName("error") val error: ApiErrorDetail,
+    @SerialName("previews") val previews: List<BusyPreview>,
+)

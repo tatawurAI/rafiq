@@ -85,8 +85,15 @@ private fun SessionScreenState.apply(event: Event): SessionScreenState =
         is EventPayload.PromptDelivery -> copy(deliveries = deliveries + (payload.clientId to payload))
         is EventPayload.ChatIncomplete -> putChatIncomplete(payload, event.seq)
         is EventPayload.AuthResolved, is EventPayload.PreviewEnded -> settleNotice(payload)
-        else -> putNotice(noticeFor(payload, event.seq))
+        else -> applyOutsideChat(payload, event.seq)
     }
+
+/** An event about the session rather than its conversation: the open ports, or one that becomes a notice. */
+private fun SessionScreenState.applyOutsideChat(
+    payload: EventPayload,
+    seq: Long,
+): SessionScreenState =
+    if (payload is EventPayload.SessionPortsChanged) changePorts(payload, seq) else putNotice(noticeFor(payload, seq))
 
 /**
  * An event that ends what an earlier notice offered. A sign-in that is over leaves nothing to act on, so its card
@@ -123,6 +130,24 @@ private fun SessionScreenState.removeNotice(key: String): SessionScreenState =
         timelines =
             timelines.mapValues { (_, items) -> items.filterNot { it is TimelineItem.Notice && it.key == key } },
     )
+
+/**
+ * Keeps only the latest list of open ports, and adds a card on the main thread for each port the list before it did
+ * not hold. The first list of a session counts every port as new.
+ */
+private fun SessionScreenState.changePorts(
+    payload: EventPayload.SessionPortsChanged,
+    seq: Long,
+): SessionScreenState {
+    val known = openPorts.mapTo(mutableSetOf()) { it.port }
+    val cards =
+        payload.ports
+            .filter { it.port !in known }
+            .distinctBy { it.port }
+            .map { TimelineItem.PortOpened("port:$seq:${it.port}", seq, it.port, it.label) }
+    val next = copy(openPorts = payload.ports)
+    return if (cards.isEmpty()) next else next.updateTimeline(mainThread?.id ?: NO_THREAD) { it + cards }
+}
 
 /** A turn that ends, or one whose phase this build does not know, leaves no progress line. */
 private fun SessionScreenState.trackProgress(payload: EventPayload.TurnProgress): SessionScreenState =

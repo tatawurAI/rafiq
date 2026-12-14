@@ -4,6 +4,7 @@ import ai.tatawur.rafiq.client.ApprovalCard
 import ai.tatawur.rafiq.client.CommandResult
 import ai.tatawur.rafiq.client.ConnectionState
 import ai.tatawur.rafiq.client.EchoState
+import ai.tatawur.rafiq.client.PortOpen
 import ai.tatawur.rafiq.client.PromptEcho
 import ai.tatawur.rafiq.client.SentPrompt
 import ai.tatawur.rafiq.client.SessionRepository
@@ -46,6 +47,8 @@ import java.util.UUID
  *   clearing it, so the composer knows to show the new draft.
  * @property attachment the image you pasted or picked for the next prompt, or null. One per prompt for now.
  * @property preparingImage true while an image you just pasted or picked is being read and re-encoded.
+ * @property previewToOpen a preview the screen should open once in the preview browser, after you tapped Open on a
+ *   port, and then report with [SessionViewModel.previewOpened].
  */
 data class SessionUiState(
     val screen: SessionScreenState,
@@ -65,6 +68,7 @@ data class SessionUiState(
     val draftVersion: Int = 0,
     val attachment: PreparedImage? = null,
     val preparingImage: Boolean = false,
+    val previewToOpen: String? = null,
 ) {
     /** The selected thread's running turn, for the progress line, or null when none runs. */
     val progress: EventPayload.TurnProgress?
@@ -149,6 +153,7 @@ class SessionViewModel(
         val presumedLost: Set<String> = emptySet(),
         val attachment: PreparedImage? = null,
         val preparingImage: Boolean = false,
+        val previewToOpen: String? = null,
     )
 
     private val local = MutableStateFlow(Local())
@@ -178,6 +183,7 @@ class SessionViewModel(
                 offerHooks = local.hooksMissing && !local.hooksDismissed,
                 attachment = local.attachment,
                 preparingImage = local.preparingImage,
+                previewToOpen = local.previewToOpen,
             )
         }.stateIn(
             viewModelScope,
@@ -371,6 +377,30 @@ class SessionViewModel(
         local.update { it.copy(feedback = null) }
     }
 
+    /**
+     * Asks your server for a preview of [port] and, once it has one, has the screen open it in the preview browser.
+     * The browser opens only when the preview's `preview_available` event is in the session, because it reads the
+     * preview's address from there. When every slot is busy nothing opens.
+     */
+    fun openPort(port: Int) {
+        viewModelScope.launch {
+            val result = repository.openPort(sessionId, port)
+            val opened = (result as? CommandResult.Ok)?.value as? PortOpen.Opened
+            if (opened == null) {
+                local.update { it.copy(feedback = result.feedback()) }
+                return@launch
+            }
+            val previewId = opened.preview.id
+            repository.session(sessionId).first { it.hasOpenPreview(previewId) }
+            local.update { it.copy(previewToOpen = previewId) }
+        }
+    }
+
+    /** The screen opened [SessionUiState.previewToOpen]. */
+    fun previewOpened() {
+        local.update { it.copy(previewToOpen = null) }
+    }
+
     fun dismissRefusal() {
         local.update { it.copy(refusal = null) }
     }
@@ -443,6 +473,12 @@ class SessionViewModel(
     }
 
     private companion object {
+        /** Whether the preview's card is in the session and can still be opened. */
+        fun SessionScreenState.hasOpenPreview(previewId: String): Boolean =
+            timelines.values.any { items ->
+                items.any { it is TimelineItem.Notice && it.key == "preview:$previewId" && it.url != null }
+            }
+
         /** Your messages on the main thread, where your server writes the prompts you send. */
         fun SessionScreenState.userMessageKeys(): Set<String> =
             mainThread

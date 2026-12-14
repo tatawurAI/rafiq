@@ -330,6 +330,15 @@ class BridgeApiTest {
                 CommandResult.NotFound,
                 api(404, error(PreviewErrorCodes.PORT_NOT_ELIGIBLE)).openPort("ses_1", 5173),
             )
+            // Only port_not_eligible means the port is gone. A gone session, or a bridge without the route, says so.
+            assertEquals(
+                CommandResult.Failed("session_not_found", "Not now."),
+                api(404, error("session_not_found")).openPort("ses_1", 5173),
+            )
+            assertEquals(
+                CommandResult.Failed("http_404", "The bridge answered with HTTP 404."),
+                api(404, "").openPort("ses_1", 5173),
+            )
             assertEquals(
                 CommandResult.Failed("turn_in_progress_elsewhere", "Not now."),
                 api(409, error("turn_in_progress_elsewhere")).openPort("ses_1", 5173),

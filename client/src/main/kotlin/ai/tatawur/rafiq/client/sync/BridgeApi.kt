@@ -288,7 +288,9 @@ class BridgeApi(
     /**
      * `POST /sessions/{id}/ports/{port}/preview`: claims a preview slot for [port]. A 409
      * [PreviewErrorCodes.SLOTS_BUSY] is [PortOpen.SlotsBusy], with the previews that hold the slots. A port the session
-     * does not listen on, [PreviewErrorCodes.PORT_NOT_ELIGIBLE], comes back as [CommandResult.NotFound].
+     * does not listen on, a 404 [PreviewErrorCodes.PORT_NOT_ELIGIBLE], comes back as [CommandResult.NotFound]. Any
+     * other 404, such as a session your server no longer has or a bridge without this route, is
+     * [CommandResult.Failed] with its code, so it never reads as a port that went away.
      */
     suspend fun openPort(
         sessionId: String,
@@ -302,6 +304,10 @@ class BridgeApi(
 
                 response.status == CONFLICT && errorCode(response) == PreviewErrorCodes.SLOTS_BUSY -> {
                     decode(response.body, SlotsBusyError.serializer()).map { PortOpen.SlotsBusy(it.previews) }
+                }
+
+                response.status == NOT_FOUND && errorCode(response) != PreviewErrorCodes.PORT_NOT_ELIGIBLE -> {
+                    otherNotFound(response)
                 }
 
                 else -> {
@@ -451,6 +457,15 @@ class BridgeApi(
 
         /** The code of an error body, or null when the body is not one, such as Ktor's own 404 for no route. */
         private fun errorCode(response: HttpResponse): String? = errorOf(response)?.code?.takeIf { it != "not_found" }
+
+        /** A 404 that is not the one a route means by [CommandResult.NotFound], kept apart with its code. */
+        private fun otherNotFound(response: HttpResponse): CommandResult<Nothing> {
+            val error = errorOf(response)
+            return CommandResult.Failed(
+                error?.code ?: "http_${response.status}",
+                error?.message ?: "The bridge answered with HTTP ${response.status}.",
+            )
+        }
 
         private fun failure(response: HttpResponse): CommandResult<Nothing> {
             val error = errorOf(response)

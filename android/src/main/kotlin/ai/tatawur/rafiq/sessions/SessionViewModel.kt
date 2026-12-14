@@ -23,6 +23,7 @@ import ai.tatawur.rafiq.protocol.api.SendRefusal
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -405,26 +406,43 @@ class SessionViewModel(
         local.update { it.copy(feedback = null) }
     }
 
+    // True while a claim or a close is on its way to your server. Taps meanwhile are dropped, so a double tap
+    // claims once and opens the browser once. Read and written on the main thread only.
+    private var claiming = false
+
+    // The wait for an opened preview to reach the session. A new open cancels it, so an earlier preview never
+    // opens over what you tapped since. viewModelScope cancels it when the view model is cleared.
+    private var waiting: Job? = null
+
     /**
-     * Opens a preview of [port] in the preview browser. A port that has a preview already opens that one, with no
-     * new claim on a slot. Otherwise your server is asked for one. When every slot is in use, the screen asks
-     * whether to close the preview used least recently, and nothing closes until you say yes.
+     * Opens a preview of [port] in the preview browser. A port whose preview is still open opens that one, with no
+     * new claim on a slot. Otherwise, including when that preview has ended, your server is asked for one. When
+     * every slot is in use, the screen asks whether to close the preview used least recently, and nothing closes
+     * until you say yes. A tap while an earlier one is on its way to your server does nothing.
      */
     fun openPort(port: Int) {
+        if (claiming) return
+        waiting?.cancel()
+        val screen = state.value.screen
         val previewId =
-            state.value.screen.openPorts
+            screen.openPorts
                 .firstOrNull { it.port == port }
                 ?.previewId
-        viewModelScope.launch {
-            if (previewId != null) showWhenReady(previewId) else claim(port, afterClosing = false)
+                ?.takeIf { screen.hasOpenPreview(it) }
+        if (previewId != null) {
+            local.update { it.copy(previewToOpen = previewId) }
+        } else {
+            whileClaiming { claim(port, afterClosing = false) }
         }
     }
 
     /** You said yes on [SessionUiState.closePrompt]: its preview closes, then the port is asked for once more. */
     fun closeAndOpen() {
-        val prompt = local.value.closePrompt ?: return
+        val prompt = local.value.closePrompt
+        if (prompt == null || claiming) return
         local.update { it.copy(closePrompt = null) }
-        viewModelScope.launch {
+        waiting?.cancel()
+        whileClaiming {
             val closed = repository.closePreview(prompt.preview.id)
             // Unknown to your server means it ended already, so its slot is free all the same.
             if (closed is CommandResult.Ok || closed == CommandResult.NotFound) {
@@ -440,6 +458,18 @@ class SessionViewModel(
         local.update { it.copy(closePrompt = null) }
     }
 
+    /** Runs [work], a claim or a close then a claim, with further taps dropped until it is done. */
+    private fun whileClaiming(work: suspend () -> Unit) {
+        claiming = true
+        viewModelScope.launch {
+            try {
+                work()
+            } finally {
+                claiming = false
+            }
+        }
+    }
+
     /**
      * Asks your server for a preview of [port]. Busy slots prompt to close one, but only the first time: after a
      * close you agreed to, busy again just says so, so the screen never asks twice in a row.
@@ -451,7 +481,7 @@ class SessionViewModel(
         val result = repository.openPort(sessionId, port)
         when (val answer = (result as? CommandResult.Ok)?.value) {
             is PortOpen.Opened -> {
-                showWhenReady(answer.preview.id)
+                waiting = viewModelScope.launch { showWhenReady(answer.preview.id) }
             }
 
             is PortOpen.SlotsBusy -> {

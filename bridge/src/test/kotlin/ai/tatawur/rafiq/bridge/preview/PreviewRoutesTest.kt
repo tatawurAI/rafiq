@@ -1,6 +1,9 @@
 package ai.tatawur.rafiq.bridge.preview
 
+import ai.tatawur.rafiq.bridge.BridgeFixture
 import ai.tatawur.rafiq.bridge.TEST_SESSION
+import ai.tatawur.rafiq.bridge.TEST_TOKEN
+import ai.tatawur.rafiq.bridge.bridgeModule
 import ai.tatawur.rafiq.bridge.seed
 import ai.tatawur.rafiq.bridge.server.BridgeSecurity
 import ai.tatawur.rafiq.bridge.server.DevicePrincipalKey
@@ -9,6 +12,7 @@ import ai.tatawur.rafiq.bridge.server.PerDeviceRateLimit
 import ai.tatawur.rafiq.bridge.server.installErrorShape
 import ai.tatawur.rafiq.bridge.server.installSecurity
 import ai.tatawur.rafiq.bridge.store.EventLog
+import ai.tatawur.rafiq.bridge.testSecurity
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.OpenPort
 import ai.tatawur.rafiq.protocol.api.ApiError
@@ -33,6 +37,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -41,6 +47,9 @@ import kotlin.test.assertTrue
 
 @Timeout(60)
 class PreviewRoutesTest {
+    @TempDir
+    lateinit var dir: Path
+
     private val rig = PreviewRig()
     private val audit = CopyOnWriteArrayList<String>()
 
@@ -325,6 +334,40 @@ class PreviewRoutesTest {
             rig.nowMs += 60_000
             assertEquals(HttpStatusCode.OK, openPort(rig.dev.port).status)
         }
+
+    @Test
+    fun through_the_bridges_own_module_each_404_keeps_its_code() {
+        // The real module shapes errors, and it replaced a plain 404 body once. The app branches on these codes.
+        BridgeFixture(dir.resolve("data")).use { fixture ->
+            testApplication {
+                application {
+                    bridgeModule(
+                        "test",
+                        fixture.log,
+                        fixture.sessions,
+                        testSecurity(),
+                        previews = rig.previews,
+                        deviceOf = { rig.deviceId },
+                    )
+                }
+
+                suspend fun post(path: String) =
+                    client.post(path) {
+                        header(HttpHeaders.Host, "127.0.0.1")
+                        header(HttpHeaders.Authorization, "Bearer $TEST_TOKEN")
+                    }
+                rig.ports.listen("ses_b", rig.dev.port)
+                val notEligible = post("/sessions/ses_a/ports/${rig.dev.port}/preview")
+                assertEquals(HttpStatusCode.NotFound, notEligible.status)
+                assertEquals("port_not_eligible", notEligible.code())
+                for (path in listOf("/previews/pv_nothing/open", "/previews/pv_nothing/close")) {
+                    val unknown = post(path)
+                    assertEquals(HttpStatusCode.NotFound, unknown.status, path)
+                    assertEquals("unknown_preview", unknown.code(), path)
+                }
+            }
+        }
+    }
 
     private companion object {
         const val BRIDGE_PORT = 8740

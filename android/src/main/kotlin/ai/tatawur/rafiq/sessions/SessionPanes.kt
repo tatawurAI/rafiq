@@ -138,26 +138,36 @@ internal fun SessionBottomPane(
             ) {
                 FeedbackBar(state.feedback, actions.onDismissFeedback)
                 if (!imeVisible) {
-                    Column(
-                        modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(spacing.small),
-                    ) {
-                        val pinned = state.pinned
-                        if (pinned != null) {
-                            PinnedApprovalFull(
-                                approval = pinned,
-                                answering = pinned.id in state.answering,
-                                onAnswer = { optionId -> actions.onApprove(pinned.id, optionId) },
-                                onAnswerQuestions = { answers -> actions.onAnswerQuestions(pinned.id, answers) },
-                                onJump = pinned.threadId?.let { { actions.onJump(pinned) } },
-                            )
-                        }
-                        OpenPortsList(state.screen.openPorts, actions.onOpenPort)
-                    }
+                    PaneControls(state, actions, Modifier.weight(1f))
                 }
                 SessionComposer(state, actions, dictation, showQuickReplies = rows.quickReplies)
             }
         }
+    }
+}
+
+/** The pinned approval at full size, then the session's open ports, scrolling if they run long. */
+@Composable
+private fun PaneControls(
+    state: SessionUiState,
+    actions: SessionActions,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(RafiqTheme.spacing.small),
+    ) {
+        val pinned = state.pinned
+        if (pinned != null) {
+            PinnedApprovalFull(
+                approval = pinned,
+                answering = pinned.id in state.answering,
+                onAnswer = { optionId -> actions.onApprove(pinned.id, optionId) },
+                onAnswerQuestions = { answers -> actions.onAnswerQuestions(pinned.id, answers) },
+                onJump = pinned.threadId?.let { { actions.onJump(pinned) } },
+            )
+        }
+        OpenPortsList(state.screen.openPorts, actions.onOpenPort)
     }
 }
 

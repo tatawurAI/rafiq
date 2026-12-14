@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed, 2026-12-12. Builds on [ADR 0015](0015-sign-in-relay-and-live-previews.md) and [ADR 0016](0016-a-wildcard-for-tmux-sessions.md). It amends three parts of ADR 0015: previews take a slot when you open them, not when a port appears; the redirect relay is offered for tmux sessions; and a sign-in can start from a link you tap. Every rule of ADR 0015 that is not named here stays as written.
+Accepted, 2026-12-13. Proposed 2026-12-12. Builds on [ADR 0015](0015-sign-in-relay-and-live-previews.md) and [ADR 0016](0016-a-wildcard-for-tmux-sessions.md). It amends three parts of ADR 0015: previews take a slot when you open them, not when a port appears; the redirect relay is offered for tmux sessions; and a sign-in can start from a link you tap. Every rule of ADR 0015 that is not named here stays as written.
 
 ## Context
 
@@ -39,15 +39,17 @@ The bridge keeps detecting eligible ports per session exactly as ADR 0015 says, 
 - The app shows the list in the session view, and a compact card in the timeline when a new port appears ("node on port 5173 is open"). Neither takes a slot.
 - Tapping "Open" asks the bridge for a preview of that port. The bridge checks the port is still eligible for that session, claims a free slot, and answers with the preview, after which `/previews/{id}/open` works as today.
 - When no slot is free, the bridge answers with the previews that hold them. The app offers to close the one used least recently, and opens the new one only if you agree. It never closes a preview without asking.
-- A preview ends as before: its port goes away, its session ends, the bridge stops, or you close it. Closing the preview browser does not end it right away. It ends after 15 minutes with no request through it, which frees the slot.
+- A preview ends as before: its port goes away, its session ends, the bridge stops, or you close it. Closing the preview browser does not end it right away. It ends after 15 minutes with no request through it, which frees the slot. "Used least recently" means the same thing: the preview whose last request through it is oldest.
 
-An ACP session keeps its current behaviour by default: a single dev server is the common case there, and it is offered at once. A setting can turn on-demand on for ACP sessions too. For tmux sessions, on-demand is the only mode.
+On-demand is the only mode, for ACP and tmux sessions alike. An ACP session's ports take slots that a tmux session may need, and one behaviour needs no setting. The new-port card keeps it to one tap.
+
+Only a session's own processes count, as in ADR 0015. A web page served by a process outside the session's tree is not offered. That includes a container started from the session, which the container runtime serves, and a process that detaches itself from the session.
 
 ### 2. Links in Terminal and Chat can be tapped
 
 The app finds URLs in what it already shows: the Terminal screen and history, and Chat text. Nothing new is read from your server for this. A tapped link is handled by kind:
 
-- `https` to a public host: the sign-in browser of ADR 0015, with `SignInNavigationPolicy` unchanged. If the URL is a sign-in whose `redirect_uri` points at `localhost`, see part 3.
+- `https` to a public host: your phone's own browser. Nothing is relayed, so the page gets no more than any link you open on your phone. If the URL is a sign-in whose `redirect_uri` points at `localhost`, see part 3. A device-code URL opens the device-code card (part 3).
 - `http://localhost:PORT`, `http://127.0.0.1:PORT` or `http://[::1]:PORT`: the bridge is asked for a preview of that port for this session (part 1). If the port is not eligible for the session, the app says so and opens nothing.
 - Anything else (other schemes, private hosts, `*.ts.net`, IP literals other than loopback): not opened. The app may offer to copy it.
 
@@ -71,12 +73,11 @@ The bridge never reads pane text for this. Device-code detection in tmux keeps i
 - `POST /sessions/{id}/ports/{port}/preview`: claims a slot for an eligible port. Answers the preview, or 409 with the previews that hold the slots.
 - `POST /previews/{id}/close`: ends a preview now.
 - `POST /sessions/{id}/sign-in` with `{"url": ...}`: `AuthFlows.openRedirect` for that session. Rate limited with the callback route.
-- `RAFIQ_PREVIEW_ON_DEMAND`: `1` also makes ACP sessions on-demand. Tmux sessions are always on-demand.
-- `rafiq-bridge setup` proposes four slots, not two, when four ports are free.
+- `rafiq-bridge setup` proposes four slots, not two, when four ports are free. An existing install keeps its slots until you rerun setup. The upgrade notes say so. Nothing migrates on its own.
 
 ### `:client`
 
-- One pure function classifies a tapped URL into public page, sign-in with a loopback redirect, loopback port, or refused. It reuses `SignInNavigationPolicy`'s host rules and is unit tested over sample URLs.
+- One pure function classifies a tapped URL into public page, sign-in with a loopback redirect, loopback port, or refused. It reuses `SignInNavigationPolicy`'s host rules and is unit tested over sample URLs. Every place the app opens a link from session content goes through it.
 
 ### `:android`
 
@@ -105,5 +106,7 @@ The bridge never reads pane text for this. Device-code detection in tmux keeps i
 
 - With the `*` wildcard, previews stop competing: nothing takes a slot until you ask for it.
 - Sign-ins that need a browser work from any tmux session, including plain shells, with no agent and no hooks.
+- ACP sessions lose the preview that opened by itself. You tap Open on the card instead.
+- A web page served from a container or a detached process is not offered. Run it in the session's shell to open it.
 - Links in Terminal become useful on a phone, where selecting text to copy it is slow.
 - The bridge gains three routes and one event, and the app a ports list, link handling and one prompt.

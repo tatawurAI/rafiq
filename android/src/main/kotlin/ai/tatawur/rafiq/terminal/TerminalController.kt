@@ -10,8 +10,9 @@ import ai.tatawur.rafiq.client.terminal.TerminalEvent
 import ai.tatawur.rafiq.client.terminal.TerminalLink
 import ai.tatawur.rafiq.client.terminal.TerminalPort
 import ai.tatawur.rafiq.client.terminal.TerminalStatus
-import ai.tatawur.rafiq.client.terminal.httpsLinkTarget
 import ai.tatawur.rafiq.client.terminal.preparePaste
+import ai.tatawur.rafiq.client.web.LinkTarget
+import ai.tatawur.rafiq.client.web.classifyLink
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
@@ -197,7 +198,7 @@ class TerminalController(
 
     /** A tap on a link in the pane. Only an `https` target is offered for confirmation. */
     fun onLinkTapped(url: String) {
-        currentLink.value = httpsLinkTarget(url)
+        currentLink.value = (classifyLink(url, bridgeHost = null) as? LinkTarget.PublicPage)?.url
     }
 
     /** Clears the pending link, whether you opened it or not. */

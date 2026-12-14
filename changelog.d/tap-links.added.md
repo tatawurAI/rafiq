@@ -1,0 +1,1 @@
+Links in Terminal and Chat can be tapped: a public page opens in your phone's browser, a `localhost` link opens a preview of that port, a sign-in that returns to `localhost` finishes on your phone, and any other link is refused with the reason and offered to copy. Long-press a link to copy it.

@@ -4,6 +4,7 @@ import ai.tatawur.rafiq.bridge.agent.AgentAdapter
 import ai.tatawur.rafiq.bridge.agent.acp.AcpAgentAdapter
 import ai.tatawur.rafiq.bridge.auth.AuthCallbacks
 import ai.tatawur.rafiq.bridge.auth.AuthFlows
+import ai.tatawur.rafiq.bridge.auth.CallbackRateLimit
 import ai.tatawur.rafiq.bridge.auth.LoopbackRelay
 import ai.tatawur.rafiq.bridge.hook.HookSetup
 import ai.tatawur.rafiq.bridge.net.SessionPorts
@@ -96,10 +97,15 @@ internal fun signInFlowsFor(
         scope = scope,
     )
 
-/** `POST /auth/{id}/callback`, or null with `RAFIQ_AUTH_RELAY=0` or without [ports], which leaves the route out. */
+/**
+ * `POST /auth/{id}/callback`, or null with `RAFIQ_AUTH_RELAY=0` or without [ports], which leaves the route out.
+ *
+ * @param limit the per-device limit, shared with `POST /sessions/{id}/sign-in`.
+ */
 internal fun signInRelayFor(
     config: BridgeConfig,
     flows: AuthFlows,
     ports: SessionPorts?,
+    limit: CallbackRateLimit,
 ): AuthCallbacks? =
-    ports?.takeIf { config.authRelay }?.let { AuthCallbacks(flows, it, LoopbackRelay(), LoggingAuditLog()) }
+    ports?.takeIf { config.authRelay }?.let { AuthCallbacks(flows, it, LoopbackRelay(), LoggingAuditLog(), limit) }

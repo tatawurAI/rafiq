@@ -2,9 +2,13 @@ package ai.tatawur.rafiq.bridge.preview
 
 import ai.tatawur.rafiq.bridge.server.AuditLog
 import ai.tatawur.rafiq.bridge.server.PerDeviceRateLimit
+import ai.tatawur.rafiq.bridge.sessions.SessionException
 import ai.tatawur.rafiq.protocol.api.ApiError
 import ai.tatawur.rafiq.protocol.api.ApiErrorDetail
+import ai.tatawur.rafiq.protocol.api.BusyPreview
+import ai.tatawur.rafiq.protocol.api.PortPreviewResponse
 import ai.tatawur.rafiq.protocol.api.PreviewErrorCodes
+import ai.tatawur.rafiq.protocol.api.SlotsBusyError
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
@@ -14,11 +18,49 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.post
 
 /**
- * `POST /previews/{id}/open`: a 60 second, single-use ticket into a preview, for the device the call authenticated
- * as, behind the device token like every route. Errors are 404 `unknown_preview`, 410 `preview_ended` and 429
- * `too_many_attempts` with `Retry-After`. Each call is audited with its outcome. The ticket is in the answer only.
+ * The preview routes, behind the device token like every route. Every call leaves a `Preview:` audit line with its
+ * outcome. No ticket is ever logged.
+ *
+ * - `POST /previews/{id}/open`: a 60 second, single-use ticket into a preview, for the device the call authenticated
+ *   as. Errors are 404 `unknown_preview`, 410 `preview_ended` and 429 `too_many_attempts` with `Retry-After`. The
+ *   ticket is in the answer only.
+ * - `POST /sessions/{id}/ports/{port}/preview`: claims a slot for a port of the session (ADR 0017). The port is
+ *   checked again now. 200 [PortPreviewResponse], also when the port already has a preview; 404 `port_not_eligible`
+ *   when the port is not the session's, or is never offered; 409 [SlotsBusyError] listing every preview that holds a
+ *   slot, none of which is closed; 429 `too_many_attempts` past [portLimit].
+ * - `POST /previews/{id}/close`: ends a preview now and frees its slot. 204, also for one that already ended; 404
+ *   `unknown_preview` for an id the bridge never had.
+ *
+ * @param limit the open route's calls per device.
+ * @param portLimit the port route's calls per device, so a flood of Open taps cannot churn slots.
  */
+@Suppress("LongParameterList") // Two limits, the audit and the device of a call, each passed in so tests set them.
 internal fun Route.previewRoutes(
+    previews: Previews,
+    limit: PerDeviceRateLimit,
+    portLimit: PerDeviceRateLimit,
+    audit: AuditLog,
+    deviceOf: (ApplicationCall) -> String,
+) {
+    openRoute(previews, limit, audit, deviceOf)
+    portRoute(previews, portLimit, audit, deviceOf)
+    post("/previews/{id}/close") {
+        val device = deviceOf(call)
+        val id = call.parameters["id"].orEmpty()
+        val found = previews.registry.lookup(id)
+        if (found == PreviewLookup.Unknown) {
+            audit.preview(device, null, id, null, PreviewErrorCodes.UNKNOWN_PREVIEW)
+            throw SessionException.NotFound(PreviewErrorCodes.UNKNOWN_PREVIEW, "There is no such preview.")
+        }
+        // An ended preview is already closed, so closing it again is not an error.
+        previews.close(id)
+        val preview = (found as? PreviewLookup.Open)?.preview
+        audit.preview(device, preview?.sessionId, id, preview?.port, "closed")
+        call.respond(HttpStatusCode.NoContent)
+    }
+}
+
+private fun Route.openRoute(
     previews: Previews,
     limit: PerDeviceRateLimit,
     audit: AuditLog,
@@ -55,11 +97,66 @@ internal fun Route.previewRoutes(
 
             OpenResult.Unknown -> {
                 audit.preview(device, null, id, null, PreviewErrorCodes.UNKNOWN_PREVIEW)
+                // A plain 404 answer gets the bridge's "no such route" body, so this one goes as an exception.
+                throw SessionException.NotFound(PreviewErrorCodes.UNKNOWN_PREVIEW, "There is no such preview.")
+            }
+        }
+    }
+}
+
+private fun Route.portRoute(
+    previews: Previews,
+    limit: PerDeviceRateLimit,
+    audit: AuditLog,
+    deviceOf: (ApplicationCall) -> String,
+) {
+    post("/sessions/{id}/ports/{port}/preview") {
+        val device = deviceOf(call)
+        val sessionId = call.parameters["id"].orEmpty()
+        val port = call.parameters["port"]?.toIntOrNull()
+        limit.take(device)?.let { wait ->
+            audit.preview(device, sessionId, NO_PREVIEW, port, PreviewErrorCodes.TOO_MANY_ATTEMPTS)
+            call.response.header(HttpHeaders.RetryAfter, wait.toString())
+            call.respond(
+                HttpStatusCode.TooManyRequests,
+                ApiError(ApiErrorDetail(PreviewErrorCodes.TOO_MANY_ATTEMPTS, "Too many ports opened. Wait a moment.")),
+            )
+            return@post
+        }
+        val result = port?.let { previews.request(sessionId, it) } ?: PortRequest.NotEligible
+        call.response.header(HttpHeaders.CacheControl, "no-store")
+        when (result) {
+            is PortRequest.Opened -> {
+                val preview = result.preview
+                audit.preview(device, sessionId, preview.id, preview.port, "claimed")
+                call.respond(PortPreviewResponse(preview.id, "${preview.origin}/", preview.label, preview.port))
+            }
+
+            is PortRequest.SlotsBusy -> {
+                audit.preview(device, sessionId, NO_PREVIEW, port, PreviewErrorCodes.SLOTS_BUSY)
+                val busy =
+                    result.previews.map {
+                        BusyPreview(it.id, it.sessionId, it.port, it.label, previews.lastUsedAt(it))
+                    }
                 call.respond(
-                    HttpStatusCode.NotFound,
-                    ApiError(ApiErrorDetail(PreviewErrorCodes.UNKNOWN_PREVIEW, "There is no such preview.")),
+                    HttpStatusCode.Conflict,
+                    SlotsBusyError(
+                        ApiErrorDetail(PreviewErrorCodes.SLOTS_BUSY, "Every preview slot is in use. Close one first."),
+                        busy,
+                    ),
+                )
+            }
+
+            PortRequest.NotEligible -> {
+                audit.preview(device, sessionId, NO_PREVIEW, port, PreviewErrorCodes.PORT_NOT_ELIGIBLE)
+                throw SessionException.NotFound(
+                    PreviewErrorCodes.PORT_NOT_ELIGIBLE,
+                    "No process of this session listens on that port now.",
                 )
             }
         }
     }
 }
+
+/** The preview id in an audit line for a call that has none. */
+private const val NO_PREVIEW = "none"

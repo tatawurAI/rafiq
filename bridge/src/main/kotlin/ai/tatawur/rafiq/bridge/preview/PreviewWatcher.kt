@@ -4,6 +4,7 @@ import ai.tatawur.rafiq.bridge.net.PortCheck
 import ai.tatawur.rafiq.bridge.net.SessionPort
 import ai.tatawur.rafiq.bridge.net.SessionPorts
 import ai.tatawur.rafiq.protocol.EventPayload
+import ai.tatawur.rafiq.protocol.OpenPort
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -21,13 +22,14 @@ import kotlin.time.Duration.Companion.seconds
  * "Detection" and "Lifecycle", as amended by ADR 0017).
  *
  * For each session in [liveSessions] it collects [SessionPorts.watch], which already applies the two-poll rule in
- * both directions. A detected port never takes a slot by itself. A slot is claimed only by [request], when your
- * phone asks for a preview of a port: the port is checked again at that moment, then the slot's proxy starts and
- * `preview_available` is appended. When no slot is free, [request] answers with the previews that hold them and
- * closes none. A preview ends, with `preview_ended`, when its port leaves the session's list, the session leaves
- * [liveSessions], its watch ends, the proxy finds the port taken over, you [close] it, or the bridge stops. A watch
- * that ends while its session is still live starts again after [restartAfter], unless listeners cannot be listed on
- * this machine at all ([SessionPorts.listable]).
+ * both directions, and appends `session_ports_changed` whenever the ports your phone may open change: a port comes
+ * or goes, or a preview opens or ends on one. A detected port never takes a slot by itself. A slot is claimed only
+ * by [request], when your phone asks for a preview of a port: the port is checked again at that moment, then the
+ * slot's proxy starts and `preview_available` is appended. When no slot is free, [request] answers with the
+ * previews that hold them and closes none. A preview ends, with `preview_ended`, when its port leaves the session's
+ * list, the session leaves [liveSessions], its watch ends, the proxy finds the port taken over, you [close] it, or
+ * the bridge stops. A watch that ends while its session is still live starts again after [restartAfter], unless
+ * listeners cannot be listed on this machine at all ([SessionPorts.listable]).
  *
  * A port the agent's own process listens on is never offered: Claude Code keeps a localhost listener of its own,
  * which is not a page. A dev server the agent starts is a child process with its own name, so it is still offered.
@@ -60,6 +62,13 @@ class PreviewWatcher(
     // Previews opened by [request] for a port the watch has not listed yet. A list without the port does not end
     // them until the watch has listed it once, so a tap that beats the second poll keeps its preview.
     private val unconfirmed = HashSet<String>()
+
+    // The list each session's last `session_ports_changed` held. A session missing here last sent none, or an empty
+    // one, which the app shows the same way.
+    private val published = HashMap<String, List<OpenPort>>()
+
+    // True while [stop] ends every preview: the next start clears the lists, so none is sent now.
+    private var stopping = false
 
     /** Follows [liveSessions] in [scope] until the scope is cancelled. Call [stop] when the bridge stops. */
     fun start(
@@ -116,6 +125,7 @@ class PreviewWatcher(
     ) = lock.withLock {
         current[sessionId] = list
         reconcile()
+        publish(sessionId)
     }
 
     /** The session ended or is no longer watched: its previews end. */
@@ -123,6 +133,8 @@ class PreviewWatcher(
         lock.withLock {
             current.remove(sessionId)
             registry.all().filter { it.sessionId == sessionId }.forEach { endPreview(it) }
+            publish(sessionId)
+            published.remove(sessionId)
         }
 
     /** The proxy found the port of [previewId] no longer the session's. It ends and frees its slot. */
@@ -141,6 +153,7 @@ class PreviewWatcher(
             watching.values.forEach(Job::cancel)
             watching.clear()
             current.clear()
+            stopping = true
             registry.all().forEach { endPreview(it) }
         }
 
@@ -194,6 +207,7 @@ class PreviewWatcher(
         if (current[sessionId]?.none { it.port == port.port } != false) unconfirmed += preview.id
         append(sessionId, EventPayload.PreviewAvailable(preview.id, "${preview.origin}/", preview.label, port.port))
         log("Preview opened: session=$sessionId id=${preview.id} port=${port.port} slot=${preview.slot.publicPort}")
+        publish(sessionId)
         return PortRequest.Opened(preview)
     }
 
@@ -204,6 +218,36 @@ class PreviewWatcher(
         tickets.forget(preview.id)
         append(preview.sessionId, EventPayload.PreviewEnded(preview.id))
         log("Preview ended: session=${preview.sessionId} id=${preview.id} port=${preview.port}")
+        publish(preview.sessionId)
+    }
+
+    /**
+     * The ports your phone may open for [sessionId] now: its listed ports, less the agent's own and sign-in callback
+     * ports, with the preview open on each, plus any port of the session with a preview the watch has not listed
+     * yet. Rafiq's own ports never reach the list: [SessionPorts] leaves them out.
+     */
+    private suspend fun openPorts(sessionId: String): List<OpenPort> {
+        val previews = registry.all().filter { it.sessionId == sessionId }.associateBy { it.port }
+        val listed =
+            current[sessionId]
+                .orEmpty()
+                .filter { !isAgentItself(it) && !isSignInPort(sessionId, it.port) }
+                .map { OpenPort(it.port, label(it.command, it.port), previews[it.port]?.id) }
+        val unlisted =
+            previews.values
+                .filter { p ->
+                    listed.none { it.port == p.port }
+                }.map { OpenPort(it.port, it.label, it.id) }
+        return (listed + unlisted).sortedBy { it.port }
+    }
+
+    /** Appends `session_ports_changed` when [sessionId]'s list differs from the last one sent. Runs under [lock]. */
+    private suspend fun publish(sessionId: String) {
+        if (stopping) return
+        val ports = openPorts(sessionId)
+        if (ports == published[sessionId].orEmpty()) return
+        published[sessionId] = ports
+        append(sessionId, EventPayload.SessionPortsChanged(ports))
     }
 
     companion object {

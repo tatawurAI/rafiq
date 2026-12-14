@@ -340,6 +340,25 @@ class EventLog(
         }
 
     /**
+     * Every session whose last `session_ports_changed` lists a port, oldest first. A restart clears these, since the
+     * bridge sends a list again only when it changes, and the ports may be gone.
+     */
+    suspend fun sessionsWithOpenPorts(): List<String> =
+        onDispatcher {
+            connection
+                .prepareStatement(
+                    "SELECT e.session_id FROM events e " +
+                        "WHERE json_extract(e.payload, '\$.type') = 'session_ports_changed' " +
+                        "AND json_array_length(e.payload, '\$.ports') > 0 " +
+                        "AND e.seq = (SELECT MAX(l.seq) FROM events l WHERE l.session_id = e.session_id " +
+                        "AND json_extract(l.payload, '\$.type') = 'session_ports_changed') " +
+                        "ORDER BY e.ts_ms, e.seq",
+                ).use {
+                    it.executeQuery().use { rows -> rows.collect { row -> row.getString(1) } }
+                }
+        }
+
+    /**
      * Every `auth_required` with no `auth_resolved` for its id, as session id to sign-in id, oldest first. A restart
      * ends these, since sign-in flows live in memory only.
      */

@@ -6,11 +6,16 @@ import ai.tatawur.rafiq.bridge.server.BridgeSecurity
 import ai.tatawur.rafiq.bridge.server.DevicePrincipalKey
 import ai.tatawur.rafiq.bridge.server.LoggingAuditLog
 import ai.tatawur.rafiq.bridge.server.PerDeviceRateLimit
+import ai.tatawur.rafiq.bridge.server.installErrorShape
 import ai.tatawur.rafiq.bridge.server.installSecurity
 import ai.tatawur.rafiq.bridge.store.EventLog
 import ai.tatawur.rafiq.protocol.EventPayload
+import ai.tatawur.rafiq.protocol.OpenPort
 import ai.tatawur.rafiq.protocol.api.ApiError
+import ai.tatawur.rafiq.protocol.api.BusyPreview
+import ai.tatawur.rafiq.protocol.api.PortPreviewResponse
 import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
+import ai.tatawur.rafiq.protocol.api.SlotsBusyError
 import ai.tatawur.rafiq.protocol.protocolJson
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -45,9 +50,15 @@ class PreviewRoutesTest {
     private fun ApplicationTestBuilder.module() {
         application {
             install(ContentNegotiation) { json(protocolJson) }
+            installErrorShape()
             installSecurity(BridgeSecurity("127.0.0.1", emptyList(), rig.devices.service))
             routing {
-                previewRoutes(rig.previews, PerDeviceRateLimit(now = { rig.nowMs }), LoggingAuditLog(audit::add)) {
+                previewRoutes(
+                    rig.previews,
+                    PerDeviceRateLimit(now = { rig.nowMs }),
+                    PerDeviceRateLimit(now = { rig.nowMs }),
+                    LoggingAuditLog(audit::add),
+                ) {
                     it.attributes[DevicePrincipalKey].deviceId
                 }
             }
@@ -62,6 +73,23 @@ class PreviewRoutesTest {
             header(HttpHeaders.Host, "127.0.0.1")
             token?.let { header(HttpHeaders.Authorization, "Bearer $it") }
         }
+
+    private suspend fun ApplicationTestBuilder.openPort(
+        port: Int,
+        session: String = "ses_a",
+    ): HttpResponse =
+        client.post("/sessions/$session/ports/$port/preview") {
+            header(HttpHeaders.Host, "127.0.0.1")
+            header(HttpHeaders.Authorization, "Bearer ${rig.deviceToken}")
+        }
+
+    private suspend fun ApplicationTestBuilder.closePreview(id: String): HttpResponse =
+        client.post("/previews/$id/close") {
+            header(HttpHeaders.Host, "127.0.0.1")
+            header(HttpHeaders.Authorization, "Bearer ${rig.deviceToken}")
+        }
+
+    private fun available() = rig.events.mapNotNull { it.second as? EventPayload.PreviewAvailable }
 
     private suspend fun HttpResponse.code() =
         protocolJson.decodeFromString(ApiError.serializer(), bodyAsText()).error.code
@@ -150,4 +178,155 @@ class PreviewRoutesTest {
                 assertEquals(OpenResult.Ended, rig.previews.open("pv_2", rig.deviceId))
             }
         }
+
+    @Test
+    fun the_log_names_the_sessions_whose_last_list_of_ports_is_not_empty() =
+        runBlocking {
+            EventLog.open(null, Dispatchers.IO.limitedParallelism(1)).use { log ->
+                log.seed()
+                val session = TEST_SESSION.id
+                val listed = EventPayload.SessionPortsChanged(listOf(OpenPort(5173, "node on port 5173")))
+                assertTrue(log.sessionsWithOpenPorts().isEmpty())
+                log.append(session, listed)
+                assertEquals(listOf(session), log.sessionsWithOpenPorts())
+                log.append(session, EventPayload.SessionPortsChanged(emptyList()))
+                assertTrue(log.sessionsWithOpenPorts().isEmpty())
+                log.append(session, listed)
+                log.append(session, EventPayload.PreviewEnded("pv_1"))
+                assertEquals(listOf(session), log.sessionsWithOpenPorts(), "only the last list counts")
+            }
+        }
+
+    @Test
+    fun opening_a_port_claims_a_slot_and_answers_the_preview() =
+        testApplication {
+            module()
+            rig.ports.listen("ses_a", rig.dev.port)
+            val response = openPort(rig.dev.port)
+            assertEquals(HttpStatusCode.OK, response.status)
+            assertEquals("no-store", response.headers[HttpHeaders.CacheControl])
+            val body = protocolJson.decodeFromString(PortPreviewResponse.serializer(), response.bodyAsText())
+            val event = available().single()
+            assertEquals(PortPreviewResponse(event.id, event.url, event.label, event.port), body)
+            assertEquals("https://$PREVIEW_HOST:8443/", body.url)
+            assertEquals(rig.dev.port, body.port)
+            assertTrue(audit.single().contains("outcome=claimed"), audit.toString())
+
+            // Asking again answers the same preview and claims nothing more.
+            val again =
+                protocolJson.decodeFromString(
+                    PortPreviewResponse.serializer(),
+                    openPort(rig.dev.port).bodyAsText(),
+                )
+            assertEquals(body, again)
+            assertEquals(1, available().size)
+            assertEquals(HttpStatusCode.OK, open(body.id).status)
+        }
+
+    @Test
+    fun a_port_of_another_session_is_not_eligible() =
+        testApplication {
+            // ADR 0017, attack 1: a page or a link names a port another session listens on.
+            module()
+            rig.ports.listen("ses_b", rig.dev.port)
+            val refused = openPort(rig.dev.port, session = "ses_a")
+            assertEquals(HttpStatusCode.NotFound, refused.status)
+            assertEquals("port_not_eligible", refused.code())
+            assertTrue(available().isEmpty())
+            assertTrue(
+                rig.previews.registry
+                    .all()
+                    .isEmpty(),
+            )
+            // Not a port at all is the same answer.
+            assertEquals("port_not_eligible", openPort(-1).code())
+        }
+
+    @Test
+    fun the_bridge_port_and_a_slots_port_are_never_eligible() =
+        testApplication {
+            // ADR 0017, attack 2: pane output links to the bridge or to a slot's local port.
+            module()
+            val slotPort = rig.slots.first().localPort
+            rig.ports.reserved = setOf(BRIDGE_PORT, slotPort)
+            rig.ports.listen("ses_a", BRIDGE_PORT)
+            rig.ports.listen("ses_a", slotPort)
+            for (port in listOf(BRIDGE_PORT, slotPort)) {
+                val refused = openPort(port)
+                assertEquals(HttpStatusCode.NotFound, refused.status, "port $port")
+                assertEquals("port_not_eligible", refused.code())
+            }
+            assertTrue(
+                rig.previews.registry
+                    .all()
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun with_every_slot_in_use_the_answer_lists_the_previews_and_closes_none() =
+        testApplication {
+            module()
+            val first = rig.openPreview(port = rig.dev.port)
+            rig.nowMs += 1_000
+            val second = rig.openPreview(port = 3000)
+            rig.ports.listen("ses_b", 4000)
+
+            val busy = openPort(4000, session = "ses_b")
+            assertEquals(HttpStatusCode.Conflict, busy.status)
+            val body = protocolJson.decodeFromString(SlotsBusyError.serializer(), busy.bodyAsText())
+            assertEquals("slots_busy", body.error.code)
+            assertEquals(
+                setOf(
+                    BusyPreview(first.id, "ses_a", rig.dev.port, first.label, rig.nowMs - 1_000),
+                    BusyPreview(second.id, "ses_a", 3000, second.label, rig.nowMs),
+                ),
+                body.previews.toSet(),
+            )
+            assertEquals(
+                2,
+                rig.previews.registry
+                    .all()
+                    .size,
+            )
+            assertTrue(rig.events.none { it.second is EventPayload.PreviewEnded })
+        }
+
+    @Test
+    fun closing_frees_the_slot_and_closing_again_is_fine() =
+        testApplication {
+            module()
+            val preview = rig.openPreview()
+            assertEquals(HttpStatusCode.NoContent, closePreview(preview.id).status)
+            assertTrue(
+                rig.previews.registry
+                    .all()
+                    .isEmpty(),
+            )
+            assertEquals(listOf(preview.id), rig.events.mapNotNull { (it.second as? EventPayload.PreviewEnded)?.id })
+            assertEquals(HttpStatusCode.NoContent, closePreview(preview.id).status)
+            assertEquals(1, rig.events.count { it.second is EventPayload.PreviewEnded })
+            val unknown = closePreview("pv_nothing")
+            assertEquals(HttpStatusCode.NotFound, unknown.status)
+            assertEquals("unknown_preview", unknown.code())
+        }
+
+    @Test
+    fun the_eleventh_port_opened_in_a_minute_is_refused() =
+        testApplication {
+            // ADR 0017, attack 5: a flood of Open taps from one device.
+            module()
+            rig.ports.listen("ses_a", rig.dev.port)
+            repeat(10) { assertEquals(HttpStatusCode.OK, openPort(rig.dev.port).status) }
+            val refused = openPort(rig.dev.port)
+            assertEquals(HttpStatusCode.TooManyRequests, refused.status)
+            assertEquals("too_many_attempts", refused.code())
+            assertEquals("60", refused.headers[HttpHeaders.RetryAfter])
+            rig.nowMs += 60_000
+            assertEquals(HttpStatusCode.OK, openPort(rig.dev.port).status)
+        }
+
+    private companion object {
+        const val BRIDGE_PORT = 8740
+    }
 }

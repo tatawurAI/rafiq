@@ -59,11 +59,12 @@ class PortWiringTest {
         ports: FakeSessionPorts = FakeSessionPorts(),
         signIns: AuthFlows = AuthFlows(ports = ports),
         leftovers: List<Pair<String, String>> = emptyList(),
+        listedPorts: List<String> = emptyList(),
     ): Previews? =
         runBlocking {
             startPreviews(
                 config = config,
-                log = PreviewLog({ leftovers }) { id, payload -> events += id to payload },
+                log = PreviewLog({ leftovers }, { listedPorts }) { id, payload -> events += id to payload },
                 sessionIds = { listOf("ses_a") },
                 roots = { setOf(SESSION_ROOT) },
                 ports = ports,
@@ -130,6 +131,16 @@ class PortWiringTest {
             assertNull(start(config("8443:${taken.localPort}"), leftovers = listOf("ses_a" to "pv_old")))
         }
         assertEquals(listOf("ses_a" to EventPayload.PreviewEnded("pv_old")), events.toList())
+    }
+
+    @Test
+    fun a_restart_clears_every_list_of_open_ports_the_log_has_with_previews_on_or_off() {
+        start(config("8443:${freePort()}"), listedPorts = listOf("ses_a"))
+        assertEquals(listOf("ses_a" to EventPayload.SessionPortsChanged(emptyList())), events.toList())
+
+        events.clear()
+        start(BridgeConfig.fromEnvironment(emptyMap()), listedPorts = listOf("ses_b"))
+        assertEquals(listOf("ses_b" to EventPayload.SessionPortsChanged(emptyList())), events.toList())
     }
 
     @Test

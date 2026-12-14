@@ -3,6 +3,7 @@ package ai.tatawur.rafiq.bridge.preview
 import ai.tatawur.rafiq.bridge.net.FakeSessionPorts
 import ai.tatawur.rafiq.bridge.net.SessionRoots
 import ai.tatawur.rafiq.protocol.EventPayload
+import ai.tatawur.rafiq.protocol.OpenPort
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -283,6 +284,90 @@ class PreviewWatcherTest {
             watcher.stop()
             assertEquals(available().map { it.second.id }.toSet(), ended().toSet())
             assertEquals(2, listeners.closed.size)
+        }
+
+    private fun portLists(session: String = "ses_a") =
+        events.filter { it.first == session }.mapNotNull { (it.second as? EventPayload.SessionPortsChanged)?.ports }
+
+    @Test
+    fun the_ports_a_session_may_open_are_sent_when_they_change() =
+        runTest {
+            ports.reserved = setOf(8740)
+            started()
+            ports.listen("ses_a", 5173, command = "node")
+            runCurrent()
+            assertEquals(listOf(listOf(OpenPort(5173, "node on port 5173"))), portLists())
+
+            // The agent's own listener and Rafiq's own ports are never in the list, so nothing changes.
+            ports.listen("ses_a", 58130, command = "claude")
+            ports.listen("ses_a", 8740)
+            runCurrent()
+            assertEquals(1, portLists().size)
+
+            ports.listen("ses_a", 8000, command = "python3")
+            runCurrent()
+            ports.stop("ses_a", 5173)
+            runCurrent()
+            assertEquals(
+                listOf(
+                    listOf(OpenPort(5173, "node on port 5173")),
+                    listOf(OpenPort(5173, "node on port 5173"), OpenPort(8000, "python3 on port 8000")),
+                    listOf(OpenPort(8000, "python3 on port 8000")),
+                ),
+                portLists(),
+            )
+            assertTrue(portLists("ses_b").isEmpty(), "a session that never listened sends nothing")
+        }
+
+    @Test
+    fun a_sign_ins_callback_port_is_not_in_the_list() =
+        runTest {
+            signInPorts += "ses_a" to 49152
+            started()
+            ports.listen("ses_a", 49152)
+            ports.listen("ses_a", 5173)
+            runCurrent()
+            assertEquals(listOf(5173), portLists().last().map { it.port })
+        }
+
+    @Test
+    fun the_list_names_the_preview_open_on_a_port_while_it_is_open() =
+        runTest {
+            val watcher = started()
+            ports.listen("ses_a", 5173)
+            runCurrent()
+            val preview = watcher.opened("ses_a", 5173)
+            assertEquals(listOf(OpenPort(5173, "node on port 5173", preview.id)), portLists().last())
+            // The preview event comes first, so the app knows the id the list names.
+            val kinds = events.map { it.second::class.simpleName }
+            assertTrue(kinds.indexOf("PreviewAvailable") < kinds.lastIndexOf("SessionPortsChanged"), kinds.toString())
+
+            watcher.close(preview.id)
+            assertEquals(listOf(OpenPort(5173, "node on port 5173")), portLists().last())
+            assertEquals(3, portLists().size)
+        }
+
+    @Test
+    fun a_session_that_ends_sends_an_empty_list() =
+        runTest {
+            started()
+            ports.listen("ses_a", 5173)
+            runCurrent()
+            sessions.value = setOf("ses_b")
+            runCurrent()
+            assertEquals(emptyList(), portLists().last())
+        }
+
+    @Test
+    fun stopping_the_bridge_sends_no_list() =
+        runTest {
+            val watcher = started()
+            ports.listen("ses_a", 5173)
+            runCurrent()
+            watcher.opened("ses_a", 5173)
+            val before = portLists().size
+            watcher.stop()
+            assertEquals(before, portLists().size)
         }
 
     @Test

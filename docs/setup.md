@@ -250,6 +250,8 @@ export RAFIQ_AUTH_RELAY=0
 
 Any other value than `0` or `1` stops the bridge at start, naming the variable. With it off, sign-ins that show a code still work.
 
+This works in any session, a plain tmux shell included, with no agent and no hooks. Run the sign-in command, such as `gh auth login --web` or `gcloud auth login`, and tap the link it prints in Terminal or Chat. Your server checks that the port the link returns to is one the session's own processes listen on now, and opens the sign-in browser only then. A link whose port belongs to another session, to Rafiq, or to nothing is refused, and the app says why.
+
 ## Terminal
 
 Terminal shows a tmux session on your server in the app, and sends your keys to it. It is a remote shell. It is off until you turn it on, and it reaches only the sessions you name, or every session if you choose.

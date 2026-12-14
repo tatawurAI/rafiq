@@ -70,6 +70,18 @@ interface AuditLog {
     )
 
     /**
+     * A call to `POST /sessions/{id}/sign-in` (ADR 0017): a sign-in link tapped in the session. [outcome] is
+     * `started`, the refusal as `sign_in_refused:<reason>`, or another error code. [authId] is the flow it opened, or
+     * null when none did. The URL is never passed here.
+     */
+    fun signInStart(
+        deviceId: String,
+        sessionId: String,
+        authId: String?,
+        outcome: String,
+    )
+
+    /**
      * A step into a live preview: the open route asked for a ticket, or the preview's proxy swapped a ticket for a
      * cookie. [outcome] is `opened`, `entered` or the refusal's error code. Never a ticket, a cookie or a URL.
      * [sessionId] and [port] are null when the preview is unknown.

@@ -91,6 +91,11 @@ class LinkTargetTest {
                     "https://login.example.com/a?redirect_uri=http%3A%2F%2F2130706433%3A8085%2Fcb",
                     page("https://login.example.com/a?redirect_uri=http%3A%2F%2F2130706433%3A8085%2Fcb"),
                 ),
+                // The bridge's callback rule refuses a 0.0.0.0 redirect_uri, so the app does not start a sign-in.
+                row(
+                    "https://login.example.com/a?redirect_uri=http%3A%2F%2F0.0.0.0%3A8085%2Fcb",
+                    page("https://login.example.com/a?redirect_uri=http%3A%2F%2F0.0.0.0%3A8085%2Fcb"),
+                ),
             )
 
         private fun loopbackPorts() =
@@ -101,6 +106,8 @@ class LinkTargetTest {
                 row("http://[::1]:3000/", port(3000)),
                 row("HTTP://LOCALHOST:5173/", port(5173)),
                 row("http://[::1]:80/", port(80)),
+                // Dev servers print 0.0.0.0 for "every address". Only this spelling; see the LOOPBACK rows.
+                row("http://0.0.0.0:8000/", port(8000)),
                 row("http://localhost:65535", port(65535)),
             )
 
@@ -159,7 +166,10 @@ class LinkTargetTest {
                 row("http://2130706433:5173/", refused(LOOPBACK)),
                 row("http://0x7f.1:5173/", refused(LOOPBACK)),
                 row("http://017700000001:5173/", refused(LOOPBACK)),
-                row("http://0.0.0.0:8000/", refused(LOOPBACK)),
+                row("http://0.0.0.0.:8000/", refused(LOOPBACK)),
+                row("http://0.0.0.0/", refused(LOOPBACK)),
+                row("http://0:8000/", refused(LOOPBACK)),
+                row("https://0.0.0.0:8000/", refused(LOOPBACK)),
                 row("http://[0:0::1]:5173/", refused(LOOPBACK)),
                 row("http://[::ffff:127.0.0.1]:5173/", refused(LOOPBACK)),
                 // A sign-in that the bridge's single-redirect, single-state rule would refuse.

@@ -53,7 +53,7 @@ enum class LinkRefusal {
 
     /**
      * A loopback address the app does not ask your server about: `https` to loopback, no port written, or any
-     * spelling other than the three plain ones (`127.0.0.2`, `2130706433`, `0x7f.1`, `localhost.`, `0.0.0.0`).
+     * spelling other than the plain ones (`127.0.0.2`, `2130706433`, `0x7f.1`, `localhost.`, `0.0.0.0.`).
      */
     LOOPBACK,
 
@@ -102,17 +102,30 @@ private fun byHost(
     val host = url.host.orEmpty()
     return when {
         // Before the bridge check: only the port goes to your server, so the host names no machine to open.
-        url.scheme == HTTP && isLoopbackLiteral(url) -> url.port?.let { LinkTarget.LoopbackPort(it) } ?: loopback()
+        url.scheme == HTTP && isLoopbackLiteral(url, PORT_HOSTS) -> {
+            url.port?.let { LinkTarget.LoopbackPort(it) }
+                ?: loopback()
+        }
 
-        host == bridgeHost?.let(::canonicalHost) -> refused(LinkRefusal.BRIDGE)
+        host == bridgeHost?.let(::canonicalHost) -> {
+            refused(LinkRefusal.BRIDGE)
+        }
 
-        isLoopbackHost(host) -> loopback()
+        isLoopbackHost(host) -> {
+            loopback()
+        }
 
-        isPrivateNetworkHost(host) -> refused(LinkRefusal.PRIVATE_NETWORK)
+        isPrivateNetworkHost(host) -> {
+            refused(LinkRefusal.PRIVATE_NETWORK)
+        }
 
-        url.scheme == HTTP -> refused(LinkRefusal.CLEARTEXT)
+        url.scheme == HTTP -> {
+            refused(LinkRefusal.CLEARTEXT)
+        }
 
-        else -> publicHttps(text, url)
+        else -> {
+            publicHttps(text, url)
+        }
     }
 }
 
@@ -146,12 +159,14 @@ private fun publicHttps(
 private fun loopbackCallbackPort(redirect: String): Int? =
     WebUrl
         .parse(redirect)
-        ?.takeIf { it.scheme == HTTP && !it.hasUserInfo && isLoopbackLiteral(it) }
+        ?.takeIf { it.scheme == HTTP && !it.hasUserInfo && isLoopbackLiteral(it, CALLBACK_HOSTS) }
         ?.port
 
-/** `localhost`, `127.0.0.1` or `[::1]` as written (any case) with a usable port, or none written. */
-private fun isLoopbackLiteral(url: WebUrl): Boolean =
-    url.rawHost in CALLBACK_HOSTS && url.port.let { it == null || it in 1..MAX_PORT }
+/** A host in [hosts] as written (any case) with a usable port, or none written. */
+private fun isLoopbackLiteral(
+    url: WebUrl,
+    hosts: Set<String>,
+): Boolean = url.rawHost in hosts && url.port.let { it == null || it in 1..MAX_PORT }
 
 private fun loopback() = refused(LinkRefusal.LOOPBACK)
 
@@ -159,3 +174,10 @@ private fun refused(reason: LinkRefusal) = LinkTarget.Refused(reason)
 
 private const val ASCII_LIMIT = 0x80
 private const val MAX_PORT = 65_535
+
+/**
+ * The hosts a tapped link may name for a port on your server: the callback hosts, and `0.0.0.0`, which dev
+ * servers print for "every address". Only the port goes to your server, which checks it again. A sign-in's
+ * `redirect_uri` may not name `0.0.0.0`: your server's callback rule refuses it.
+ */
+private val PORT_HOSTS = CALLBACK_HOSTS + "0.0.0.0"

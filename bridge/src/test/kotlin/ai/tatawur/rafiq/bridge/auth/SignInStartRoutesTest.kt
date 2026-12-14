@@ -1,6 +1,8 @@
 package ai.tatawur.rafiq.bridge.auth
 
 import ai.tatawur.rafiq.bridge.BridgeFixture
+import ai.tatawur.rafiq.bridge.TEST_MAIN_THREAD
+import ai.tatawur.rafiq.bridge.TEST_SESSION
 import ai.tatawur.rafiq.bridge.TEST_TOKEN
 import ai.tatawur.rafiq.bridge.bridgeModule
 import ai.tatawur.rafiq.bridge.net.FakeSessionPorts
@@ -75,14 +77,23 @@ class SignInStartRoutesTest {
 
     private fun started(
         redirects: Boolean = true,
+        maxOpen: Int = AuthFlows.DEFAULT_MAX_OPEN,
         test: suspend ApplicationTestBuilder.(HttpClient) -> Unit,
     ) = testApplication {
         fixture = BridgeFixture(dir.resolve("data"))
-        runBlocking { fixture.log.seed() }
+        runBlocking {
+            fixture.log.seed()
+            fixture.log.createSession(
+                TEST_SESSION.copy(id = OTHER_SESSION),
+                "ref-2",
+                TEST_MAIN_THREAD.copy(sessionId = OTHER_SESSION),
+            )
+        }
         val flows =
             AuthFlows(
                 ports = ports,
                 redirects = redirects,
+                maxOpen = maxOpen,
                 emit = { session, payload -> fixture.log.append(session, payload) },
                 nowMs = clock::get,
             )
@@ -239,7 +250,42 @@ class SignInStartRoutesTest {
             assertEquals(HttpStatusCode.UnprocessableEntity, http.signIn(signInUrl()).status)
         }
 
+    @Test
+    fun a_session_that_opened_six_sign_ins_this_minute_gets_429() =
+        started { http ->
+            // Rule 8 of AuthFlows: the session's own flow rate. It answers as the rate limit does.
+            ports.listen(SESSION, tool.port)
+            repeat(AuthFlows.DEFAULT_MAX_OPENS_PER_MINUTE) { n ->
+                assertEquals(HttpStatusCode.OK, http.signIn(signInUrl(), device = "dev_$n").status)
+            }
+
+            val refused = http.signIn(signInUrl(), device = "dev_fresh")
+            assertEquals(HttpStatusCode.TooManyRequests, refused.status)
+            assertEquals("too_many_attempts", refused.code())
+            assertEquals("60", refused.headers[HttpHeaders.RetryAfter])
+            assertTrue("outcome=too_many_attempts" in audit.last(), audit.last())
+        }
+
+    @Test
+    fun a_bridge_with_its_most_sign_ins_open_gets_429() =
+        started(maxOpen = 1) { http ->
+            // Rule 7 of AuthFlows: open flows across the bridge. Another session's open flow fills it.
+            ports.listen(OTHER_SESSION, tool.port + 1)
+            ports.listen(SESSION, tool.port)
+            assertEquals(
+                HttpStatusCode.OK,
+                http.signIn(signInUrl(port = tool.port + 1), session = OTHER_SESSION).status,
+            )
+
+            val refused = http.signIn(signInUrl())
+            assertEquals(HttpStatusCode.TooManyRequests, refused.status)
+            assertEquals("too_many_attempts", refused.code())
+            assertEquals("60", refused.headers[HttpHeaders.RetryAfter])
+            assertTrue(signInsInLog().isEmpty(), "nothing opened in the refused session")
+        }
+
     private companion object {
+        const val OTHER_SESSION = "ses_2"
         const val SESSION = "ses_1"
         const val BRIDGE_PORT = 8740
         const val START_MS = 1_000_000L

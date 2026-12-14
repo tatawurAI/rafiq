@@ -136,7 +136,7 @@ class PreviewWatcher(
     ) = lock.withLock {
         current[sessionId] = list
         reconcile()
-        publish(sessionId)
+        publish(sessionId, paced = true)
     }
 
     /** The session ended or is no longer watched: its previews end. */
@@ -219,10 +219,7 @@ class PreviewWatcher(
                 ?: return PortRequest.SlotsBusy(registry.all())
         if (current[sessionId]?.none { it.port == port.port } != false) {
             unconfirmed += preview.id
-            timers?.launch {
-                delay(confirmWithin)
-                lapse(preview.id)
-            }
+            awaitListing(preview)
         }
         append(sessionId, EventPayload.PreviewAvailable(preview.id, "${preview.origin}/", preview.label, port.port))
         log("Preview opened: session=$sessionId id=${preview.id} port=${port.port} slot=${preview.slot.publicPort}")
@@ -230,11 +227,39 @@ class PreviewWatcher(
         return PortRequest.Opened(preview)
     }
 
-    /** [previewId]'s time to be listed is up. If the watch has still not listed its port, the port is gone. */
-    private suspend fun lapse(previewId: String) =
-        lock.withLock {
-            if (unconfirmed.remove(previewId)) reconcile()
+    /** Gives [preview], not listed yet, [confirmWithin] to be listed, then asks [lapse] about it. */
+    private fun awaitListing(preview: Preview) {
+        timers?.launch {
+            delay(confirmWithin)
+            lapse(preview)
         }
+    }
+
+    /**
+     * [preview]'s time to be listed is up and the watch has still not listed its port. A slow or failing watch, or a
+     * session not watched yet, lists nothing, so a fresh check decides: a port still eligible, or one the check
+     * cannot tell, waits another [confirmWithin]; any other answer means the port is gone and the preview ends.
+     */
+    private suspend fun lapse(preview: Preview) {
+        val check = ports.check(preview.sessionId, preview.port)
+        val live = check is PortCheck.Eligible || check is PortCheck.Unknown
+        lock.withLock {
+            when {
+                preview.id !in unconfirmed -> {
+                    Unit
+                }
+
+                live -> {
+                    awaitListing(preview)
+                }
+
+                else -> {
+                    unconfirmed -= preview.id
+                    reconcile()
+                }
+            }
+        }
+    }
 
     private suspend fun endPreview(preview: Preview) {
         registry.end(preview.id) ?: return
@@ -267,29 +292,33 @@ class PreviewWatcher(
     }
 
     /**
-     * Appends `session_ports_changed` when [sessionId]'s list differs from the last one sent, at most once per
-     * [publishEvery]: a change inside that window waits for it to close, and the list as it is then goes out, so a
-     * listener that comes and goes cannot flood the log. Runs under [lock].
+     * Appends `session_ports_changed` when [sessionId]'s list differs from the last one sent. A [paced] change, one
+     * the port watch saw, goes out at most once per [publishEvery]: inside that window it waits for the window to
+     * close, and the list as it is then goes out, so a listener that comes and goes cannot flood the log. Any other
+     * change, a preview opened or ended, goes out at once so the phone shows it, and starts a new window. Runs under
+     * [lock].
      */
-    private suspend fun publish(sessionId: String) {
-        when {
-            stopping -> {
-                Unit
-            }
-
-            sessionId in windows -> {
-                waiting += sessionId
-            }
-
-            else -> {
-                val ports = openPorts(sessionId)
-                if (ports != published[sessionId].orEmpty()) {
-                    published[sessionId] = ports
-                    append(sessionId, EventPayload.SessionPortsChanged(ports))
-                    timers?.let { openWindow(it, sessionId) }
-                }
-            }
+    private suspend fun publish(
+        sessionId: String,
+        paced: Boolean = false,
+    ) {
+        if (stopping) return
+        if (paced && sessionId in windows) {
+            waiting += sessionId
+        } else {
+            send(sessionId)
         }
+    }
+
+    /** Appends [sessionId]'s list now if it changed, and starts a new window. Runs under [lock]. */
+    private suspend fun send(sessionId: String) {
+        val ports = openPorts(sessionId)
+        if (ports == published[sessionId].orEmpty()) return
+        windows.remove(sessionId)?.cancel()
+        waiting -= sessionId
+        published[sessionId] = ports
+        append(sessionId, EventPayload.SessionPortsChanged(ports))
+        timers?.let { openWindow(it, sessionId) }
     }
 
     /** Holds [sessionId]'s next list for [publishEvery], then sends it if anything changed meanwhile. */
@@ -302,7 +331,7 @@ class PreviewWatcher(
                 delay(publishEvery)
                 lock.withLock {
                     windows.remove(sessionId)
-                    if (waiting.remove(sessionId)) publish(sessionId)
+                    if (waiting.remove(sessionId)) publish(sessionId, paced = true)
                 }
             }
     }

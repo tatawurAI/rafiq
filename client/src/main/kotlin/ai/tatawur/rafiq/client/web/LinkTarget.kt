@@ -1,5 +1,7 @@
 package ai.tatawur.rafiq.client.web
 
+import ai.tatawur.rafiq.protocol.api.MAX_AUTH_CALLBACK_URL_CHARS
+
 /**
  * What a link you tapped in a session's content leads to (ADR 0017, part 2). [classifyLink] decides it, and
  * the Terminal and Chat both act on the answer, so a link from a session opens one way only.
@@ -69,7 +71,7 @@ enum class LinkRefusal {
     /** Plain `http` to a host that is not loopback. */
     CLEARTEXT,
 
-    /** Longer than any real link: over 2048 characters. */
+    /** Longer than your server accepts for a sign-in URL: over 4096 characters. */
     TOO_LONG,
 
     /** A sign-in URL with more than one `redirect_uri`, or a loopback redirect with more than one `state`. */
@@ -183,14 +185,22 @@ private fun handedOn(
 }
 
 /**
- * True for a control, format or line or paragraph separator character anywhere: a right-to-left override or a
- * zero-width space makes the confirmation show something other than the target.
+ * True for a control, format, space or line or paragraph separator character anywhere, or half of a surrogate
+ * pair on its own: a right-to-left override, a zero-width space or a no-break space makes the confirmation show
+ * something other than the target. A plain space never survives parsing anyway.
  */
 private fun hasHiddenCharacters(text: String): Boolean =
     text.codePoints().anyMatch { Character.getType(it).toByte() in HIDDEN_TYPES }
 
 private val HIDDEN_TYPES =
-    setOf(Character.CONTROL, Character.FORMAT, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR)
+    setOf(
+        Character.CONTROL,
+        Character.FORMAT,
+        Character.SPACE_SEPARATOR,
+        Character.LINE_SEPARATOR,
+        Character.PARAGRAPH_SEPARATOR,
+        Character.SURROGATE,
+    )
 
 /** The port of a `redirect_uri` the bridge would relay, or null when it would not. */
 private fun loopbackCallbackPort(redirect: String): Int? =
@@ -211,8 +221,8 @@ private fun refused(reason: LinkRefusal) = LinkTarget.Refused(reason)
 
 private const val ASCII_LIMIT = 0x80
 
-// Longer than any link a person taps. Sign-in URLs with a long state stay well under it.
-private const val MAX_LINK_LENGTH = 2048
+// Your server's cap on a sign-in URL. A long OAuth URL with a claims parameter still fits.
+private const val MAX_LINK_LENGTH = MAX_AUTH_CALLBACK_URL_CHARS
 private const val MAX_PORT = 65_535
 
 /**

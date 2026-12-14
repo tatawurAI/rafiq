@@ -61,7 +61,20 @@ class LinkTargetTest {
 
     @Test
     fun a_link_with_invisible_or_reordering_characters_is_refused() {
-        for (char in listOf('\u202e', '\u200b', '\u2066', '\u2028', '\u2029', '\u0085', '\ufeff')) {
+        for (char in listOf(
+            '\u202e',
+            '\u200b',
+            '\u2066',
+            '\u2028',
+            '\u2029',
+            '\u0085',
+            '\ufeff',
+            '\u00a0',
+            '\u2003',
+            '\u3000',
+            '\ud800',
+            '\udc00',
+        )) {
             val link = "https://example.com/a${char}b"
             assertEquals(refused(MALFORMED), classifyLink(link, BRIDGE_HOST), "U+%04X".format(char.code))
         }
@@ -69,7 +82,8 @@ class LinkTargetTest {
 
     @Test
     fun a_link_longer_than_any_real_one_is_refused() {
-        val path = "a".repeat(2048 - "https://example.com/".length)
+        // The bridge's own cap on a sign-in URL, so a long OAuth URL with a claims parameter still opens.
+        val path = "a".repeat(4096 - "https://example.com/".length)
         assertEquals(page("https://example.com/$path"), classifyLink("https://example.com/$path", BRIDGE_HOST))
         assertEquals(refused(TOO_LONG), classifyLink("https://example.com/${path}b", BRIDGE_HOST))
     }

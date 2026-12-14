@@ -4,7 +4,9 @@ import ai.tatawur.rafiq.R
 import ai.tatawur.rafiq.client.web.PreviewClosed
 import ai.tatawur.rafiq.client.web.PreviewState
 import ai.tatawur.rafiq.client.web.WebUrl
+import ai.tatawur.rafiq.sessions.openInPhoneBrowser
 import ai.tatawur.rafiq.ui.theme.RafiqTheme
+import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,7 +24,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -34,7 +36,8 @@ fun PreviewBrowserRoute(
     onClose: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    val couldNotOpen = stringResource(R.string.link_could_not_open)
     // A ticket opens the preview once. A browser that comes back, after a fold recreated the activity, needs a
     // new one, and one that leaves must not keep the spent URL.
     DisposableEffect(viewModel) {
@@ -44,7 +47,10 @@ fun PreviewBrowserRoute(
     PreviewBrowserScreen(
         state = state,
         onBrowserFailed = viewModel::onBrowserFailed,
-        onOpenOutside = { url -> uriHandler.openUri(url) },
+        // Never openUri: it throws with the URL in its message when nothing can open it.
+        onOpenOutside = { url ->
+            if (!openInPhoneBrowser(context, url)) Toast.makeText(context, couldNotOpen, Toast.LENGTH_SHORT).show()
+        },
         onClose = onClose,
         onHttpError = viewModel::onMainFrameHttpError,
         onRetry = viewModel::retry,

@@ -194,9 +194,12 @@ class LinkOpener(
         current.value = null
     }
 
-    /** Your phone could not open [url], which [opens] handed out. Says so, without the URL. */
+    /**
+     * Your phone could not open [url], which [opens] handed out. Says so, without the URL, unless you have tapped
+     * another link since: its prompt stays. Confirming a page clears the prompt, so none is current until then.
+     */
     fun openFailed(url: String) {
-        current.value = LinkPrompt.CouldNotOpen(url)
+        current.compareAndSet(null, LinkPrompt.CouldNotOpen(url))
     }
 
     /** The session screen went away. Nothing it asked for opens later. */

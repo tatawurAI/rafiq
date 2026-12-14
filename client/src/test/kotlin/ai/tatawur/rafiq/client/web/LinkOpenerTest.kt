@@ -297,6 +297,21 @@ class LinkOpenerTest {
         }
 
     @Test
+    fun a_failed_open_does_not_replace_the_prompt_of_a_newer_link() =
+        runTest {
+            val h = Harness(this)
+            h.opener.onTap("https://example.com/first")
+            h.opener.confirm()
+            testScheduler.runCurrent()
+            h.opener.onTap("https://example.com/second")
+            val newer = h.opener.prompt.value
+
+            h.opener.openFailed("https://example.com/first")
+
+            assertEquals(newer, h.opener.prompt.value)
+        }
+
+    @Test
     fun only_a_sign_in_link_is_copied_as_sensitive() {
         val page = LinkTarget.PublicPage("https://example.com/")
         assertEquals(false, LinkPrompt.Confirm("https://example.com/", page).holdsSignIn)

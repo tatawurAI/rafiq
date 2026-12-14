@@ -182,7 +182,9 @@ private fun ToolOutput(output: String?) {
         remember(text, linkStyles) {
             buildAnnotatedString {
                 append(text)
-                for (range in findLinks(text)) {
+                // Only the start is scanned: it runs on the main thread, and a sign-in or a dev server prints
+                // its link early. findLinks is linear, so this bounds the work, not a worst case.
+                for (range in findLinks(text.take(MAX_LINK_SCAN_CHARS))) {
                     addLink(LinkAnnotation.Url(text.substring(range), linkStyles), range.first, range.last + 1)
                 }
             }
@@ -272,3 +274,5 @@ private fun ToolCardHeader(
         )
     }
 }
+
+private const val MAX_LINK_SCAN_CHARS = 64 * 1024

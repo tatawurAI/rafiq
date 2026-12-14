@@ -1,5 +1,7 @@
 package ai.tatawur.rafiq.client.web
 
+import org.junit.jupiter.api.Timeout
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -39,5 +41,31 @@ class TextLinksTest {
     @Test
     fun finds_nothing_that_is_not_a_web_url() {
         assertEquals(emptyList(), links("ssh://example.com file:///etc/passwd http:// and plain text"))
+    }
+
+    @Test
+    fun drops_markdown_emphasis_around_a_url() {
+        assertEquals(listOf("https://example.com/a"), links("**https://example.com/a**"))
+        assertEquals(listOf("https://x.com"), links("*https://x.com*"))
+        assertEquals(listOf("https://x.com"), links("_https://x.com_"))
+        assertEquals(listOf("https://x.com"), links("~~https://x.com~~"))
+        assertEquals(listOf("https://x.com/a"), links("see **https://x.com/a**."))
+    }
+
+    @Test
+    fun keeps_emphasis_characters_that_are_part_of_the_path() {
+        assertEquals(listOf("https://x.com/snake_case_"), links("https://x.com/snake_case_"))
+        assertEquals(listOf("https://x.com/~user/~"), links("https://x.com/~user/~"))
+    }
+
+    // Quadratic trimming would take minutes on 200 000 closers; linear trimming takes milliseconds. The
+    // separate thread lets the timeout fail the test instead of waiting for the loop to finish.
+    @Test
+    @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    fun trimming_is_linear_in_what_follows_the_url() {
+        assertEquals(listOf("https://a"), links("https://a" + ")".repeat(200_000)))
+        assertEquals(listOf("https://a"), links("https://a" + "*".repeat(200_000)))
+        val longPath = "https://a/" + "b".repeat(200_000)
+        assertEquals(listOf(longPath), links(longPath + "*".repeat(200_000)))
     }
 }

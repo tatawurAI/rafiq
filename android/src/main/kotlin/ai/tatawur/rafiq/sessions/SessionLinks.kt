@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -73,6 +74,8 @@ fun SessionLinkPrompt(
 ) {
     val system = LocalUriHandler.current
     val openSignIn by rememberUpdatedState(onOpenSignIn)
+    // Leaving the session screen ends what it started: a sign-in still waiting for its card does not open later.
+    DisposableEffect(links) { onDispose { links.screenGone() } }
     LaunchedEffect(links) {
         links.opens.collect { open ->
             when (open) {
@@ -135,7 +138,8 @@ internal fun LinkPromptDialog(
                 TextButton(onClick = onCopy) { Text(stringResource(R.string.link_copy)) }
             }
             TextButton(onClick = onDismiss) {
-                Text(stringResource(if (asks) R.string.link_cancel else R.string.link_close))
+                val cancels = asks || prompt is LinkPrompt.Opening
+                Text(stringResource(if (cancels) R.string.link_cancel else R.string.link_close))
             }
         },
     )

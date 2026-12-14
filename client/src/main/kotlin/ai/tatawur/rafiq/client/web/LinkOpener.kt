@@ -6,13 +6,15 @@ import ai.tatawur.rafiq.client.SignInStart
 import ai.tatawur.rafiq.client.TimelineItem
 import ai.tatawur.rafiq.protocol.api.SignInRefusal
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration
@@ -108,15 +110,22 @@ class LinkOpener(
     private val cardWait: Duration = DEFAULT_CARD_WAIT,
 ) {
     private val current = MutableStateFlow<LinkPrompt?>(null)
-    private val opened = Channel<LinkOpen>(Channel.BUFFERED)
+
+    // No replay, and the buffer serves only collectors present now: an open with no screen to carry it out is
+    // dropped, never delivered later to a screen that did not ask for it.
+    private val opened = MutableSharedFlow<LinkOpen>(extraBufferCapacity = 1, onBufferOverflow = DROP_OLDEST)
+    private var starting: Job? = null
 
     /** The prompt on screen, or null for none. */
     val prompt: StateFlow<LinkPrompt?> = current.asStateFlow()
 
-    /** Where to go, once per link opened. Collect it while the screen shows. */
-    val opens: Flow<LinkOpen> = opened.receiveAsFlow()
+    /** Where to go, once per link opened, to the collector present at that moment. Collect it while the screen shows. */
+    val opens: Flow<LinkOpen> = opened.asSharedFlow()
 
-    /** A tap on [url] in the Terminal or in Chat. Replaces a prompt still waiting for you. */
+    /**
+     * A tap on [url] in the Terminal or in Chat. Replaces a prompt still waiting for you. While a sign-in is
+     * starting, a tap is ignored: the "starting" prompt says to close it first.
+     */
     fun onTap(url: String) {
         if (current.value is LinkPrompt.Opening) return
         current.value =
@@ -132,7 +141,7 @@ class LinkOpener(
         when (val target = prompt.target) {
             is LinkTarget.PublicPage -> {
                 current.value = null
-                opened.trySend(LinkOpen.OutsideBrowser(target.url))
+                opened.tryEmit(LinkOpen.OutsideBrowser(target.url))
             }
 
             is LinkTarget.LoopbackPort -> {
@@ -150,22 +159,29 @@ class LinkOpener(
         }
     }
 
-    /** Closes the prompt. A request already sent still finishes, but opens nothing. */
+    /** Closes the prompt, and stops waiting for a sign-in it was starting. A request already sent opens nothing. */
     fun dismiss() {
+        starting?.cancel()
+        starting = null
         current.value = null
     }
+
+    /** The session screen went away. Nothing it asked for opens later. */
+    fun screenGone() = dismiss()
 
     private fun startSignIn(prompt: LinkPrompt.Confirm) {
         val target = prompt.target as? LinkTarget.RedirectSignIn ?: return
         val opening = LinkPrompt.Opening(prompt.url, target)
         current.value = opening
-        scope.launch {
-            val (open, next) = signIn(prompt.url, target.url)
-            // You closed it while waiting: nothing opens.
-            if (current.value !== opening) return@launch
-            current.value = next
-            open?.let { opened.send(it) }
-        }
+        starting?.cancel()
+        starting =
+            scope.launch {
+                val (open, next) = signIn(prompt.url, target.url)
+                // You closed it while waiting: nothing opens.
+                if (current.value !== opening) return@launch
+                current.value = next
+                open?.let { opened.tryEmit(it) }
+            }
     }
 
     private suspend fun signIn(

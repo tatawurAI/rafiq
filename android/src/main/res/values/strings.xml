@@ -249,7 +249,7 @@
   <string name="link_port_body">A preview of port %1$d on your server, if this session listens on it.</string>
   <string name="link_sign_in_title">Sign in at %1$s?</string>
   <string name="link_sign_in_body">Your server starts the sign-in for this session, then the sign-in browser opens. When it returns to localhost, your server passes it on to the tool that asked.</string>
-  <string name="link_sign_in_starting">Starting the sign-in on your server.</string>
+  <string name="link_sign_in_starting">Starting the sign-in on your server. To open another link, cancel this first.</string>
   <string name="link_open">Open</string>
   <string name="link_copy">Copy link</string>
   <string name="link_cancel">Cancel</string>

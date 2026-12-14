@@ -18,6 +18,7 @@ import ai.tatawur.rafiq.protocol.api.ProjectsOverview
 import ai.tatawur.rafiq.protocol.api.SignInRefusal
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
 import ai.tatawur.rafiq.protocol.api.UploadedImage
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -50,9 +51,22 @@ class LinkOpenerTest {
         val ports = mutableListOf<Int>()
         val opens = mutableListOf<LinkOpen>()
         val opener = LinkOpener(repository, "s-1", "studio.example.com", scope.backgroundScope, { ports += it })
+        private val background = scope.backgroundScope
+        private var screen: Job? = null
 
         init {
-            scope.backgroundScope.launch { opener.opens.collect { opens += it } }
+            show()
+        }
+
+        /** The session screen composes and starts collecting opens, as SessionLinkPrompt does. */
+        fun show() {
+            screen = background.launch { opener.opens.collect { opens += it } }
+        }
+
+        /** The session screen goes away: its collector stops. */
+        fun leave() {
+            screen?.cancel()
+            screen = null
         }
     }
 
@@ -197,6 +211,79 @@ class LinkOpenerTest {
                 h.opener.dismiss()
             }
             assertEquals(emptyList(), h.opens)
+        }
+
+    @Test
+    fun a_sign_in_whose_card_arrives_after_you_left_does_not_open_when_you_come_back() =
+        runTest {
+            val h = Harness(this)
+            h.repository.signInResult = CommandResult.Ok(SignInStart.Started("au-1"))
+
+            h.opener.onTap(signInUrl)
+            h.opener.confirm()
+            testScheduler.runCurrent()
+            h.leave()
+            h.repository.showCard("auth:au-1")
+            testScheduler.runCurrent()
+            h.show()
+            testScheduler.runCurrent()
+
+            assertEquals(emptyList(), h.opens)
+        }
+
+    @Test
+    fun a_public_page_confirmed_with_no_screen_to_open_it_is_dropped() =
+        runTest {
+            val h = Harness(this)
+            h.leave()
+            testScheduler.runCurrent()
+
+            h.opener.onTap("https://example.com/docs")
+            h.opener.confirm()
+            h.show()
+            testScheduler.runCurrent()
+
+            assertEquals(emptyList(), h.opens)
+        }
+
+    @Test
+    fun leaving_the_screen_stops_the_wait_for_the_card() =
+        runTest {
+            val h = Harness(this)
+            h.repository.signInResult = CommandResult.Ok(SignInStart.Started("au-1"))
+
+            h.opener.onTap(signInUrl)
+            h.opener.confirm()
+            testScheduler.runCurrent()
+            assertEquals(1, h.repository.screen.subscriptionCount.value)
+            h.opener.screenGone()
+            testScheduler.runCurrent()
+
+            // Nothing waits on the session any more, before any card arrives.
+            assertEquals(0, h.repository.screen.subscriptionCount.value)
+            assertNull(h.opener.prompt.value)
+            h.repository.showCard("auth:au-1")
+            testScheduler.runCurrent()
+            assertEquals(emptyList(), h.opens)
+        }
+
+    @Test
+    fun a_tap_while_a_sign_in_starts_is_ignored_and_a_second_confirm_starts_nothing() =
+        runTest {
+            val h = Harness(this)
+            h.repository.signInResult = CommandResult.Ok(SignInStart.Started("au-1"))
+            val opening = LinkPrompt.Opening(signInUrl, LinkTarget.RedirectSignIn(signInUrl, 8085))
+
+            h.opener.onTap(signInUrl)
+            h.opener.confirm()
+            testScheduler.runCurrent()
+            h.opener.onTap("https://example.com/other")
+            assertEquals(opening, h.opener.prompt.value)
+            h.opener.confirm()
+            testScheduler.runCurrent()
+
+            assertEquals(listOf(signInUrl), h.repository.signIns)
+            assertEquals(opening, h.opener.prompt.value)
         }
 
     private class FakeLinks : SessionRepository {

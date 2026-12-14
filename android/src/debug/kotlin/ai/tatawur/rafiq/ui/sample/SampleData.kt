@@ -14,7 +14,9 @@ import ai.tatawur.rafiq.protocol.ApprovalDetail
 import ai.tatawur.rafiq.protocol.ApprovalOption
 import ai.tatawur.rafiq.protocol.ApprovalOptionKind
 import ai.tatawur.rafiq.protocol.ContentBlock
+import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
+import ai.tatawur.rafiq.protocol.OpenPort
 import ai.tatawur.rafiq.protocol.Session
 import ai.tatawur.rafiq.protocol.ThreadKind
 import ai.tatawur.rafiq.protocol.ToolCallKind
@@ -63,6 +65,15 @@ internal val docsReply =
     | `docs/index.md` | Points to the new page from the top of the [docs](https://example.com/docs) | 3 | Live |
     | `docs/setup.md` | Drops the old install steps that the new page replaces | 0 | Preview |
     """.trimIndent()
+
+/**
+ * The ports `weather-app` listens on, as its latest `session_ports_changed` lists them. Port 5173 opens in the
+ * sample. Port 8000 finds every slot busy until you agree to close a preview.
+ */
+internal val weatherPorts =
+    EventPayload.SessionPortsChanged(
+        listOf(OpenPort(5173, "node on port 5173"), OpenPort(8000, "python3 on port 8000")),
+    )
 
 /** The approval `weather-app` asks for once its long reply has finished. */
 internal fun weatherApproval(toolCallId: String) =
@@ -204,7 +215,7 @@ private fun weatherState(now: Long): SessionScreenState {
                             "src/forecast/Units.kt (modified)",
                             url = null,
                         ),
-                    ),
+                    ) + weatherPorts.ports.mapIndexed { index, port -> portOpened(14L + index, port) },
                 ids.WEATHER_RESEARCH to
                     listOf(
                         text("research-task", 8, MessageRole.USER, "Map every unit field the forecast API returns."),
@@ -218,8 +229,15 @@ private fun weatherState(now: Long): SessionScreenState {
                         text("tests-done", 13, MessageRole.AGENT, "Twelve tests now pin the parser. All pass."),
                     ),
             ),
+        openPorts = weatherPorts.ports,
     )
 }
+
+/** The card the reducer adds when a port first shows in a `session_ports_changed`. */
+private fun portOpened(
+    seq: Long,
+    port: OpenPort,
+) = TimelineItem.PortOpened("port:$seq:${port.port}", seq, port.port, port.label)
 
 private fun apiState(now: Long): SessionScreenState {
     val ids = SampleIds

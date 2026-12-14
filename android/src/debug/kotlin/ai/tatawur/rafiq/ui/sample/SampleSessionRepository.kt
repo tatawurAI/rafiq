@@ -274,55 +274,93 @@ class SampleSessionRepository(
 
     override suspend fun openPreview(previewId: String): CommandResult<PreviewOpenResponse> = CommandResult.NotFound
 
+    // The other sessions' previews that hold the sample's slots, until you close one.
+    private val closedPreviews = mutableSetOf<String>()
+
     /**
      * Port [SAMPLE_OPEN_PORT] opens: its preview card appears, as `preview_available` would add it. Port
-     * [SAMPLE_BUSY_PORT] finds every slot busy. Any other port is not the session's.
+     * [SAMPLE_BUSY_PORT] finds every slot busy until you close one of the busy previews. Any other port is not the
+     * session's.
      */
     override suspend fun openPort(
         sessionId: String,
         port: Int,
-    ): CommandResult<PortOpen> =
-        when (port) {
-            SAMPLE_OPEN_PORT -> {
+    ): CommandResult<PortOpen> {
+        val busy = busyPreviews(nowMs()).filterNot { it.id in closedPreviews }
+        return when {
+            port != SAMPLE_OPEN_PORT && port != SAMPLE_BUSY_PORT -> {
+                CommandResult.NotFound
+            }
+
+            port == SAMPLE_BUSY_PORT && busy.size == SAMPLE_SLOTS -> {
+                CommandResult.Ok(PortOpen.SlotsBusy(busy))
+            }
+
+            else -> {
+                val label =
+                    states.value[sessionId]
+                        ?.openPorts
+                        ?.firstOrNull { it.port == port }
+                        ?.label
                 val preview =
                     PortPreviewResponse(
                         "pv-sample-$port",
                         "https://preview.example.ts.net:8443",
-                        "node on port $port",
+                        label ?: "node on port $port",
                         port,
                     )
                 addPreview(sessionId, preview)
                 CommandResult.Ok(PortOpen.Opened(preview))
             }
+        }
+    }
 
-            SAMPLE_BUSY_PORT -> {
-                CommandResult.Ok(PortOpen.SlotsBusy(busyPreviews(nowMs())))
-            }
-
-            else -> {
-                CommandResult.NotFound
+    /** Frees a busy preview's slot, and ends a sample preview: its card says so and its port can open again. */
+    override suspend fun closePreview(previewId: String): CommandResult<Unit> {
+        closedPreviews += previewId
+        for (sessionId in states.value.keys) {
+            updateState(sessionId) { state ->
+                state.copy(
+                    openPorts =
+                        state.openPorts.map {
+                            if (it.previewId ==
+                                previewId
+                            ) {
+                                it.copy(previewId = null)
+                            } else {
+                                it
+                            }
+                        },
+                    timelines =
+                        state.timelines.mapValues { (_, items) ->
+                            items.map {
+                                if (it is TimelineItem.Notice &&
+                                    it.key == "preview:$previewId"
+                                ) {
+                                    it.copy(url = null)
+                                } else {
+                                    it
+                                }
+                            }
+                        },
+                )
             }
         }
-
-    override suspend fun closePreview(previewId: String): CommandResult<Unit> = CommandResult.Ok(Unit)
+        return CommandResult.Ok(Unit)
+    }
 
     override suspend fun startSignIn(
         sessionId: String,
         url: String,
     ): CommandResult<SignInStart> = CommandResult.NotFound
 
+    /** Adds the preview's card, in place of an ended one for the same preview, and marks its port as previewed. */
     private fun addPreview(
         sessionId: String,
         preview: PortPreviewResponse,
     ) = updateState(sessionId) { state ->
         val key = "preview:${preview.id}"
         val threadId = state.mainThread?.id ?: return@updateState state
-        if (state.timelines.values
-                .flatten()
-                .any { it.key == key }
-        ) {
-            return@updateState state
-        }
         val notice =
             TimelineItem.Notice(
                 key,
@@ -332,7 +370,13 @@ class SampleSessionRepository(
                 preview.url,
                 NoticeDetail.Preview(preview.id, preview.label, preview.port),
             )
-        state.copy(timelines = state.timelines + (threadId to state.timelines[threadId].orEmpty() + notice))
+        state.copy(
+            timelines =
+                state.timelines.mapValues { (_, items) -> items.filterNot { it.key == key } } +
+                    (threadId to state.timelines[threadId].orEmpty().filterNot { it.key == key } + notice),
+            openPorts =
+                state.openPorts.map { if (it.port == preview.port) it.copy(previewId = preview.id) else it },
+        )
     }
 
     private suspend fun resolve(
@@ -495,6 +539,7 @@ class SampleSessionRepository(
         const val TOOL_RUN_MS = 1_800L
         const val SAMPLE_OPEN_PORT = 5173
         const val SAMPLE_BUSY_PORT = 8000
+        const val SAMPLE_SLOTS = 2
         const val DOCS_PORT = 3000
         const val API_PORT = 4000
         const val BUSY_MINUTES_AGO_MS = 12 * 60_000L

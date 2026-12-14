@@ -20,9 +20,11 @@ import ai.tatawur.rafiq.protocol.ApprovalOption
 import ai.tatawur.rafiq.protocol.ApprovalOptionKind
 import ai.tatawur.rafiq.protocol.DeliveryState
 import ai.tatawur.rafiq.protocol.EventPayload
+import ai.tatawur.rafiq.protocol.OpenPort
 import ai.tatawur.rafiq.protocol.Session
 import ai.tatawur.rafiq.protocol.ThreadKind
 import ai.tatawur.rafiq.protocol.api.AuthCallbackResponse
+import ai.tatawur.rafiq.protocol.api.BusyPreview
 import ai.tatawur.rafiq.protocol.api.HookSetupPreview
 import ai.tatawur.rafiq.protocol.api.ImageErrorCodes
 import ai.tatawur.rafiq.protocol.api.PortPreviewResponse
@@ -49,6 +51,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SessionViewModelTest {
@@ -83,7 +86,9 @@ class SessionViewModelTest {
         var uploadResult: CommandResult<UploadedImage> = CommandResult.Ok(UploadedImage("img-1", "image/png", 3, 1))
         val uploads = mutableListOf<ByteArray>()
         var openPortResult: CommandResult<PortOpen> = CommandResult.NotFound
+        val openPortResults = ArrayDeque<CommandResult<PortOpen>>()
         val openedPorts = mutableListOf<Int>()
+        val closedPreviews = mutableListOf<String>()
 
         val link = MutableStateFlow<ConnectionState>(ConnectionState.Live)
         override val connection: StateFlow<ConnectionState> = link
@@ -170,9 +175,13 @@ class SessionViewModelTest {
         override suspend fun openPort(
             sessionId: String,
             port: Int,
-        ): CommandResult<PortOpen> = openPortResult.also { openedPorts += port }
+        ): CommandResult<PortOpen> =
+            (openPortResults.removeFirstOrNull() ?: openPortResult).also { openedPorts += port }
 
-        override suspend fun closePreview(previewId: String): CommandResult<Unit> = CommandResult.NotFound
+        override suspend fun closePreview(previewId: String): CommandResult<Unit> {
+            closedPreviews += previewId
+            return CommandResult.Ok(Unit)
+        }
 
         override suspend fun startSignIn(
             sessionId: String,
@@ -231,10 +240,35 @@ class SessionViewModelTest {
             )
         }
 
+    private val preview = PortPreviewResponse("pv-1", "https://server.example.ts.net:8443", "node on port 5173", 5173)
+
+    /** The preview's card, as its `preview_available` event adds it to the session. */
+    private fun SessionScreenState.withPreviewCard(): SessionScreenState {
+        val notice =
+            TimelineItem.Notice(
+                "preview:${preview.id}",
+                1,
+                NoticeKind.PREVIEW,
+                preview.label,
+                preview.url,
+                NoticeDetail.Preview(preview.id, preview.label, preview.port),
+            )
+        return copy(timelines = mapOf("t-main" to listOf(notice)))
+    }
+
+    // Two previews last used at the same time, and a newer one. The tie goes to the lower id.
+    private val busy =
+        PortOpen.SlotsBusy(
+            listOf(
+                BusyPreview("pv-newer", "s-2", 3000, "node on port 3000", 2_000),
+                BusyPreview("pv-old-b", "s-3", 4000, "python3 on port 4000", 1_000),
+                BusyPreview("pv-old-a", "s-3", 4001, "ruby on port 4001", 1_000),
+            ),
+        )
+
     @Test
     fun an_opened_port_opens_its_preview_once_the_preview_is_in_the_session() =
         runTest(dispatcher) {
-            val preview = PortPreviewResponse("pv-1", "https://server.example.ts.net:8443", "node on port 5173", 5173)
             val repository =
                 FakeRepository(screen()).apply {
                     openPortResult =
@@ -247,23 +281,49 @@ class SessionViewModelTest {
             // The preview browser reads the preview from the session, so nothing opens before its event arrives.
             assertEquals(null, viewModel.state.value.previewToOpen)
 
-            repository.screen.update { state ->
-                val notice =
-                    TimelineItem.Notice(
-                        "preview:pv-1",
-                        1,
-                        NoticeKind.PREVIEW,
-                        preview.label,
-                        preview.url,
-                        NoticeDetail.Preview(preview.id, preview.label, preview.port),
-                    )
-                state.copy(timelines = mapOf("t-main" to listOf(notice)))
-            }
+            repository.screen.update { it.withPreviewCard() }
             assertEquals(listOf(5173), repository.openedPorts)
             assertEquals("pv-1", viewModel.state.value.previewToOpen)
 
             viewModel.previewOpened()
             assertEquals(null, viewModel.state.value.previewToOpen)
+        }
+
+    @Test
+    fun a_preview_that_never_reaches_the_session_says_so_and_does_not_open_later() =
+        runTest(dispatcher) {
+            val repository =
+                FakeRepository(screen()).apply {
+                    openPortResult =
+                        CommandResult.Ok(PortOpen.Opened(preview))
+                }
+            val viewModel = SessionViewModel(repository, "s-1")
+            backgroundScope.launch { viewModel.state.collect {} }
+
+            viewModel.openPort(5173)
+            testScheduler.advanceTimeBy(14.seconds)
+            assertEquals(null, viewModel.state.value.feedback)
+
+            testScheduler.advanceTimeBy(2.seconds)
+            assertEquals(PreviewNotOpenedFeedback, viewModel.state.value.feedback)
+
+            // The wait has ended: a preview arriving now does not pop open on its own.
+            repository.screen.update { it.withPreviewCard() }
+            assertEquals(null, viewModel.state.value.previewToOpen)
+        }
+
+    @Test
+    fun a_port_with_a_preview_opens_it_again_without_a_new_claim() =
+        runTest(dispatcher) {
+            val ports = listOf(OpenPort(5173, preview.label, previewId = preview.id))
+            val repository = FakeRepository(screen().copy(openPorts = ports).withPreviewCard())
+            val viewModel = SessionViewModel(repository, "s-1")
+            backgroundScope.launch { viewModel.state.collect {} }
+
+            viewModel.openPort(5173)
+
+            assertEquals(emptyList(), repository.openedPorts)
+            assertEquals("pv-1", viewModel.state.value.previewToOpen)
         }
 
     @Test
@@ -275,7 +335,7 @@ class SessionViewModelTest {
 
             viewModel.openPort(5173)
 
-            assertEquals(Feedback.NotFound, viewModel.state.value.feedback)
+            assertEquals(PortGoneFeedback, viewModel.state.value.feedback)
             assertEquals(null, viewModel.state.value.previewToOpen)
         }
 
@@ -343,6 +403,62 @@ class SessionViewModelTest {
                 assertEquals(1, viewModel.state.value.earlierTabs, "phone at $phoneNow")
                 collecting.cancel()
             }
+        }
+
+    @Test
+    fun busy_slots_ask_to_close_the_least_recently_used_preview_and_yes_closes_it_then_opens() =
+        runTest(dispatcher) {
+            val repository =
+                FakeRepository(screen()).apply {
+                    openPortResults += CommandResult.Ok(busy)
+                    openPortResults += CommandResult.Ok(PortOpen.Opened(preview))
+                }
+            val viewModel = SessionViewModel(repository, "s-1")
+            backgroundScope.launch { viewModel.state.collect {} }
+
+            viewModel.openPort(5173)
+            assertEquals(ClosePreviewPrompt(5173, busy.previews[2]), viewModel.state.value.closePrompt)
+            assertEquals(emptyList(), repository.closedPreviews, "nothing closes before you answer")
+
+            viewModel.closeAndOpen()
+            repository.screen.update { it.withPreviewCard() }
+
+            assertEquals(listOf("pv-old-a"), repository.closedPreviews)
+            assertEquals(listOf(5173, 5173), repository.openedPorts)
+            assertEquals(null, viewModel.state.value.closePrompt)
+            assertEquals("pv-1", viewModel.state.value.previewToOpen)
+        }
+
+    @Test
+    fun no_on_the_close_prompt_closes_nothing_and_opens_nothing() =
+        runTest(dispatcher) {
+            val repository = FakeRepository(screen()).apply { openPortResult = CommandResult.Ok(busy) }
+            val viewModel = SessionViewModel(repository, "s-1")
+            backgroundScope.launch { viewModel.state.collect {} }
+
+            viewModel.openPort(8000)
+            viewModel.keepPreviews()
+
+            assertEquals(null, viewModel.state.value.closePrompt)
+            assertEquals(emptyList(), repository.closedPreviews)
+            assertEquals(listOf(8000), repository.openedPorts)
+            assertEquals(null, viewModel.state.value.feedback)
+        }
+
+    @Test
+    fun slots_still_busy_after_a_close_say_so_and_ask_nothing_more() =
+        runTest(dispatcher) {
+            val repository = FakeRepository(screen()).apply { openPortResult = CommandResult.Ok(busy) }
+            val viewModel = SessionViewModel(repository, "s-1")
+            backgroundScope.launch { viewModel.state.collect {} }
+
+            viewModel.openPort(8000)
+            viewModel.closeAndOpen()
+
+            assertEquals(listOf("pv-old-a"), repository.closedPreviews)
+            assertEquals(listOf(8000, 8000), repository.openedPorts)
+            assertEquals(null, viewModel.state.value.closePrompt)
+            assertEquals(SlotsBusyFeedback, viewModel.state.value.feedback)
         }
 
     private val picture = PreparedImage(byteArrayOf(1, 2, 3), "image/png", PixelSize(1, 1))

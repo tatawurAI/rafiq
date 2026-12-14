@@ -66,6 +66,7 @@ class PreviewRoutesTest {
                     rig.previews,
                     PerDeviceRateLimit(now = { rig.nowMs }),
                     PerDeviceRateLimit(now = { rig.nowMs }),
+                    PerDeviceRateLimit(now = { rig.nowMs }),
                     LoggingAuditLog(audit::add),
                 ) {
                     it.attributes[DevicePrincipalKey].deviceId
@@ -318,6 +319,36 @@ class PreviewRoutesTest {
             val unknown = closePreview("pv_nothing")
             assertEquals(HttpStatusCode.NotFound, unknown.status)
             assertEquals("unknown_preview", unknown.code())
+        }
+
+    @Test
+    fun the_eleventh_close_in_a_minute_is_refused() =
+        testApplication {
+            module()
+            val preview = rig.openPreview()
+            repeat(10) { assertEquals(HttpStatusCode.NoContent, closePreview(preview.id).status) }
+            val refused = closePreview(preview.id)
+            assertEquals(HttpStatusCode.TooManyRequests, refused.status)
+            assertEquals("too_many_attempts", refused.code())
+            assertEquals("60", refused.headers[HttpHeaders.RetryAfter])
+            rig.nowMs += 60_000
+            assertEquals(HttpStatusCode.NoContent, closePreview(preview.id).status)
+        }
+
+    @Test
+    fun ending_a_preview_forgets_its_tickets_and_cookies() =
+        testApplication {
+            module()
+            val preview = rig.openPreview()
+            val cookie = rig.enter(preview).substringAfter('=')
+            val unused = rig.ticketPath(preview).substringAfter("ticket=")
+            assertEquals(rig.deviceId, rig.previews.tickets.deviceFor(cookie, preview.id))
+
+            assertEquals(HttpStatusCode.NoContent, closePreview(preview.id).status)
+
+            assertEquals(null, rig.previews.tickets.deviceFor(cookie, preview.id))
+            val swapped = runBlocking { rig.previews.tickets.swap(unused, preview.id) { true } }
+            assertEquals(Redemption.Refused(Redemption.UNKNOWN, null), swapped)
         }
 
     @Test

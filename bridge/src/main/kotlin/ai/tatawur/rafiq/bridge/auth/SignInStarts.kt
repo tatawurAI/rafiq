@@ -4,8 +4,6 @@ import ai.tatawur.rafiq.bridge.server.AuditLog
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.api.AuthRelayErrorCodes
 import ai.tatawur.rafiq.protocol.api.SignInRefusal
-import java.net.URI
-import java.net.URISyntaxException
 
 /**
  * Sign-ins started from a link you tapped in a session (ADR 0017, part 3), for `POST /sessions/{id}/sign-in`. Your
@@ -101,13 +99,12 @@ class SignInStarts(
     companion object {
         private const val LIMITED_RETRY_SECONDS = 60L
 
-        /** The provider a card names: the sign-in page's host, or nothing when it has none. */
-        internal fun providerOf(url: String): String =
-            try {
-                URI(url).host.orEmpty()
-            } catch (_: URISyntaxException) {
-                ""
-            }
+        /**
+         * The provider a card names, as for a sign-in an agent reports: a known provider's name, or the page's host
+         * name in lowercase with no trailing dot ([SignInPage.parse]). Empty for a URL that is no sign-in page, which
+         * [AuthFlows.openRedirect] refuses anyway.
+         */
+        internal fun providerOf(url: String): String = SignInPage.parse(url)?.let { it.provider ?: it.host }.orEmpty()
 
         /** The wire form of a refusal. */
         internal fun refusalOf(reason: RedirectRefusal): SignInRefusal =

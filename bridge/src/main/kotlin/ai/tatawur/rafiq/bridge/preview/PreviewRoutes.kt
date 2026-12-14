@@ -29,16 +29,18 @@ import io.ktor.server.routing.post
  *   when the port is not the session's, or is never offered; 409 [SlotsBusyError] listing every preview that holds a
  *   slot, none of which is closed; 429 `too_many_attempts` past [portLimit].
  * - `POST /previews/{id}/close`: ends a preview now and frees its slot. 204, also for one that already ended; 404
- *   `unknown_preview` for an id the bridge never had.
+ *   `unknown_preview` for an id the bridge never had; 429 `too_many_attempts` past [closeLimit].
  *
  * @param limit the open route's calls per device.
  * @param portLimit the port route's calls per device, so a flood of Open taps cannot churn slots.
+ * @param closeLimit the close route's calls per device.
  */
 @Suppress("LongParameterList") // Two limits, the audit and the device of a call, each passed in so tests set them.
 internal fun Route.previewRoutes(
     previews: Previews,
     limit: PerDeviceRateLimit,
     portLimit: PerDeviceRateLimit,
+    closeLimit: PerDeviceRateLimit,
     audit: AuditLog,
     deviceOf: (ApplicationCall) -> String,
 ) {
@@ -47,6 +49,17 @@ internal fun Route.previewRoutes(
     post("/previews/{id}/close") {
         val device = deviceOf(call)
         val id = call.parameters["id"].orEmpty()
+        closeLimit.take(device)?.let { wait ->
+            audit.preview(device, null, id, null, PreviewErrorCodes.TOO_MANY_ATTEMPTS)
+            call.response.header(HttpHeaders.RetryAfter, wait.toString())
+            call.respond(
+                HttpStatusCode.TooManyRequests,
+                ApiError(
+                    ApiErrorDetail(PreviewErrorCodes.TOO_MANY_ATTEMPTS, "Too many previews closed. Wait a moment."),
+                ),
+            )
+            return@post
+        }
         val found = previews.registry.lookup(id)
         if (found == PreviewLookup.Unknown) {
             audit.preview(device, null, id, null, PreviewErrorCodes.UNKNOWN_PREVIEW)

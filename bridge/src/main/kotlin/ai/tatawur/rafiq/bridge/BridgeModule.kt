@@ -127,7 +127,16 @@ fun Application.bridgeModule(
         push?.let { pushRoutes(it, deviceOf) }
         signIns?.let { authRoutes(it, deviceOf) }
         signInStarts?.let { signInStartRoutes(it, deviceOf) }
-        previews?.let { previewRoutes(it, PerDeviceRateLimit(), PerDeviceRateLimit(), audit, deviceOf) }
+        previews?.let {
+            previewRoutes(
+                it,
+                PerDeviceRateLimit(),
+                PerDeviceRateLimit(),
+                PerDeviceRateLimit(),
+                audit,
+                deviceOf,
+            )
+        }
         uploads?.let { imageRoutes(it, sessions, PerDeviceRateLimit(), audit, deviceOf) }
         if (devPage) devRoutes(sessions)
         // Open to any caller on purpose, though the host and origin checks still apply: it reveals only

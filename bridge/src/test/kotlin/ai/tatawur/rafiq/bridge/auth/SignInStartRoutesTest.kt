@@ -180,6 +180,17 @@ class SignInStartRoutesTest {
         }
 
     @Test
+    fun the_card_names_the_provider_as_for_a_sign_in_an_agent_reports() =
+        started { http ->
+            ports.listen(SESSION, tool.port)
+            val url = signInUrl().replace("https://accounts.example.com/", "https://Accounts.Example.COM./")
+
+            assertEquals(HttpStatusCode.OK, http.signIn(url).status)
+
+            assertEquals("accounts.example.com", signInsInLog().single().provider)
+        }
+
+    @Test
     fun a_redirect_port_of_another_session_or_of_nothing_opens_nothing() =
         started { http ->
             // ADR 0017, attack 4.

@@ -119,7 +119,7 @@ class LinkOpener(
     /** The prompt on screen, or null for none. */
     val prompt: StateFlow<LinkPrompt?> = current.asStateFlow()
 
-    /** Where to go, once per link opened, to the collector present at that moment. Collect it while the screen shows. */
+    /** Where to go, once per link opened, to the collector present at that moment. Collect while the screen shows. */
     val opens: Flow<LinkOpen> = opened.asSharedFlow()
 
     /**

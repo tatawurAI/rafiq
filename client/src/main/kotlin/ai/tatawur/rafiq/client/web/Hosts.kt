@@ -51,17 +51,18 @@ internal fun isLoopbackHost(host: String): Boolean {
  * True for a host that is not a public name on the internet: any IP literal, a single-label name, the names
  * of local and private networks (`.local`, `.internal`, `.lan`, `.corp`, `.home`, `.intranet`, `.localdomain`,
  * `.private`, `.box`, anything under `.arpa`), the special-use names that never resolve publicly (`.test`,
- * `.example`, `.invalid`, `.onion`) and tailnets (`.ts.net`). The browsers do not let a page reach these, so
- * a sign-in page or a preview cannot probe your phone's network or your tailnet.
+ * `.example`, `.invalid`, `.onion`) and tailnets (`.ts.net`, `.beta.tailscale.net`). The browsers do not let a
+ * page reach these, so a sign-in page or a preview cannot probe your phone's network or your tailnet.
  *
- * This is a check on the name only. A public name that resolves to a private address, such as `*.nip.io`,
- * cannot be caught by string.
+ * This is a check on the name only, and that is an accepted limit: a public name that resolves to a private
+ * address, such as `*.nip.io` or a DNS record you point at your LAN, cannot be caught by string.
  */
 internal fun isPrivateNetworkHost(host: String): Boolean {
     val name = canonicalHost(host) ?: return true
     return name.startsWith("[") ||
-        // A numeric last label is never a public name. Browsers read it as an IPv4 address or refuse it.
-        parseIpv4Part(name.substringAfterLast('.')) != null ||
+        // A numeric last label is never a public name. Browsers read it as an IPv4 address or refuse it. The
+        // shape alone decides, so a number too large to parse is refused too.
+        NUMERIC_LABEL.matches(name.substringAfterLast('.')) ||
         '.' !in name ||
         PRIVATE_SUFFIXES.any { name == it.removePrefix(".") || name.endsWith(it) }
 }
@@ -84,7 +85,11 @@ private val PRIVATE_SUFFIXES =
         ".invalid",
         ".onion",
         ".ts.net",
+        ".beta.tailscale.net",
     )
+
+// Decimal, octal or hex digits only: what a browser would read as the last part of an IPv4 address.
+private val NUMERIC_LABEL = Regex("[0-9]+|0[xX][0-9a-fA-F]*")
 
 /** The hosts a sign-in callback may name, exactly as ADR 0015 lists them. */
 internal val CALLBACK_HOSTS = setOf("localhost", "127.0.0.1", "[::1]")

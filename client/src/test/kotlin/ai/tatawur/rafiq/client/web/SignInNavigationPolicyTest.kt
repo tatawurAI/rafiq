@@ -66,6 +66,29 @@ class SignInNavigationPolicyTest {
         assertNull(CallbackMatch.of("$signInUrl&state=s2"))
     }
 
+    // Zero padding past twelve digits once made a part unreadable as a number, so the host passed as a public
+    // name. Browsers read these as the addresses they spell.
+    @Test
+    fun a_zero_padded_address_is_blocked_in_every_base() {
+        val loopback = block(BlockReason.LOOPBACK)
+        val private = block(BlockReason.PRIVATE_NETWORK)
+        val rows =
+            mapOf(
+                "https://127.0.0.00000000000001/" to loopback,
+                "https://0177.0.0.00000000000000001/" to loopback,
+                "https://0x7f.0.0.0x00000000000001/" to loopback,
+                "https://192.168.1.00000000000001/" to private,
+                "https://0300.0250.01.000000000000001/" to private,
+                "https://0xc0.0xa8.1.0x00000000000001/" to private,
+                "https://100.64.0.00000000000001/" to private,
+                "https://0144.0100.0.0000000000000001/" to private,
+                "https://100.64.0.0x00000000000001/" to private,
+                "https://1.2.3.99999999999999999999/" to private,
+                "https://login.example.0x1/" to private,
+            )
+        for ((url, expected) in rows) assertEquals(expected, policy.decide(url, NAVIGATION), url)
+    }
+
     companion object {
         private const val CALLBACK = 49152
         private const val OTHER = 49153

@@ -102,6 +102,8 @@ internal fun parseIpv4Part(part: String): Long? {
             else -> part to 10
         }
     if (digits.isEmpty()) return if (radix == 16) 0L else null
-    if (digits.length > 12) return null
-    return digits.toLongOrNull(radix)?.takeIf { it >= 0 }
+    // Leading zeros change nothing for a browser, so they must not push a part past the length cap.
+    val significant = digits.trimStart('0').ifEmpty { "0" }
+    if (significant.length > 12) return null
+    return significant.toLongOrNull(radix)?.takeIf { it >= 0 }
 }

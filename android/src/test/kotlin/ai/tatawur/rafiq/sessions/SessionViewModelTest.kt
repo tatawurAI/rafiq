@@ -519,6 +519,22 @@ class SessionViewModelTest {
         }
 
     @Test
+    fun a_gone_session_and_an_old_bridge_say_what_they_are_not_that_the_port_went_away() =
+        runTest(dispatcher) {
+            val repository = FakeRepository(screen())
+            val viewModel = SessionViewModel(repository, "s-1")
+            backgroundScope.launch { viewModel.state.collect {} }
+
+            repository.openPortResult = CommandResult.Failed("session_not_found", "No such session.")
+            viewModel.openPort(5173)
+            assertEquals(Feedback.NotFound, viewModel.state.value.feedback)
+
+            repository.openPortResult = CommandResult.Failed("http_404", "The bridge answered with HTTP 404.")
+            viewModel.openPort(5173)
+            assertEquals(Feedback.Failed("The bridge answered with HTTP 404."), viewModel.state.value.feedback)
+        }
+
+    @Test
     fun busy_slots_ask_to_close_the_least_recently_used_preview_and_yes_closes_it_then_opens() =
         runTest(dispatcher) {
             val repository =

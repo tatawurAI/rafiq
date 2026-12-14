@@ -19,6 +19,7 @@ import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
 import ai.tatawur.rafiq.protocol.QUESTION_ANSWERS_OPTION
+import ai.tatawur.rafiq.protocol.api.FileErrorCodes
 import ai.tatawur.rafiq.protocol.api.SendRefusal
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
 import androidx.lifecycle.ViewModel
@@ -496,8 +497,7 @@ class SessionViewModel(
             }
 
             null -> {
-                val feedback = if (result == CommandResult.NotFound) PortGoneFeedback else result.feedback()
-                local.update { it.copy(feedback = feedback) }
+                local.update { it.copy(feedback = result.portFeedback()) }
             }
         }
     }
@@ -594,6 +594,18 @@ class SessionViewModel(
     }
 
     private companion object {
+        /**
+         * Why a port did not open. Only NotFound means the port went away. A gone session, which the bridge answers
+         * with a 404 of its own, reads as the session it is. Anything else, an old bridge's bare 404 included,
+         * keeps the usual feedback.
+         */
+        fun CommandResult<*>.portFeedback(): Feedback? =
+            when {
+                this == CommandResult.NotFound -> PortGoneFeedback
+                this is CommandResult.Failed && code == FileErrorCodes.SESSION_NOT_FOUND -> Feedback.NotFound
+                else -> feedback()
+            }
+
         /** Whether the preview's card is in the session and can still be opened. */
         fun SessionScreenState.hasOpenPreview(previewId: String): Boolean =
             timelines.values.any { items ->

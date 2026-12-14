@@ -7,11 +7,10 @@ import ai.tatawur.rafiq.client.web.LinkProblem
 import ai.tatawur.rafiq.client.web.LinkPrompt
 import ai.tatawur.rafiq.client.web.LinkRefusal
 import ai.tatawur.rafiq.client.web.LinkTarget
+import ai.tatawur.rafiq.client.web.holdsSignIn
 import ai.tatawur.rafiq.protocol.api.SignInRefusal
 import ai.tatawur.rafiq.ui.theme.RafiqTheme
 import ai.tatawur.rafiq.ui.theme.plexMono
-import android.content.ClipData
-import android.content.ClipboardManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.AlertDialog
@@ -30,6 +29,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
@@ -64,37 +64,34 @@ fun SessionContent(content: @Composable () -> Unit) {
 
 /**
  * Shows the prompt of [links] and carries out what it opens: a public page in your phone's own browser, a
- * sign-in in the sign-in browser through [onOpenSignIn]. Call it once per session screen, outside
- * [SessionContent], so the phone's browser is the system's handler.
+ * sign-in in the sign-in browser through [onOpenSignIn]. A page that cannot open says so, without the URL.
+ * Call it once per session screen.
  */
 @Composable
 fun SessionLinkPrompt(
     links: LinkOpener,
     onOpenSignIn: ((authId: String) -> Unit)?,
 ) {
-    val system = LocalUriHandler.current
+    val context = LocalContext.current
     val openSignIn by rememberUpdatedState(onOpenSignIn)
     // Leaving the session screen ends what it started: a sign-in still waiting for its card does not open later.
     DisposableEffect(links) { onDispose { links.screenGone() } }
     LaunchedEffect(links) {
         links.opens.collect { open ->
             when (open) {
-                is LinkOpen.OutsideBrowser -> system.openUri(open.url)
+                is LinkOpen.OutsideBrowser -> if (!openInPhoneBrowser(context, open.url)) links.openFailed(open.url)
                 is LinkOpen.SignIn -> openSignIn?.invoke(open.authId)
             }
         }
     }
     val prompt by links.prompt.collectAsStateWithLifecycle()
-    val context = LocalContext.current
     val label = stringResource(R.string.link_copy)
     prompt?.let { shown ->
         LinkPromptDialog(
             prompt = shown,
             onOpen = links::confirm,
             onCopy = {
-                context
-                    .getSystemService(ClipboardManager::class.java)
-                    ?.setPrimaryClip(ClipData.newPlainText(label, shown.url))
+                copyLink(context, label, shown.url, sensitive = shown.holdsSignIn)
                 links.dismiss()
             },
             onDismiss = links::dismiss,
@@ -121,7 +118,13 @@ internal fun LinkPromptDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(RafiqTheme.spacing.small)) {
                 text.target?.let {
-                    Text(it, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = plexMono))
+                    // The host comes first and stays in view. A long tail is cut, never the start.
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = plexMono),
+                        maxLines = TARGET_MAX_LINES,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 Text(text.body, style = MaterialTheme.typography.bodyMedium)
             }
@@ -192,3 +195,5 @@ private fun SignInRefusedPreview() {
 
 private const val PREVIEW_PORT = 5173
 private const val PREVIEW_CALLBACK_PORT = 8085
+
+private const val TARGET_MAX_LINES = 6

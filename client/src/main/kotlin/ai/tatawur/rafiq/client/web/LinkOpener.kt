@@ -23,8 +23,9 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * What the app shows about a link you tapped, from the tap until it opens or you close it.
  *
- * Every state keeps [url], the link as tapped, for Copy only. The screen shows it only in [Confirm] for a
- * [LinkTarget.PublicPage], where the real target is what you are asked to confirm. A refusal never shows it.
+ * Every state keeps [url], the link as tapped, for Copy only, and never prints it. The screen shows it only in
+ * [Confirm] for a [LinkTarget.PublicPage], where the real target is what you are asked to confirm. A refusal
+ * never shows it.
  */
 sealed interface LinkPrompt {
     val url: String
@@ -33,26 +34,51 @@ sealed interface LinkPrompt {
     data class Confirm(
         override val url: String,
         val target: LinkTarget,
-    ) : LinkPrompt
+    ) : LinkPrompt {
+        override fun toString(): String = "Confirm(url=<redacted>, target=$target)"
+    }
 
     /** Your server is starting the sign-in of [target]. */
     data class Opening(
         override val url: String,
         val target: LinkTarget,
-    ) : LinkPrompt
+    ) : LinkPrompt {
+        override fun toString(): String = "Opening(url=<redacted>, target=$target)"
+    }
 
     /** The link is not opened, for [reason]. Copy is offered. */
     data class Refused(
         override val url: String,
         val reason: LinkRefusal,
-    ) : LinkPrompt
+    ) : LinkPrompt {
+        override fun toString(): String = "Refused(url=<redacted>, reason=$reason)"
+    }
+
+    /** Your phone could not open the link it was asked to. The screen says so without the URL. */
+    data class CouldNotOpen(
+        override val url: String,
+    ) : LinkPrompt {
+        override fun toString(): String = "CouldNotOpen(url=<redacted>)"
+    }
 
     /** Your server did not start the sign-in, for [problem]. */
     data class NotOpened(
         override val url: String,
         val problem: LinkProblem,
-    ) : LinkPrompt
+    ) : LinkPrompt {
+        override fun toString(): String = "NotOpened(url=<redacted>, problem=$problem)"
+    }
 }
+
+/** True when this prompt's link is a sign-in, whose URL carries the flow's state: copy it as sensitive. */
+val LinkPrompt.holdsSignIn: Boolean
+    get() =
+        when (this) {
+            is LinkPrompt.Confirm -> target is LinkTarget.RedirectSignIn
+            is LinkPrompt.Opening, is LinkPrompt.NotOpened -> true
+            is LinkPrompt.Refused -> reason == LinkRefusal.AMBIGUOUS_SIGN_IN
+            is LinkPrompt.CouldNotOpen -> false
+        }
 
 /** Why your server did not start a sign-in a link asked for. None of these repeats the URL. */
 sealed interface LinkProblem {
@@ -79,7 +105,9 @@ sealed interface LinkOpen {
     /** Your phone's own browser, for a public page. */
     data class OutsideBrowser(
         val url: String,
-    ) : LinkOpen
+    ) : LinkOpen {
+        override fun toString(): String = "OutsideBrowser(url=<redacted>)"
+    }
 
     /** The sign-in browser, for sign-in [authId] of this session. */
     data class SignIn(
@@ -164,6 +192,11 @@ class LinkOpener(
         starting?.cancel()
         starting = null
         current.value = null
+    }
+
+    /** Your phone could not open [url], which [opens] handed out. Says so, without the URL. */
+    fun openFailed(url: String) {
+        current.value = LinkPrompt.CouldNotOpen(url)
     }
 
     /** The session screen went away. Nothing it asked for opens later. */

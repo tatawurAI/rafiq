@@ -7,12 +7,14 @@ import ai.tatawur.rafiq.client.web.LinkRefusal.LOOPBACK
 import ai.tatawur.rafiq.client.web.LinkRefusal.MALFORMED
 import ai.tatawur.rafiq.client.web.LinkRefusal.PRIVATE_NETWORK
 import ai.tatawur.rafiq.client.web.LinkRefusal.SCHEME
+import ai.tatawur.rafiq.client.web.LinkRefusal.TOO_LONG
 import ai.tatawur.rafiq.client.web.LinkRefusal.USER_INFO
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 
 /**
  * ADR 0017, part 2: every link tapped in a session gets one of four answers. Refusing rows sit next to an
@@ -42,6 +44,56 @@ class LinkTargetTest {
         assertEquals(refused(BRIDGE), classifyLink("https://127.0.0.1:8740/sessions", "127.0.0.1"))
     }
 
+    @Test
+    fun a_link_is_handed_on_with_a_lower_case_scheme_and_host() {
+        // Android matches an intent's scheme case-sensitively: "HTTPS" finds no browser.
+        assertEquals(page("https://example.com/A?B=C#D"), classifyLink("HTTPS://EXAMPLE.com/A?B=C#D", BRIDGE_HOST))
+        assertEquals(page("https://example.com:8443/x"), classifyLink("Https://Example.COM.:8443/x", BRIDGE_HOST))
+        val signIn = "HTTPS://Login.Example.com/a?redirect_uri=http%3A%2F%2Flocalhost%3A8085%2Fcb"
+        assertEquals(
+            LinkTarget.RedirectSignIn(
+                "https://login.example.com/a?redirect_uri=http%3A%2F%2Flocalhost%3A8085%2Fcb",
+                8085,
+            ),
+            classifyLink(signIn, BRIDGE_HOST),
+        )
+    }
+
+    @Test
+    fun a_link_with_invisible_or_reordering_characters_is_refused() {
+        for (char in listOf('\u202e', '\u200b', '\u2066', '\u2028', '\u2029', '\u0085', '\ufeff')) {
+            val link = "https://example.com/a${char}b"
+            assertEquals(refused(MALFORMED), classifyLink(link, BRIDGE_HOST), "U+%04X".format(char.code))
+        }
+    }
+
+    @Test
+    fun a_link_longer_than_any_real_one_is_refused() {
+        val path = "a".repeat(2048 - "https://example.com/".length)
+        assertEquals(page("https://example.com/$path"), classifyLink("https://example.com/$path", BRIDGE_HOST))
+        assertEquals(refused(TOO_LONG), classifyLink("https://example.com/${path}b", BRIDGE_HOST))
+    }
+
+    @Test
+    fun nothing_that_holds_a_link_prints_it() {
+        val url = "https://login.example.com/a?state=secret-state&redirect_uri=http%3A%2F%2Flocalhost%3A8085%2Fcb"
+        val held =
+            listOf(
+                LinkTarget.PublicPage(url),
+                LinkTarget.RedirectSignIn(url, 8085),
+                LinkPrompt.Confirm(url, LinkTarget.RedirectSignIn(url, 8085)),
+                LinkPrompt.Opening(url, LinkTarget.RedirectSignIn(url, 8085)),
+                LinkPrompt.Refused(url, PRIVATE_NETWORK),
+                LinkPrompt.NotOpened(url, LinkProblem.NoCard),
+                LinkPrompt.CouldNotOpen(url),
+                LinkOpen.OutsideBrowser(url),
+            )
+        for (value in held) {
+            val text = value.toString()
+            assertFalse("secret-state" in text || "login.example.com" in text, text)
+        }
+    }
+
     companion object {
         private const val BRIDGE_HOST = "studio.example.com"
         private const val SIGN_IN = "https://login.example.com/oauth/authorize?client_id=cli&state=s1"
@@ -69,7 +121,7 @@ class LinkTargetTest {
             listOf(
                 row("https://example.com/docs?a=b#top", page("https://example.com/docs?a=b#top")),
                 row("  https://example.com/a  ", page("https://example.com/a")),
-                row("HTTPS://EXAMPLE.COM/A", page("HTTPS://EXAMPLE.COM/A")),
+                row("HTTPS://EXAMPLE.COM/A", page("https://example.com/A")),
                 row("https://example.com:8443/", page("https://example.com:8443/")),
                 row("https://docs.example.org/wiki/caf%C3%A9", page("https://docs.example.org/wiki/caf%C3%A9")),
                 // A device-code page: no redirect_uri, so the phone's browser. The code shows in the Terminal.
@@ -202,6 +254,22 @@ class LinkTargetTest {
                 row("https://8.8.8.8/", refused(PRIVATE_NETWORK)),
                 row("https://[fd7a:115c:a1e0::1]/", refused(PRIVATE_NETWORK)),
                 row("https://[2001:db8::1]:8443/", refused(PRIVATE_NETWORK)),
+                row("https://studio.beta.tailscale.net/", refused(PRIVATE_NETWORK)),
+                // Zero padding past twelve digits, in decimal, octal and hex: loopback, private and CGNAT.
+                row("https://127.0.0.00000000000001/", refused(LOOPBACK)),
+                row("https://0177.0.0.00000000000000001/", refused(LOOPBACK)),
+                row("https://0x7f.0.0.0x00000000000001/", refused(LOOPBACK)),
+                row("http://127.0.0.00000000000001:5173/", refused(LOOPBACK)),
+                row("https://192.168.1.00000000000001/", refused(PRIVATE_NETWORK)),
+                row("https://0300.0250.01.000000000000001/", refused(PRIVATE_NETWORK)),
+                row("https://0xc0.0xa8.1.0x00000000000001/", refused(PRIVATE_NETWORK)),
+                row("https://100.64.0.00000000000001/", refused(PRIVATE_NETWORK)),
+                row("https://0144.0100.0.0000000000000001/", refused(PRIVATE_NETWORK)),
+                row("https://100.64.0.0x00000000000001/", refused(PRIVATE_NETWORK)),
+                // A numeric last label is never a public name, even when it is too large to be an address.
+                row("https://1.2.3.99999999999999999999/", refused(PRIVATE_NETWORK)),
+                row("https://login.example.0x1/", refused(PRIVATE_NETWORK)),
+                row("https://login.example.0xfffffffffffffffffffff/", refused(PRIVATE_NETWORK)),
                 // A sign-in whose page itself is on your network is refused before its redirect is read.
                 row(
                     "https://idp.corp/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A8085%2F",

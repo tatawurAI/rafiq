@@ -8,7 +8,10 @@ sealed interface LinkTarget {
     /** An `https` page on a public host. It opens in your phone's own browser, which relays nothing. */
     data class PublicPage(
         val url: String,
-    ) : LinkTarget
+    ) : LinkTarget {
+        // A URL can carry a token or a sign-in's state. It is never printed.
+        override fun toString(): String = "PublicPage(url=<redacted>)"
+    }
 
     /**
      * A public `https` sign-in page whose one `redirect_uri` is `http` to a loopback host on [callbackPort].
@@ -18,7 +21,10 @@ sealed interface LinkTarget {
     data class RedirectSignIn(
         val url: String,
         val callbackPort: Int,
-    ) : LinkTarget
+    ) : LinkTarget {
+        // The URL carries the sign-in's state. It is never printed.
+        override fun toString(): String = "RedirectSignIn(url=<redacted>, callbackPort=$callbackPort)"
+    }
 
     /**
      * `http` to `localhost`, `127.0.0.1` or `[::1]` with [port] written out: a port on your server. The app
@@ -63,6 +69,9 @@ enum class LinkRefusal {
     /** Plain `http` to a host that is not loopback. */
     CLEARTEXT,
 
+    /** Longer than any real link: over 2048 characters. */
+    TOO_LONG,
+
     /** A sign-in URL with more than one `redirect_uri`, or a loopback redirect with more than one `state`. */
     AMBIGUOUS_SIGN_IN,
 }
@@ -83,7 +92,12 @@ fun classifyLink(
 ): LinkTarget {
     val text = raw.trim()
     val url = WebUrl.parse(text)
-    val refusal = if (url == null) LinkRefusal.MALFORMED else formRefusal(url)
+    val refusal =
+        when {
+            text.length > MAX_LINK_LENGTH -> LinkRefusal.TOO_LONG
+            url == null || hasHiddenCharacters(text) -> LinkRefusal.MALFORMED
+            else -> formRefusal(url)
+        }
     return if (url == null ||
         refusal != null
     ) {
@@ -149,11 +163,34 @@ private fun publicHttps(
     return when {
         redirects == null || states == null -> refused(LinkRefusal.MALFORMED)
         redirects.size > 1 -> refused(LinkRefusal.AMBIGUOUS_SIGN_IN)
-        callback == null -> LinkTarget.PublicPage(text)
+        callback == null -> LinkTarget.PublicPage(handedOn(text, url))
         states.size > 1 -> refused(LinkRefusal.AMBIGUOUS_SIGN_IN)
-        else -> LinkTarget.RedirectSignIn(text, callback)
+        else -> LinkTarget.RedirectSignIn(handedOn(text, url), callback)
     }
 }
+
+/**
+ * [text] as it is handed on: `https`, the canonical host and the written port, then the rest exactly as tapped.
+ * Android matches an intent's scheme case-sensitively, so `HTTPS://` would find no browser at all.
+ */
+private fun handedOn(
+    text: String,
+    url: WebUrl,
+): String {
+    val authority = text.indexOf("://") + "://".length
+    val rest = text.indexOfAny(charArrayOf('/', '?', '#'), authority).takeIf { it >= 0 } ?: text.length
+    return "$HTTPS://${url.host}${url.port?.let { ":$it" }.orEmpty()}${text.substring(rest)}"
+}
+
+/**
+ * True for a control, format or line or paragraph separator character anywhere: a right-to-left override or a
+ * zero-width space makes the confirmation show something other than the target.
+ */
+private fun hasHiddenCharacters(text: String): Boolean =
+    text.codePoints().anyMatch { Character.getType(it).toByte() in HIDDEN_TYPES }
+
+private val HIDDEN_TYPES =
+    setOf(Character.CONTROL, Character.FORMAT, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR)
 
 /** The port of a `redirect_uri` the bridge would relay, or null when it would not. */
 private fun loopbackCallbackPort(redirect: String): Int? =
@@ -173,6 +210,9 @@ private fun loopback() = refused(LinkRefusal.LOOPBACK)
 private fun refused(reason: LinkRefusal) = LinkTarget.Refused(reason)
 
 private const val ASCII_LIMIT = 0x80
+
+// Longer than any link a person taps. Sign-in URLs with a long state stay well under it.
+private const val MAX_LINK_LENGTH = 2048
 private const val MAX_PORT = 65_535
 
 /**

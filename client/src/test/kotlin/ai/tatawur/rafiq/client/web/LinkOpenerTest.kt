@@ -286,6 +286,26 @@ class LinkOpenerTest {
             assertEquals(opening, h.opener.prompt.value)
         }
 
+    @Test
+    fun a_page_your_phone_could_not_open_says_so() =
+        runTest {
+            val h = Harness(this)
+
+            h.opener.openFailed("https://example.com/docs")
+
+            assertEquals(LinkPrompt.CouldNotOpen("https://example.com/docs"), h.opener.prompt.value)
+        }
+
+    @Test
+    fun only_a_sign_in_link_is_copied_as_sensitive() {
+        val page = LinkTarget.PublicPage("https://example.com/")
+        assertEquals(false, LinkPrompt.Confirm("https://example.com/", page).holdsSignIn)
+        assertEquals(true, LinkPrompt.Confirm(signInUrl, LinkTarget.RedirectSignIn(signInUrl, 8085)).holdsSignIn)
+        assertEquals(true, LinkPrompt.NotOpened(signInUrl, LinkProblem.NoCard).holdsSignIn)
+        assertEquals(true, LinkPrompt.Refused(signInUrl, LinkRefusal.AMBIGUOUS_SIGN_IN).holdsSignIn)
+        assertEquals(false, LinkPrompt.Refused("https://nas.local/", LinkRefusal.PRIVATE_NETWORK).holdsSignIn)
+    }
+
     private class FakeLinks : SessionRepository {
         val screen = MutableStateFlow(SessionScreenState("s-1"))
         var signInResult: CommandResult<SignInStart> = CommandResult.NotFound

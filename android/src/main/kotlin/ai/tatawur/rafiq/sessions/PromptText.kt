@@ -37,6 +37,10 @@ internal fun promptText(prompt: LinkPrompt): PromptText =
             PromptText(stringResource(R.string.link_refused_title), stringResource(refusalText(prompt.reason)))
         }
 
+        is LinkPrompt.CouldNotOpen -> {
+            PromptText(stringResource(R.string.link_refused_title), stringResource(R.string.link_could_not_open))
+        }
+
         is LinkPrompt.NotOpened -> {
             PromptText(stringResource(R.string.link_sign_in_failed_title), stringResource(problemText(prompt.problem)))
         }
@@ -92,6 +96,7 @@ internal fun refusalText(reason: LinkRefusal): Int =
         LinkRefusal.PRIVATE_NETWORK -> R.string.link_refused_private_network
         LinkRefusal.CLEARTEXT -> R.string.link_refused_cleartext
         LinkRefusal.AMBIGUOUS_SIGN_IN -> R.string.link_refused_ambiguous_sign_in
+        LinkRefusal.TOO_LONG -> R.string.link_refused_too_long
     }
 
 @StringRes

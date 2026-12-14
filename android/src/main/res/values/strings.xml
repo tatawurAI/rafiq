@@ -263,6 +263,8 @@
   <string name="link_refused_private_network">This link points at a host on your network or tailnet, which a session may not open on your phone.</string>
   <string name="link_refused_cleartext">This link is not https.</string>
   <string name="link_refused_ambiguous_sign_in">This sign-in link names more than one return address.</string>
+  <string name="link_refused_too_long">This link is longer than any real one.</string>
+  <string name="link_could_not_open">Could not open this link.</string>
   <string name="link_sign_in_failed_title">Sign-in not started</string>
   <string name="link_sign_in_relay_off">The sign-in relay is off on your server.</string>
   <string name="link_sign_in_ports_unknown">Your server cannot see which ports this session listens on.</string>

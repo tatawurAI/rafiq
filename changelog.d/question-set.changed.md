@@ -1,1 +1,0 @@
-Questions from Claude show on your phone as one card, like a short form. Move back and forth between them with Back, Next and the step dots, change any answer, and send them all from the review. Questions where you pick several options are answered on your phone too.

@@ -289,6 +289,11 @@ class PreviewWatcherTest {
     private fun portLists(session: String = "ses_a") =
         events.filter { it.first == session }.mapNotNull { (it.second as? EventPayload.SessionPortsChanged)?.ports }
 
+    private fun TestScope.afterWindow() {
+        advanceTimeBy(PreviewWatcher.PUBLISH_EVERY.inWholeMilliseconds + 1)
+        runCurrent()
+    }
+
     @Test
     fun the_ports_a_session_may_open_are_sent_when_they_change() =
         runTest {
@@ -305,9 +310,9 @@ class PreviewWatcherTest {
             assertEquals(1, portLists().size)
 
             ports.listen("ses_a", 8000, command = "python3")
-            runCurrent()
+            afterWindow()
             ports.stop("ses_a", 5173)
-            runCurrent()
+            afterWindow()
             assertEquals(
                 listOf(
                     listOf(OpenPort(5173, "node on port 5173")),
@@ -317,6 +322,24 @@ class PreviewWatcherTest {
                 portLists(),
             )
             assertTrue(portLists("ses_b").isEmpty(), "a session that never listened sends nothing")
+        }
+
+    @Test
+    fun a_listener_that_comes_and_goes_sends_at_most_one_list_per_window_and_the_last_one_wins() =
+        runTest {
+            started()
+            // A port that flaps every poll for a minute: 30 changes.
+            repeat(30) { n ->
+                if (n % 2 == 0) ports.listen("ses_a", 5173) else ports.stop("ses_a", 5173)
+                advanceTimeBy(2_000)
+                runCurrent()
+            }
+            ports.listen("ses_a", 8000, command = "python3")
+            afterWindow()
+
+            val windows = (60_000 / PreviewWatcher.PUBLISH_EVERY.inWholeMilliseconds).toInt() + 2
+            assertTrue(portLists().size <= windows, "${portLists().size} lists for 30 changes")
+            assertEquals(listOf(OpenPort(8000, "python3 on port 8000")), portLists().last())
         }
 
     @Test
@@ -337,12 +360,14 @@ class PreviewWatcherTest {
             ports.listen("ses_a", 5173)
             runCurrent()
             val preview = watcher.opened("ses_a", 5173)
+            afterWindow()
             assertEquals(listOf(OpenPort(5173, "node on port 5173", preview.id)), portLists().last())
             // The preview event comes first, so the app knows the id the list names.
             val kinds = events.map { it.second::class.simpleName }
             assertTrue(kinds.indexOf("PreviewAvailable") < kinds.lastIndexOf("SessionPortsChanged"), kinds.toString())
 
             watcher.close(preview.id)
+            afterWindow()
             assertEquals(listOf(OpenPort(5173, "node on port 5173")), portLists().last())
             assertEquals(3, portLists().size)
         }
@@ -354,7 +379,7 @@ class PreviewWatcherTest {
             ports.listen("ses_a", 5173)
             runCurrent()
             sessions.value = setOf("ses_b")
-            runCurrent()
+            afterWindow()
             assertEquals(emptyList(), portLists().last())
         }
 

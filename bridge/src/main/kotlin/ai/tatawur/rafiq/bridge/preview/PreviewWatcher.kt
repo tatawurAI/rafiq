@@ -54,14 +54,24 @@ class PreviewWatcher(
     private val isSignInPort: suspend (sessionId: String, port: Int) -> Boolean = { _, _ -> false },
     private val log: (String) -> Unit = { logger.info(it) },
     private val restartAfter: Duration = WATCH_RESTART,
+    private val confirmWithin: Duration = CONFIRM_WITHIN,
+    private val publishEvery: Duration = PUBLISH_EVERY,
 ) {
     private val lock = Mutex()
     private val current = HashMap<String, List<SessionPort>>()
     private val watching = HashMap<String, Job>()
 
     // Previews opened by [request] for a port the watch has not listed yet. A list without the port does not end
-    // them until the watch has listed it once, so a tap that beats the second poll keeps its preview.
+    // them until the watch has listed it once, so a tap that beats the second poll keeps its preview. After
+    // [confirmWithin] an entry lapses, and a preview whose port is still not listed then ends.
     private val unconfirmed = HashSet<String>()
+
+    // Where the timers of [unconfirmed] and of the publish windows run: the scope [start] was given.
+    private var timers: CoroutineScope? = null
+
+    // Sessions whose last list went out less than [publishEvery] ago, and those of them with a change waiting.
+    private val windows = HashMap<String, Job>()
+    private val waiting = HashSet<String>()
 
     // The list each session's last `session_ports_changed` held. A session missing here last sent none, or an empty
     // one, which the app shows the same way.
@@ -76,6 +86,7 @@ class PreviewWatcher(
         liveSessions: Flow<Set<String>>,
     ): Job =
         scope.launch {
+            timers = this
             liveSessions.collect { sessions -> follow(this@launch, sessions) }
         }
 
@@ -134,7 +145,6 @@ class PreviewWatcher(
             current.remove(sessionId)
             registry.all().filter { it.sessionId == sessionId }.forEach { endPreview(it) }
             publish(sessionId)
-            published.remove(sessionId)
         }
 
     /** The proxy found the port of [previewId] no longer the session's. It ends and frees its slot. */
@@ -154,6 +164,9 @@ class PreviewWatcher(
             watching.clear()
             current.clear()
             stopping = true
+            windows.values.forEach(Job::cancel)
+            windows.clear()
+            waiting.clear()
             registry.all().forEach { endPreview(it) }
         }
 
@@ -204,12 +217,24 @@ class PreviewWatcher(
         val preview =
             registry.claim(sessionId, port.port, label(port.command, port.port), proxies::open)
                 ?: return PortRequest.SlotsBusy(registry.all())
-        if (current[sessionId]?.none { it.port == port.port } != false) unconfirmed += preview.id
+        if (current[sessionId]?.none { it.port == port.port } != false) {
+            unconfirmed += preview.id
+            timers?.launch {
+                delay(confirmWithin)
+                lapse(preview.id)
+            }
+        }
         append(sessionId, EventPayload.PreviewAvailable(preview.id, "${preview.origin}/", preview.label, port.port))
         log("Preview opened: session=$sessionId id=${preview.id} port=${port.port} slot=${preview.slot.publicPort}")
         publish(sessionId)
         return PortRequest.Opened(preview)
     }
+
+    /** [previewId]'s time to be listed is up. If the watch has still not listed its port, the port is gone. */
+    private suspend fun lapse(previewId: String) =
+        lock.withLock {
+            if (unconfirmed.remove(previewId)) reconcile()
+        }
 
     private suspend fun endPreview(preview: Preview) {
         registry.end(preview.id) ?: return
@@ -241,13 +266,45 @@ class PreviewWatcher(
         return (listed + unlisted).sortedBy { it.port }
     }
 
-    /** Appends `session_ports_changed` when [sessionId]'s list differs from the last one sent. Runs under [lock]. */
+    /**
+     * Appends `session_ports_changed` when [sessionId]'s list differs from the last one sent, at most once per
+     * [publishEvery]: a change inside that window waits for it to close, and the list as it is then goes out, so a
+     * listener that comes and goes cannot flood the log. Runs under [lock].
+     */
     private suspend fun publish(sessionId: String) {
-        if (stopping) return
-        val ports = openPorts(sessionId)
-        if (ports == published[sessionId].orEmpty()) return
-        published[sessionId] = ports
-        append(sessionId, EventPayload.SessionPortsChanged(ports))
+        when {
+            stopping -> {
+                Unit
+            }
+
+            sessionId in windows -> {
+                waiting += sessionId
+            }
+
+            else -> {
+                val ports = openPorts(sessionId)
+                if (ports != published[sessionId].orEmpty()) {
+                    published[sessionId] = ports
+                    append(sessionId, EventPayload.SessionPortsChanged(ports))
+                    timers?.let { openWindow(it, sessionId) }
+                }
+            }
+        }
+    }
+
+    /** Holds [sessionId]'s next list for [publishEvery], then sends it if anything changed meanwhile. */
+    private fun openWindow(
+        scope: CoroutineScope,
+        sessionId: String,
+    ) {
+        windows[sessionId] =
+            scope.launch {
+                delay(publishEvery)
+                lock.withLock {
+                    windows.remove(sessionId)
+                    if (waiting.remove(sessionId)) publish(sessionId)
+                }
+            }
     }
 
     companion object {
@@ -255,6 +312,12 @@ class PreviewWatcher(
 
         /** How long an ended watch waits before it starts again. */
         val WATCH_RESTART: Duration = 10.seconds
+
+        /** How long a preview opened before its port was listed may wait to be listed: three polls. */
+        val CONFIRM_WITHIN: Duration = SessionPorts.POLL_INTERVAL * 3
+
+        /** The shortest time between two lists of open ports of one session. */
+        val PUBLISH_EVERY: Duration = 10.seconds
 
         /** Process names of agents whose own listeners are never a preview. */
         private val AGENT_COMMANDS = setOf("claude")

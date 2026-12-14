@@ -59,6 +59,7 @@ import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -175,20 +176,30 @@ fun SessionRoute(
     }
     val hinge = LocalHinge.current
     val landing = Landing(landAtLatest, onLandedAtLatest)
-    if (terminal == null) {
-        SessionScreen(state, actions, dictation, modifier, hinge = hinge, landing = landing)
-        return
-    }
-    SessionOrTerminal(terminal, state, actions) { viewActions, showTerminal ->
-        if (showTerminal) {
-            // Terminal shows the live pane, so there is no list to scroll. The request is dropped, not kept for
-            // a later switch to Chat.
-            LaunchedEffect(landing.atLatest) { if (landing.atLatest) landing.onLanded() }
-            TerminalRoute(terminal.port, state.screen.sessionId, hinge, viewModel::terminalHistory) { window, onPick ->
-                SessionHeader(state, viewActions, window?.let { windowLabel(it) }, onPick)
-            }
+    // Outside the provider below, so a public page goes to the system's handler, your phone's browser.
+    SessionLinkPrompt(viewModel.links, onOpenSignIn)
+    CompositionLocalProvider(LocalSessionLinks provides viewModel.links::onTap) {
+        if (terminal == null) {
+            SessionScreen(state, actions, dictation, modifier, hinge = hinge, landing = landing)
         } else {
-            SessionScreen(state, viewActions, dictation, modifier, hinge = hinge, landing = landing)
+            SessionOrTerminal(terminal, state, actions) { viewActions, showTerminal ->
+                if (showTerminal) {
+                    // Terminal shows the live pane, so there is no list to scroll. The request is dropped, not kept
+                    // for a later switch to Chat.
+                    LaunchedEffect(landing.atLatest) { if (landing.atLatest) landing.onLanded() }
+                    TerminalRoute(
+                        terminal.port,
+                        state.screen.sessionId,
+                        hinge,
+                        viewModel::terminalHistory,
+                        onLink = viewModel.links::onTap,
+                    ) { window, onPick ->
+                        SessionHeader(state, viewActions, window?.let { windowLabel(it) }, onPick)
+                    }
+                } else {
+                    SessionScreen(state, viewActions, dictation, modifier, hinge = hinge, landing = landing)
+                }
+            }
         }
     }
 }

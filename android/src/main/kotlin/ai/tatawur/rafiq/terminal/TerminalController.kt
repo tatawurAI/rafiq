@@ -11,8 +11,6 @@ import ai.tatawur.rafiq.client.terminal.TerminalLink
 import ai.tatawur.rafiq.client.terminal.TerminalPort
 import ai.tatawur.rafiq.client.terminal.TerminalStatus
 import ai.tatawur.rafiq.client.terminal.preparePaste
-import ai.tatawur.rafiq.client.web.LinkTarget
-import ai.tatawur.rafiq.client.web.classifyLink
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
@@ -80,8 +78,8 @@ data class WindowPicker(
  *
  * The emulator gets an explicit callback for everything the pane could ask of the phone, so the
  * library's defaults never matter. Clipboard writes are ignored. The title is never read. Inline
- * images are off. The bell is at most one haptic a second. A link is only offered, through
- * [pendingLink], when its target is `https`, and opens only after you confirm it.
+ * images are off. The bell is at most one haptic a second. A tapped link goes to [onLink], the session's
+ * one way to open links, which classifies it and asks you first.
  *
  * Call [close] when the view is gone for good, to free the emulator's native session.
  */
@@ -93,6 +91,7 @@ class TerminalController(
     background: Color,
     private val scope: CoroutineScope,
     history: suspend (window: Int?) -> CommandResult<TerminalHistory>,
+    private val onLink: (url: String) -> Unit,
     onBell: () -> Unit,
 ) : AutoCloseable {
     private val link = TerminalLink(port, sessionId)
@@ -105,7 +104,6 @@ class TerminalController(
     /** Something your server told you, such as the window you watched closing, until you dismiss it. */
     val notice: StateFlow<String?> = currentNotice.asStateFlow()
     private val currentPane = MutableStateFlow<CellSize?>(null)
-    private val currentLink = MutableStateFlow<String?>(null)
     private val currentWindow = MutableStateFlow<MirroredWindow?>(null)
     private val currentPasteRefused = MutableStateFlow(false)
 
@@ -120,9 +118,6 @@ class TerminalController(
 
     /** The tmux window being mirrored, or null while unknown or from a bridge that does not say. */
     val window: StateFlow<MirroredWindow?> = currentWindow.asStateFlow()
-
-    /** A link you tapped that is waiting for your confirmation, as its real `https` target. */
-    val pendingLink: StateFlow<String?> = currentLink.asStateFlow()
 
     val modifiers = StickyModifiers()
 
@@ -196,15 +191,8 @@ class TerminalController(
         currentPasteRefused.value = false
     }
 
-    /** A tap on a link in the pane. Only an `https` target is offered for confirmation. */
-    fun onLinkTapped(url: String) {
-        currentLink.value = (classifyLink(url, bridgeHost = null) as? LinkTarget.PublicPage)?.url
-    }
-
-    /** Clears the pending link, whether you opened it or not. */
-    fun dismissLink() {
-        currentLink.value = null
-    }
+    /** A tap on a link in the pane, which the emulator found as text or as an OSC 8 hyperlink. */
+    fun onLinkTapped(url: String) = onLink(url)
 
     /** Holds the socket until cancelled. Cancelling closes it, which detaches the view client. */
     suspend fun run() =

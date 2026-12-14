@@ -40,7 +40,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -104,7 +103,8 @@ private fun MessageBlocks(
         message.blocks.forEach { block ->
             when (block) {
                 is ContentBlock.Markdown -> {
-                    MarkdownText(block.markdown, color = color)
+                    // Markdown links open through LocalUriHandler, which SessionContent routes to the classifier.
+                    SessionContent { MarkdownText(block.markdown, color = color) }
                 }
 
                 is ContentBlock.Text -> {
@@ -216,14 +216,16 @@ private fun PlainNotice(
             NoticeKind.AUTH_REQUIRED, NoticeKind.ASK_AT_DESK, NoticeKind.CHAT_INCOMPLETE -> RafiqTheme.colors.needsYou
             NoticeKind.PREVIEW, NoticeKind.FILE_CHANGED, NoticeKind.UNKNOWN_EVENT -> RafiqTheme.colors.textMuted
         }
-    val uriHandler = LocalUriHandler.current
+    val onLink = LocalSessionLinks.current
     val url = notice.url
     // "Chat may be incomplete" opens Terminal, the ground truth, when this screen has it.
     val onTap: (() -> Unit)? =
         when {
             // Sign-ins and previews open only in their own browsers, from their cards. Never this way.
-            url != null && notice.kind != NoticeKind.AUTH_REQUIRED && notice.kind != NoticeKind.PREVIEW -> {
-                { uriHandler.openUri(url) }
+            // Any other link goes through the classifier like a link in a message.
+            url != null && onLink != null && notice.kind != NoticeKind.AUTH_REQUIRED &&
+                notice.kind != NoticeKind.PREVIEW -> {
+                { onLink(url) }
             }
 
             notice.kind == NoticeKind.CHAT_INCOMPLETE -> {

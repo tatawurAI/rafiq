@@ -196,9 +196,3 @@ private fun TerminalHalfFoldedPreview() {
         }
     }
 }
-
-@Preview(name = "Terminal link confirmation", widthDp = 360)
-@Composable
-private fun LinkConfirmationPreview() {
-    RafiqTheme { LinkConfirmation("https://example.com/docs/setup", {}, {}) }
-}

@@ -1,0 +1,222 @@
+package ai.tatawur.rafiq.client.web
+
+import ai.tatawur.rafiq.client.CommandResult
+import ai.tatawur.rafiq.client.SessionRepository
+import ai.tatawur.rafiq.client.SignInStart
+import ai.tatawur.rafiq.client.TimelineItem
+import ai.tatawur.rafiq.protocol.api.SignInRefusal
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * What the app shows about a link you tapped, from the tap until it opens or you close it.
+ *
+ * Every state keeps [url], the link as tapped, for Copy only. The screen shows it only in [Confirm] for a
+ * [LinkTarget.PublicPage], where the real target is what you are asked to confirm. A refusal never shows it.
+ */
+sealed interface LinkPrompt {
+    val url: String
+
+    /** Asks before [target] opens. */
+    data class Confirm(
+        override val url: String,
+        val target: LinkTarget,
+    ) : LinkPrompt
+
+    /** Your server is starting the sign-in of [target]. */
+    data class Opening(
+        override val url: String,
+        val target: LinkTarget,
+    ) : LinkPrompt
+
+    /** The link is not opened, for [reason]. Copy is offered. */
+    data class Refused(
+        override val url: String,
+        val reason: LinkRefusal,
+    ) : LinkPrompt
+
+    /** Your server did not start the sign-in, for [problem]. */
+    data class NotOpened(
+        override val url: String,
+        val problem: LinkProblem,
+    ) : LinkPrompt
+}
+
+/** Why your server did not start a sign-in a link asked for. None of these repeats the URL. */
+sealed interface LinkProblem {
+    /** Your server refused the sign-in, for [refusal]. */
+    data class SignInRefused(
+        val refusal: SignInRefusal,
+    ) : LinkProblem
+
+    /** Your server started it, but its card did not reach your phone in time, or ended at once. */
+    data object NoCard : LinkProblem
+
+    /** No connection to your server. Nothing was sent. */
+    data object Offline : LinkProblem
+
+    /** Too many tries from this phone. Wait a moment. */
+    data object RateLimited : LinkProblem
+
+    /** Anything else your server answered. */
+    data object Failed : LinkProblem
+}
+
+/** Where the screen must go once a link is opened. Each is sent once. */
+sealed interface LinkOpen {
+    /** Your phone's own browser, for a public page. */
+    data class OutsideBrowser(
+        val url: String,
+    ) : LinkOpen
+
+    /** The sign-in browser, for sign-in [authId] of this session. */
+    data class SignIn(
+        val authId: String,
+    ) : LinkOpen
+}
+
+/**
+ * The one way a link from a session's content opens (ADR 0017, part 2): Terminal and Chat both hand taps to
+ * [onTap]. It classifies the link with [classifyLink], asks you to confirm, then opens it by kind:
+ *
+ * - a public page in your phone's own browser;
+ * - a `localhost` port through [openPort], the same path as Open on a port card, which also handles a busy
+ *   slot and a port that is not the session's;
+ * - a sign-in with a loopback redirect through [SessionRepository.startSignIn], then the sign-in browser. That
+ *   browser reads the sign-in from the session's events, so it opens only once the card has reached your phone,
+ *   within [cardWait].
+ *
+ * @param bridgeHost your server's host, whose links are refused. Null before pairing.
+ * @param openPort asks your server for a preview of a port of this session, and opens it.
+ */
+class LinkOpener(
+    private val repository: SessionRepository,
+    private val sessionId: String,
+    private val bridgeHost: String?,
+    private val scope: CoroutineScope,
+    private val openPort: (port: Int) -> Unit,
+    private val cardWait: Duration = DEFAULT_CARD_WAIT,
+) {
+    private val current = MutableStateFlow<LinkPrompt?>(null)
+    private val opened = Channel<LinkOpen>(Channel.BUFFERED)
+
+    /** The prompt on screen, or null for none. */
+    val prompt: StateFlow<LinkPrompt?> = current.asStateFlow()
+
+    /** Where to go, once per link opened. Collect it while the screen shows. */
+    val opens: Flow<LinkOpen> = opened.receiveAsFlow()
+
+    /** A tap on [url] in the Terminal or in Chat. Replaces a prompt still waiting for you. */
+    fun onTap(url: String) {
+        if (current.value is LinkPrompt.Opening) return
+        current.value =
+            when (val target = classifyLink(url, bridgeHost)) {
+                is LinkTarget.Refused -> LinkPrompt.Refused(url, target.reason)
+                else -> LinkPrompt.Confirm(url, target)
+            }
+    }
+
+    /** You confirmed the link on screen. */
+    fun confirm() {
+        val prompt = current.value as? LinkPrompt.Confirm ?: return
+        when (val target = prompt.target) {
+            is LinkTarget.PublicPage -> {
+                current.value = null
+                opened.trySend(LinkOpen.OutsideBrowser(target.url))
+            }
+
+            is LinkTarget.LoopbackPort -> {
+                current.value = null
+                openPort(target.port)
+            }
+
+            is LinkTarget.RedirectSignIn -> {
+                startSignIn(prompt)
+            }
+
+            is LinkTarget.Refused -> {
+                current.value = LinkPrompt.Refused(prompt.url, target.reason)
+            }
+        }
+    }
+
+    /** Closes the prompt. A request already sent still finishes, but opens nothing. */
+    fun dismiss() {
+        current.value = null
+    }
+
+    private fun startSignIn(prompt: LinkPrompt.Confirm) {
+        val target = prompt.target as? LinkTarget.RedirectSignIn ?: return
+        val opening = LinkPrompt.Opening(prompt.url, target)
+        current.value = opening
+        scope.launch {
+            val (open, next) = signIn(prompt.url, target.url)
+            // You closed it while waiting: nothing opens.
+            if (current.value !== opening) return@launch
+            current.value = next
+            open?.let { opened.send(it) }
+        }
+    }
+
+    private suspend fun signIn(
+        url: String,
+        signInUrl: String,
+    ): Pair<LinkOpen?, LinkPrompt?> =
+        when (val result = repository.startSignIn(sessionId, signInUrl)) {
+            is CommandResult.Ok -> {
+                when (val value = result.value) {
+                    is SignInStart.Started -> {
+                        afterCard(url, "auth:${value.authId}", LinkOpen.SignIn(value.authId))
+                    }
+
+                    is SignInStart.Refused -> {
+                        null to
+                            LinkPrompt.NotOpened(url, LinkProblem.SignInRefused(value.refusal))
+                    }
+                }
+            }
+
+            else -> {
+                null to LinkPrompt.NotOpened(url, problemFor(result))
+            }
+        }
+
+    /** [open] once the session shows the open card with [key], or a [LinkProblem.NoCard] prompt. */
+    private suspend fun afterCard(
+        url: String,
+        key: String,
+        open: LinkOpen,
+    ): Pair<LinkOpen?, LinkPrompt?> {
+        val shown =
+            withTimeoutOrNull(cardWait) {
+                repository.session(sessionId).first { session ->
+                    session.timelines.values.any { items ->
+                        items.any { it is TimelineItem.Notice && it.key == key && it.url != null }
+                    }
+                }
+            }
+        return if (shown != null) open to null else null to LinkPrompt.NotOpened(url, LinkProblem.NoCard)
+    }
+
+    private fun problemFor(result: CommandResult<*>): LinkProblem =
+        when (result) {
+            CommandResult.Offline -> LinkProblem.Offline
+            is CommandResult.RateLimited -> LinkProblem.RateLimited
+            else -> LinkProblem.Failed
+        }
+
+    private companion object {
+        // Long enough for the event socket to deliver the card the bridge appended before it answered.
+        val DEFAULT_CARD_WAIT = 10.seconds
+    }
+}

@@ -3,6 +3,7 @@ package ai.tatawur.rafiq.ui.navigation
 import ai.tatawur.rafiq.R
 import ai.tatawur.rafiq.client.ConnectionState
 import ai.tatawur.rafiq.client.SessionRepository
+import ai.tatawur.rafiq.client.web.WebOrigin
 import ai.tatawur.rafiq.files.ProjectFiles
 import ai.tatawur.rafiq.files.filesAction
 import ai.tatawur.rafiq.files.filesRoutes
@@ -185,7 +186,12 @@ fun RafiqNavHost(
             val resolver = LocalContext.current.applicationContext.contentResolver
             val viewModel =
                 viewModel(key = sessionId) {
-                    SessionViewModel(sessions, sessionId, images = DecoderImagePreparer(resolver))
+                    SessionViewModel(
+                        sessions,
+                        sessionId,
+                        images = DecoderImagePreparer(resolver),
+                        bridgeHost = bridgeUrl()?.let(WebOrigin::of)?.host,
+                    )
                 }
             // Read through derivedStateOf, so a streamed delta does not recompose this whole destination.
             val uiState = viewModel.state.collectAsStateWithLifecycle()

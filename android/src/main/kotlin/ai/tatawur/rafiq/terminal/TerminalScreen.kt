@@ -16,9 +16,7 @@ import ai.tatawur.rafiq.ui.theme.RafiqTheme
 import ai.tatawur.rafiq.ui.theme.plexMono
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.graphics.Typeface
-import android.net.Uri
 import android.text.TextPaint
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -104,6 +102,7 @@ private val MIN_FORCED_FONT = 4.sp
  * and the window label opens a picker of the session's windows. Neither touches the desk.
  *
  * @param history reads the history of the pane in a tmux window, for the overlay.
+ * @param onLink opens a link tapped in the pane, through the session's classifier.
  * @param header the session header with the Chat and Terminal toggle, given the mirrored window and
  *   what tapping its label does.
  */
@@ -113,6 +112,7 @@ fun TerminalRoute(
     sessionId: String,
     hinge: Hinge?,
     history: suspend (window: Int?) -> CommandResult<TerminalHistory>,
+    onLink: (url: String) -> Unit,
     header: @Composable (MirroredWindow?, onPickWindow: () -> Unit) -> Unit,
 ) {
     val context = LocalContext.current
@@ -120,9 +120,18 @@ fun TerminalRoute(
     val colors = RafiqTheme.colors
     val scope = rememberCoroutineScope()
     val latestHistory by rememberUpdatedState(history)
+    val latestOnLink by rememberUpdatedState(onLink)
     val controller =
         remember(sessionId) {
-            TerminalController(port, sessionId, colors.text, colors.hinge, scope, { latestHistory(it) }) {
+            TerminalController(
+                port,
+                sessionId,
+                colors.text,
+                colors.hinge,
+                scope,
+                { latestHistory(it) },
+                { latestOnLink(it) },
+            ) {
                 view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
             }
         }
@@ -167,7 +176,6 @@ fun TerminalRoute(
             ServerNotice(controller)
         },
     )
-    PendingLink(controller)
     WindowPickerDialog(controller)
 }
 
@@ -204,23 +212,6 @@ private fun PasteNotice(controller: TerminalController) {
         ) {
             Text(stringResource(R.string.feedback_dismiss))
         }
-    }
-}
-
-/** The confirmation for a link you tapped in the pane, while one waits. */
-@Composable
-private fun PendingLink(controller: TerminalController) {
-    val context = LocalContext.current
-    val target by controller.pendingLink.collectAsStateWithLifecycle()
-    target?.let { url ->
-        LinkConfirmation(
-            target = url,
-            onOpen = {
-                controller.dismissLink()
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-            },
-            onDismiss = controller::dismissLink,
-        )
     }
 }
 

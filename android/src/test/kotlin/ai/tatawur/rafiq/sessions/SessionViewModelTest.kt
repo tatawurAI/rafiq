@@ -440,6 +440,32 @@ class SessionViewModelTest {
         }
 
     @Test
+    fun a_tapped_localhost_link_opens_through_the_port_cards_path() =
+        runTest(dispatcher) {
+            val repository = FakeRepository(screen())
+            val viewModel = SessionViewModel(repository, "s-1", bridgeHost = "studio.example.com")
+            backgroundScope.launch { viewModel.state.collect {} }
+
+            viewModel.links.onTap("http://localhost:5173/")
+            assertEquals(emptyList(), repository.openedPorts)
+            viewModel.links.confirm()
+
+            assertEquals(listOf(5173), repository.openedPorts)
+        }
+
+    @Test
+    fun a_tapped_link_to_your_server_reaches_nothing() =
+        runTest(dispatcher) {
+            val repository = FakeRepository(screen())
+            val viewModel = SessionViewModel(repository, "s-1", bridgeHost = "studio.example.com")
+
+            viewModel.links.onTap("http://studio.example.com:5173/")
+            viewModel.links.confirm()
+
+            assertEquals(emptyList(), repository.openedPorts)
+        }
+
+    @Test
     fun a_port_the_session_no_longer_has_says_so_and_opens_nothing() =
         runTest(dispatcher) {
             val repository = FakeRepository(screen())

@@ -3,7 +3,11 @@ package ai.tatawur.rafiq.bridge.setup
 import ai.tatawur.rafiq.bridge.BridgeConfig
 import ai.tatawur.rafiq.bridge.preview.PreviewSlot
 import ai.tatawur.rafiq.bridge.server.DeviceAdminServer
+import java.io.IOException
 import java.io.PrintStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -24,6 +28,7 @@ import java.nio.file.Path
  * @param installService installs and starts the bridge as a service, or null where that is not possible.
  * @param bridgeRunning true when the bridge's admin socket exists in the given data folder.
  * @param pause waits a moment between checks for a bridge that is still starting.
+ * @param portFree true when a local port can be bound on `127.0.0.1` now, so a preview slot on it would work.
  */
 @Suppress("LongParameterList") // Each part of the outside world is passed in, so tests replace every one.
 class SetupCli(
@@ -35,6 +40,7 @@ class SetupCli(
     private val installService: ((settings: Map<String, String>) -> Int)?,
     private val bridgeRunning: (dataDir: Path) -> Boolean = { Files.exists(DeviceAdminServer.socketPathFor(it)) },
     private val pause: () -> Unit = { Thread.sleep(WAIT_STEP_MS) },
+    private val portFree: (Int) -> Boolean = ::loopbackPortFree,
 ) {
     private val out = console.out
 
@@ -64,7 +70,10 @@ class SetupCli(
         out.println()
         val fileHosts = runCatching { ConfigFile.read(file)[ALLOWED_HOSTS] }.getOrNull()
         val changes =
-            askForChanges(proposedSettings(environment, loaded, agentFound, tailscale?.dnsName, fileHosts), loaded)
+            askForChanges(
+                proposedSettings(environment, loaded, agentFound, tailscale?.dnsName, fileHosts, portFree),
+                loaded,
+            )
         if (changes.isNotEmpty()) writeChecked(environment, file, fileText, changes, out)
         val settings = load()
         if (tailscale?.running == true) offerTailscaleServe(settings)
@@ -285,3 +294,12 @@ internal fun previewServeLines(settings: LoadedSettings): List<String> {
 /** The `tailscale serve` command that publishes [slot]: its public HTTPS port in front of its loopback port. */
 internal fun previewServeCommand(slot: PreviewSlot): List<String> =
     listOf("tailscale", "serve", "--bg", "--https=${slot.publicPort}", "http://127.0.0.1:${slot.localPort}")
+
+/** True when [port] can be bound on `127.0.0.1` right now. Binding sends nothing to whoever else may hold it. */
+internal fun loopbackPortFree(port: Int): Boolean =
+    try {
+        ServerSocket().use { it.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port)) }
+        true
+    } catch (_: IOException) {
+        false
+    }

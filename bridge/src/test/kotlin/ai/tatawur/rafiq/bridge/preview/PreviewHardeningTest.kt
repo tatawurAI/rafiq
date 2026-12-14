@@ -169,7 +169,7 @@ class PreviewHardeningTest {
                 assertContains(warning, taken.localPort.toString())
 
                 ports.listen("ses_a", 5173)
-                runBlocking { previews.watcher.update("ses_a", ports.ports("ses_a")) }
+                runBlocking { previews.request("ses_a", 5173) }
                 assertEquals(
                     8444,
                     previews.registry

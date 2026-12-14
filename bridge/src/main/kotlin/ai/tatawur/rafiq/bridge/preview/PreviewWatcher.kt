@@ -1,5 +1,6 @@
 package ai.tatawur.rafiq.bridge.preview
 
+import ai.tatawur.rafiq.bridge.net.PortCheck
 import ai.tatawur.rafiq.bridge.net.SessionPort
 import ai.tatawur.rafiq.bridge.net.SessionPorts
 import ai.tatawur.rafiq.protocol.EventPayload
@@ -16,18 +17,20 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Turns the listening ports of live sessions into previews (ADR 0015, "Detection" and "Lifecycle").
+ * Follows the listening ports of live sessions, opens a preview when you ask for one, and ends previews (ADR 0015,
+ * "Detection" and "Lifecycle", as amended by ADR 0017).
  *
  * For each session in [liveSessions] it collects [SessionPorts.watch], which already applies the two-poll rule in
- * both directions. A port in a session's list becomes a preview when a slot is free: the slot's proxy starts, then
- * `preview_available` is appended. A preview ends, with `preview_ended`, when its port leaves the list, the session
- * leaves [liveSessions], its watch ends, the proxy finds the port taken over, or the bridge stops. Each time a slot
- * frees, ports that were waiting for one get it. A watch that ends while its session is still live starts again
- * after [restartAfter], unless listeners cannot be listed on this machine at all ([SessionPorts.listable]).
+ * both directions. A detected port never takes a slot by itself. A slot is claimed only by [request], when your
+ * phone asks for a preview of a port: the port is checked again at that moment, then the slot's proxy starts and
+ * `preview_available` is appended. When no slot is free, [request] answers with the previews that hold them and
+ * closes none. A preview ends, with `preview_ended`, when its port leaves the session's list, the session leaves
+ * [liveSessions], its watch ends, the proxy finds the port taken over, you [close] it, or the bridge stops. A watch
+ * that ends while its session is still live starts again after [restartAfter], unless listeners cannot be listed on
+ * this machine at all ([SessionPorts.listable]).
  *
- * A port the agent's own process listens on is never a preview: Claude Code keeps a localhost listener of its own,
- * which is not a page, and would otherwise hold a slot for every session it runs in. A dev server the agent starts
- * is a child process with its own name, so it is still offered.
+ * A port the agent's own process listens on is never offered: Claude Code keeps a localhost listener of its own,
+ * which is not a page. A dev server the agent starts is a child process with its own name, so it is still offered.
  *
  * Nothing here sends a byte to a detected port.
  *
@@ -39,6 +42,7 @@ import kotlin.time.Duration.Companion.seconds
  * @param restartAfter how long a session waits before its ended watch starts again, so a failing tool is not run in
  *   a tight loop.
  */
+@Suppress("TooManyFunctions") // One function per thing the watcher follows: sessions, lists, requests, closes.
 class PreviewWatcher(
     private val ports: SessionPorts,
     private val registry: PreviewRegistry,
@@ -52,6 +56,10 @@ class PreviewWatcher(
     private val lock = Mutex()
     private val current = HashMap<String, List<SessionPort>>()
     private val watching = HashMap<String, Job>()
+
+    // Previews opened by [request] for a port the watch has not listed yet. A list without the port does not end
+    // them until the watch has listed it once, so a tap that beats the second poll keeps its preview.
+    private val unconfirmed = HashSet<String>()
 
     /** Follows [liveSessions] in [scope] until the scope is cancelled. Call [stop] when the bridge stops. */
     fun start(
@@ -114,18 +122,17 @@ class PreviewWatcher(
     internal suspend fun sessionGone(sessionId: String) =
         lock.withLock {
             current.remove(sessionId)
-            reconcile()
+            registry.all().filter { it.sessionId == sessionId }.forEach { endPreview(it) }
         }
 
-    /** The proxy found the port of [previewId] no longer the session's. It ends, and waiting ports get its slot. */
+    /** The proxy found the port of [previewId] no longer the session's. It ends and frees its slot. */
     suspend fun portLost(previewId: String) =
         lock.withLock {
             val preview = registry.lookup(previewId) as? PreviewLookup.Open ?: return@withLock
-            // Forget the port until the watch reports it again, so the same owner change cannot reopen it at once.
+            // Forget the port until the watch reports it again: it is not the session's now.
             current[preview.preview.sessionId] =
                 current[preview.preview.sessionId].orEmpty().filterNot { it.port == preview.preview.port }
             endPreview(preview.preview)
-            reconcile()
         }
 
     /** Ends every open preview, when the bridge stops. */
@@ -137,32 +144,62 @@ class PreviewWatcher(
             registry.all().forEach { endPreview(it) }
         }
 
-    /** Ends previews whose port is gone and opens previews for ports that have none. Runs under [lock]. */
-    private suspend fun reconcile() {
-        for (preview in registry.all()) {
-            val stillThere = current[preview.sessionId].orEmpty().any { it.port == preview.port }
-            if (!stillThere || isSignInPort(preview.sessionId, preview.port)) endPreview(preview)
-        }
-        for ((sessionId, list) in current) {
-            list
-                .filter { !isAgentItself(it) && !isSignInPort(sessionId, it.port) }
-                .forEach { port -> offer(sessionId, port) }
+    /**
+     * Opens a preview of [port] for [sessionId], when your phone asks. The port must be eligible for the session now,
+     * from a fresh [SessionPorts.check], and must not be the agent's own listener or a sign-in's callback port. A port
+     * that already has a preview of this session answers that preview. Nothing is closed to make room.
+     */
+    suspend fun request(
+        sessionId: String,
+        port: Int,
+    ): PortRequest {
+        val check = ports.check(sessionId, port)
+        if (check !is PortCheck.Eligible || isAgentItself(check.port)) return PortRequest.NotEligible
+        return lock.withLock {
+            val existing = registry.all().firstOrNull { it.port == port }
+            when {
+                existing != null && existing.sessionId == sessionId -> PortRequest.Opened(existing)
+                existing != null || isSignInPort(sessionId, port) -> PortRequest.NotEligible
+                else -> claim(sessionId, check.port)
+            }
         }
     }
 
-    /** Gives [port] a preview if a slot is free, and announces it. */
-    private suspend fun offer(
+    /** Ends [previewId] now and frees its slot. False when it was not open. */
+    suspend fun close(previewId: String): Boolean =
+        lock.withLock {
+            val open = registry.lookup(previewId) as? PreviewLookup.Open ?: return@withLock false
+            endPreview(open.preview)
+            true
+        }
+
+    /** Ends previews whose port is gone or became a sign-in's callback port. Runs under [lock]. */
+    private suspend fun reconcile() {
+        for (preview in registry.all()) {
+            val listed = current[preview.sessionId]?.any { it.port == preview.port } == true
+            if (listed) unconfirmed -= preview.id
+            val gone = !listed && preview.id !in unconfirmed
+            if (gone || isSignInPort(preview.sessionId, preview.port)) endPreview(preview)
+        }
+    }
+
+    /** Gives [port] a preview if a slot is free, and announces it. Runs under [lock]. */
+    private suspend fun claim(
         sessionId: String,
         port: SessionPort,
-    ) {
+    ): PortRequest {
         val preview =
-            registry.claim(sessionId, port.port, label(port.command, port.port), proxies::open) ?: return
+            registry.claim(sessionId, port.port, label(port.command, port.port), proxies::open)
+                ?: return PortRequest.SlotsBusy(registry.all())
+        if (current[sessionId]?.none { it.port == port.port } != false) unconfirmed += preview.id
         append(sessionId, EventPayload.PreviewAvailable(preview.id, "${preview.origin}/", preview.label, port.port))
         log("Preview opened: session=$sessionId id=${preview.id} port=${port.port} slot=${preview.slot.publicPort}")
+        return PortRequest.Opened(preview)
     }
 
     private suspend fun endPreview(preview: Preview) {
         registry.end(preview.id) ?: return
+        unconfirmed -= preview.id
         proxies.close(preview)
         tickets.forget(preview.id)
         append(preview.sessionId, EventPayload.PreviewEnded(preview.id))
@@ -207,6 +244,22 @@ class PreviewWatcher(
         // A name longer than this cannot change the label, so the rest is never looked at.
         private const val MAX_SCANNED = 4096
     }
+}
+
+/** What [PreviewWatcher.request] did. */
+sealed interface PortRequest {
+    /** The port has this preview, new or already open. */
+    data class Opened(
+        val preview: Preview,
+    ) : PortRequest
+
+    /** The port is not the session's right now, or is one that is never offered. */
+    data object NotEligible : PortRequest
+
+    /** Every slot holds a preview. These are they. None was closed. */
+    data class SlotsBusy(
+        val previews: List<Preview>,
+    ) : PortRequest
 }
 
 /** Points a slot's listener at a preview and back at nothing. [PreviewProxy] is the real one. */

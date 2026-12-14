@@ -151,6 +151,16 @@ class PreviewProxy(
 
     private val listeners = ConcurrentHashMap<PreviewSlot, Listener>()
 
+    /** When each open preview last had a request through its gate, or opened, in [now]'s milliseconds. */
+    private val lastUsed = ConcurrentHashMap<String, Long>()
+
+    /**
+     * When [previewId] last had a request through the gate, or when it opened if it has had none. Null when it is not
+     * open here. A refused request does not count, and neither does traffic on a WebSocket already open, so a page
+     * left open in a pocket still goes idle.
+     */
+    fun lastUsedAt(previewId: String): Long? = lastUsed[previewId]
+
     /** Client connections open across every slot. */
     private val clients = Semaphore(limits.maxClients)
 
@@ -190,10 +200,12 @@ class PreviewProxy(
         val listener = listeners[preview.slot] ?: return false
         listener.served?.closeAll()
         listener.served = Served(preview)
+        lastUsed[preview.id] = now()
         return true
     }
 
     override fun close(preview: Preview) {
+        lastUsed.remove(preview.id)
         val listener = listeners[preview.slot] ?: return
         val served = listener.served?.takeIf { it.preview.id == preview.id } ?: return
         // The port stays bound: only the preview's connections go.
@@ -314,7 +326,9 @@ class PreviewProxy(
         try {
             // A preview that ended between the read and now has already closed its sockets, so do not add one.
             if (listener.served !== served) return
-            when (val decision = gate(served, head, client.inetAddress)) {
+            val decision = gate(served, head, client.inetAddress)
+            if (decision !is Decision.Refuse) lastUsed.computeIfPresent(served.preview.id) { _, _ -> now() }
+            when (decision) {
                 is Decision.Refuse -> refuse(served.preview.id, output, decision.status, decision.reason)
                 is Decision.Enter -> enter(served, head, output)
                 is Decision.Forward -> forward(served, head, decision.deviceId, client, input, output)

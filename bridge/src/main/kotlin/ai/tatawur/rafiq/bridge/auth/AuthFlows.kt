@@ -101,11 +101,22 @@ class AuthFlows(
             flows.values.any { it.status != Status.CLOSED && it.sessionId == sessionId && it.callback?.port == port }
         }
 
+    /** What [openRedirect] did: opened a flow, or refused, and why. */
+    sealed interface RedirectStart
+
     /** A flow that opened: its id and the events to log, an older flow's `auth_resolved` first when it replaced one. */
     class Opened(
         val id: String,
         val events: List<EventPayload>,
-    )
+    ) : RedirectStart
+
+    /** One of rules 1 to 3 refused the flow, or the relay is off. Nothing opened. */
+    data class Refused(
+        val reason: RedirectRefusal,
+    ) : RedirectStart
+
+    /** Rule 7 or 8 refused the flow: the bridge has too many open, or the session opened too many. Nothing opened. */
+    data object Limited : RedirectStart
 
     /**
      * Opens a device-code flow for [sessionId], or returns null when [url] breaks rule 1 or the bridge already has
@@ -138,40 +149,51 @@ class AuthFlows(
     }
 
     /**
-     * Opens a localhost-redirect flow for [sessionId], or returns null and logs why when a rule is broken. The URL
-     * is never logged.
+     * Opens a localhost-redirect flow for [sessionId]. When a rule is broken it opens nothing, logs why and returns
+     * the refusal. The checks run in this order, and the first that fails is the answer: the relay is on, ports can
+     * be seen, the URL is a sign-in with a loopback redirect, then the callback port's check. The URL is never logged.
      */
     suspend fun openRedirect(
         sessionId: String,
         provider: String,
         url: String,
         expiresIn: Duration = DEFAULT_EXPIRY,
-    ): Opened? {
+    ): RedirectStart {
         val callback = if (isSignInUrl(url)) CallbackUrlPolicy.signInCallback(url) else null
         val refusal =
             when {
-                !redirects -> "the sign-in relay is off (RAFIQ_AUTH_RELAY=0)"
-                ports == null -> "the bridge cannot see which ports the session listens on"
-                callback == null -> "its URL is not a public https page with one loopback http redirect_uri"
-                else -> ports.check(sessionId, callback.port).let { refusalFor(it) }
+                !redirects -> {
+                    RedirectRefusal.RELAY_OFF to "the sign-in relay is off (RAFIQ_AUTH_RELAY=0)"
+                }
+
+                ports == null -> {
+                    RedirectRefusal.PORTS_UNKNOWN to
+                        "the bridge cannot see which ports the session listens on"
+                }
+
+                callback == null -> {
+                    RedirectRefusal.NOT_A_REDIRECT_SIGN_IN to
+                        "its URL is not a public https page with one loopback http redirect_uri"
+                }
+
+                else -> {
+                    ports.check(sessionId, callback.port).let { refusalFor(it) }
+                }
             }
         if (refusal != null || callback == null) {
-            logger.info("A redirect sign-in in session {} was refused: {}.", sessionId, refusal)
-            return null
+            logger.info("A redirect sign-in in session {} was refused: {}.", sessionId, refusal?.second)
+            return Refused(refusal?.first ?: RedirectRefusal.NOT_A_REDIRECT_SIGN_IN)
         }
-        val opened =
-            register(sessionId, provider, callback, expiresIn) { id, expiresAtMs ->
-                EventPayload.AuthRequired(
-                    id = id,
-                    provider = provider,
-                    kind = AuthKind.REDIRECT,
-                    url = url,
-                    expiresAtMs = expiresAtMs,
-                    callbackPort = callback.port,
-                )
-            }
-        opened?.let { watchPort(it.id, sessionId, callback.port) }
-        return opened
+        return register(sessionId, provider, callback, expiresIn) { id, expiresAtMs ->
+            EventPayload.AuthRequired(
+                id = id,
+                provider = provider,
+                kind = AuthKind.REDIRECT,
+                url = url,
+                expiresAtMs = expiresAtMs,
+                callbackPort = callback.port,
+            )
+        }?.also { watchPort(it.id, sessionId, callback.port) } ?: Limited
     }
 
     /**
@@ -184,7 +206,7 @@ class AuthFlows(
         url: String,
     ) {
         scope?.launch {
-            openRedirect(sessionId, provider, url)?.events?.forEach { emit(sessionId, it) }
+            (openRedirect(sessionId, provider, url) as? Opened)?.events?.forEach { emit(sessionId, it) }
         }
     }
 
@@ -317,18 +339,18 @@ class AuthFlows(
         val opened =
             synchronized(lock) {
                 forgetOld(now)
-                if (!takeOpenSlot(sessionId, now)) return@synchronized Refused.TOO_OFTEN
+                if (!takeOpenSlot(sessionId, now)) return@synchronized Full.TOO_OFTEN
                 // A used flow is mid-delivery: it neither blocks nor gets replaced, and settles with its own outcome.
                 val previous = flows.values.filter { it.sessionId == sessionId && it.status == Status.OPEN }
                 val openElsewhere = flows.values.count { it.status == Status.OPEN } - previous.size
-                if (openElsewhere >= maxOpen) return@synchronized Refused.BRIDGE_FULL
+                if (openElsewhere >= maxOpen) return@synchronized Full.BRIDGE_FULL
                 val superseded = previous.map { closeLocked(it, AuthOutcome.SUPERSEDED).second }
                 val flow = Flow(newId(), sessionId, provider, callback, expiresAtMs)
                 flows[flow.id] = flow
                 Opened(flow.id, superseded + required(flow.id, expiresAtMs))
             }
         if (opened !is Opened) {
-            if (opened == Refused.TOO_OFTEN) {
+            if (opened == Full.TOO_OFTEN) {
                 logger.info(
                     "A sign-in in session {} was refused: it opened {} in the last minute.",
                     sessionId,
@@ -343,7 +365,7 @@ class AuthFlows(
         return opened
     }
 
-    private enum class Refused { TOO_OFTEN, BRIDGE_FULL }
+    private enum class Full { TOO_OFTEN, BRIDGE_FULL }
 
     /** Counts an open for [sessionId] at [now] and returns true, or false when it already had its share (rule 8). */
     private fun takeOpenSlot(
@@ -454,13 +476,29 @@ class AuthFlows(
         flows.values.removeAll { it.status == Status.CLOSED && now >= it.expiresAtMs }
     }
 
-    private fun refusalFor(check: PortCheck): String? =
+    private fun refusalFor(check: PortCheck): Pair<RedirectRefusal, String>? =
         when (check) {
-            is PortCheck.Eligible -> null
-            PortCheck.Reserved -> "its callback port is one of Rafiq's own or below 1024"
-            PortCheck.NotListening -> "nothing listens on its callback port"
-            PortCheck.NotInSession -> "its callback port belongs to a process outside the session"
-            PortCheck.Unknown -> "the bridge cannot tell who listens on its callback port"
+            is PortCheck.Eligible -> {
+                null
+            }
+
+            PortCheck.Reserved -> {
+                RedirectRefusal.PORT_RESERVED to
+                    "its callback port is one of Rafiq's own or below 1024"
+            }
+
+            PortCheck.NotListening -> {
+                RedirectRefusal.PORT_NOT_LISTENING to "nothing listens on its callback port"
+            }
+
+            PortCheck.NotInSession -> {
+                RedirectRefusal.PORT_NOT_IN_SESSION to "its callback port belongs to a process outside the session"
+            }
+
+            PortCheck.Unknown -> {
+                RedirectRefusal.PORTS_UNKNOWN to
+                    "the bridge cannot tell who listens on its callback port"
+            }
         }
 
     private fun isSignInUrl(url: String): Boolean =
@@ -509,4 +547,25 @@ class AuthFlows(
 
         private val logger = LoggerFactory.getLogger(AuthFlows::class.java)
     }
+}
+
+/** Why [AuthFlows.openRedirect] refused a flow before any was opened. The URL is never part of it. */
+enum class RedirectRefusal {
+    /** `RAFIQ_AUTH_RELAY=0`. */
+    RELAY_OFF,
+
+    /** The bridge cannot see which ports the session listens on, or cannot tell who listens on the callback port. */
+    PORTS_UNKNOWN,
+
+    /** The URL is not a public https sign-in page with one loopback http `redirect_uri` on an explicit port. */
+    NOT_A_REDIRECT_SIGN_IN,
+
+    /** The callback port is one of Rafiq's own, or below 1024. */
+    PORT_RESERVED,
+
+    /** Nothing listens on the callback port. */
+    PORT_NOT_LISTENING,
+
+    /** A process outside the session listens on the callback port. */
+    PORT_NOT_IN_SESSION,
 }

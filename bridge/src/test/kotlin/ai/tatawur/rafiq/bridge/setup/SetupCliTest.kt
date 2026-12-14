@@ -70,6 +70,7 @@ class SetupCliTest {
         console: SetupConsole,
         environment: Map<String, String> = mapOf("HOME" to home.toString()),
         bridgeRunning: () -> Boolean = { true },
+        takenPorts: Set<Int> = emptySet(),
     ) = SetupCli(
         environment = environment,
         console = console,
@@ -85,6 +86,7 @@ class SetupCliTest {
         },
         bridgeRunning = { bridgeRunning() },
         pause = {},
+        portFree = { it !in takenPorts },
     )
 
     @Test
@@ -129,11 +131,41 @@ class SetupCliTest {
 
         assertEquals(0, setup(console).run(), console.printed)
 
-        assertEquals("8443:18443,10000:18444", ConfigFile.read(file)["RAFIQ_PREVIEW_SLOTS"])
+        assertEquals("8443:18443,10000:18444,8444:18445,8445:18446", ConfigFile.read(file)["RAFIQ_PREVIEW_SLOTS"])
         assertEquals("box.example.ts.net", ConfigFile.read(file)["RAFIQ_PREVIEW_HOST"])
-        assertTrue("  tailscale serve --bg --https=8443 http://127.0.0.1:18443\n" in console.printed, console.printed)
-        assertTrue("  tailscale serve --bg --https=10000 http://127.0.0.1:18444\n" in console.printed, console.printed)
+        assertTrue("4 at a time, on HTTPS ports 8443, 10000, 8444 and 8445 of" in console.printed, console.printed)
+        for ((public, local) in listOf(8443 to 18443, 10000 to 18444, 8444 to 18445, 8445 to 18446)) {
+            val line = "  tailscale serve --bg --https=$public http://127.0.0.1:$local\n"
+            assertTrue(line in console.printed, console.printed)
+        }
         assertTrue(commands.none { it.any { arg -> arg.startsWith("--https") } })
+    }
+
+    @Test
+    fun a_slot_whose_local_port_is_taken_is_left_out_and_with_none_free_no_slot_is_offered() {
+        val console = ScriptedConsole(listOf("y", "y", "y", "y", "y", "y", "pixel"))
+
+        assertEquals(0, setup(console, takenPorts = setOf(18445)).run(), console.printed)
+
+        assertEquals("8443:18443,10000:18444,8445:18446", ConfigFile.read(file)["RAFIQ_PREVIEW_SLOTS"])
+        assertTrue("3 at a time, on HTTPS ports 8443, 10000 and 8445 of" in console.printed, console.printed)
+
+        Files.delete(file)
+        val none = ScriptedConsole(listOf("y", "y", "y", "y", "y", "pixel"))
+        assertEquals(0, setup(none, takenPorts = setOf(18443, 18444, 18445, 18446)).run(), none.printed)
+        assertEquals(null, ConfigFile.read(file)["RAFIQ_PREVIEW_SLOTS"])
+        assertTrue("Live previews" !in none.printed, none.printed)
+    }
+
+    @Test
+    fun existing_slots_are_kept_as_they_are() {
+        ConfigFile.write(file, "RAFIQ_PREVIEW_SLOTS=8443:18443,10000:18444\n")
+        val console = ScriptedConsole(listOf("y", "y", "y", "y", "y", "pixel"))
+
+        assertEquals(0, setup(console).run(), console.printed)
+
+        assertEquals("8443:18443,10000:18444", ConfigFile.read(file)["RAFIQ_PREVIEW_SLOTS"])
+        assertTrue("Live previews" !in console.printed, console.printed)
     }
 
     @Test

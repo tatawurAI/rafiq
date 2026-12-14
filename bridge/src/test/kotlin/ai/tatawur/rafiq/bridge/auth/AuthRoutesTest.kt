@@ -45,6 +45,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
@@ -118,7 +119,7 @@ class AuthRoutesTest {
         val signIn =
             "https://accounts.example.com/o/oauth2/auth?client_id=weather-app&state=$STATE" +
                 "&redirect_uri=http%3A%2F%2Flocalhost%3A$port%2Fcallback"
-        return assertNotNull(flows.openRedirect(SESSION, "example.com", signIn)).id
+        return assertIs<AuthFlows.Opened>(flows.openRedirect(SESSION, "example.com", signIn)).id
     }
 
     private fun callbackUrl(port: Int = tool.port) = "http://localhost:$port/callback?code=$CODE&state=$STATE"

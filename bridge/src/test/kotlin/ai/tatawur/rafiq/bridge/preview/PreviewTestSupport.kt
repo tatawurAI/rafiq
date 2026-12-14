@@ -206,7 +206,7 @@ class PreviewRig(
         deviceToken = token
     }
 
-    /** Session `ses_a` listens on the dev server's port, and the watcher sees it. Returns the new preview. */
+    /** Session `ses_a` listens on the dev server's port, the watcher sees it, and the phone asks for a preview. */
     fun openPreview(
         session: String = "ses_a",
         port: Int = dev.port,
@@ -214,7 +214,7 @@ class PreviewRig(
         runBlocking {
             ports.listen(session, port)
             previews.watcher.update(session, ports.ports(session))
-            previews.registry.all().single { it.port == port }
+            (previews.request(session, port) as PortRequest.Opened).preview
         }
 
     /** A ticket URL's path and query, for [preview]. */

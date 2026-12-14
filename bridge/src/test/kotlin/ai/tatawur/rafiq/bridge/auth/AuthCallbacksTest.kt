@@ -18,7 +18,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -44,7 +44,7 @@ class AuthCallbacksTest {
         runBlocking {
             tool.answer(null)
             val callbacks = callbacks(LoopbackRelay(500.milliseconds, 1500.milliseconds))
-            val opened = assertNotNull(flows.openRedirect("ses_a", "example.com", signInUrl()))
+            val opened = assertIs<AuthFlows.Opened>(flows.openRedirect("ses_a", "example.com", signInUrl()))
 
             val delivery = async(Dispatchers.Default) { callbacks.deliver("dev_1", opened.id, body()) }
             withTimeout(5_000) { while (tool.requests.isEmpty()) delay(10) }
@@ -62,7 +62,7 @@ class AuthCallbacksTest {
     fun a_relay_that_throws_after_the_claim_closes_the_flow_as_failed() =
         runBlocking {
             val callbacks = callbacks(LoopbackRelay(ioDispatcher = Broken))
-            val opened = assertNotNull(flows.openRedirect("ses_a", "example.com", signInUrl()))
+            val opened = assertIs<AuthFlows.Opened>(flows.openRedirect("ses_a", "example.com", signInUrl()))
 
             val thrown = runCatching { callbacks.deliver("dev_1", opened.id, body()) }
 

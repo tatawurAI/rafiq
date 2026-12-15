@@ -23,7 +23,7 @@ const val RECENT_THREAD_MS: Long = 10 * 60_000L
  *
  * @param activityMs each thread's last activity, from [SessionScreenState.threadActivityMs]. A thread with none
  *   counts as not recent.
- * @param nowMs your phone's clock, in milliseconds since the Unix epoch.
+ * @param nowMs now on your server's clock, [SessionScreenState.serverNowMs], since activity times are on it too.
  */
 fun threadTabRow(
     threads: List<ThreadTab>,
@@ -42,6 +42,10 @@ fun threadTabRow(
         }
     return ThreadTabRow(shown, earlier = threads.size - shown.size)
 }
+
+/** Now on your server's clock, as the newest activity it stamped: your phone's clock may be off by any amount. */
+val SessionScreenState.serverNowMs: Long
+    get() = threadActivityMs.values.maxOrNull() ?: 0L
 
 private fun ThreadTab.isActive(): Boolean =
     status == AgentState.WORKING || status == AgentState.WAITING_ON_YOU || openApprovals > 0

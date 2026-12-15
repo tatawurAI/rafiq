@@ -12,6 +12,7 @@ import ai.tatawur.rafiq.client.SessionScreenState
 import ai.tatawur.rafiq.client.ThreadTab
 import ai.tatawur.rafiq.client.TimelineItem
 import ai.tatawur.rafiq.client.promptEchoes
+import ai.tatawur.rafiq.client.serverNowMs
 import ai.tatawur.rafiq.client.terminal.Scrollback
 import ai.tatawur.rafiq.client.threadTabRow
 import ai.tatawur.rafiq.protocol.AgentState
@@ -172,7 +173,13 @@ class SessionViewModel(
                     ?: screen.threads.firstOrNull()
             val openIds = screen.openApprovals.mapTo(mutableSetOf()) { it.id }
             val tabRow =
-                threadTabRow(screen.threads, screen.threadActivityMs, selected?.id, nowMs(), local.showEarlierTabs)
+                threadTabRow(
+                    screen.threads,
+                    screen.threadActivityMs,
+                    selected?.id,
+                    screen.serverNowMs,
+                    local.showEarlierTabs,
+                )
             SessionUiState(
                 screen = screen,
                 isLoaded = true,

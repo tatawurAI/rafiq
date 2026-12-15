@@ -139,6 +139,25 @@ internal class PaneConversation(
     }
 
     /**
+     * Messages other agents sent the session, each as a note from its sender on this thread, not as yours. With
+     * [promptId] the notes' ids are stable, so a backfill never doubles them.
+     */
+    suspend fun agentNotes(
+        notes: List<AgentPrompts.AgentNote>,
+        promptId: String?,
+    ) {
+        val base = promptId?.let { "note:${claudeSessionId.orEmpty()}:$it" } ?: ("note:" + UUID.randomUUID())
+        notes.forEachIndexed { index, note ->
+            val id = "$base:$index"
+            if (id !in shownPrompts) {
+                remember(shownPrompts, id)
+                val content = listOf(ContentBlock.Markdown(note.markdown))
+                out(EventPayload.Message(id, threadId, MessageRole.SYSTEM, content))
+            }
+        }
+    }
+
+    /**
      * The stable id of a prompt's message: `user:<agent session id>:<prompt id>`. The hook and the record carry
      * the same prompt id, so the live message and a backfilled one are the same message.
      */
@@ -368,6 +387,31 @@ internal class PaneConversation(
         finishMessage(id, text)
     }
 
+    /** A prompt from the record: yours as your message, other agents' as notes, background notices not at all. */
+    private suspend fun backfillPrompt(entry: RecordEntry.UserPrompt) {
+        val text =
+            when (val prompt = AgentPrompts.read(entry.text)) {
+                is AgentPrompts.Prompt.Yours -> {
+                    prompt.text
+                }
+
+                is AgentPrompts.Prompt.FromAgents -> {
+                    if (entry.promptId != null || !inTurn) agentNotes(prompt.notes, entry.promptId)
+                    prompt.rest
+                }
+
+                AgentPrompts.Prompt.Hidden -> {
+                    null
+                }
+            } ?: return
+        val id = promptMessageId(entry.promptId)
+        if (id != null) {
+            userMessage(text, id)
+        } else if (!inTurn) {
+            userMessage(text)
+        }
+    }
+
     /**
      * Writes what the record holds that Chat has not shown yet: prompts, replies and finished steps. Steps
      * whose card is already out and texts already shown are skipped.
@@ -377,12 +421,7 @@ internal class PaneConversation(
         for (entry in entries) {
             when (entry) {
                 is RecordEntry.UserPrompt -> {
-                    val id = promptMessageId(entry.promptId)
-                    if (id != null) {
-                        userMessage(entry.text, id)
-                    } else if (!inTurn) {
-                        userMessage(entry.text)
-                    }
+                    backfillPrompt(entry)
                 }
 
                 is RecordEntry.AssistantText -> {

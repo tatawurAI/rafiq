@@ -194,9 +194,10 @@ internal object SessionRecord {
     ): List<RecordEntry> =
         when (content) {
             // Text in angle brackets is something the agent wrote into the prompt slot (a command's output, a
-            // background task's notice), not a prompt you typed.
+            // background task's notice), not a prompt you typed. Messages from other agents are kept: Chat shows
+            // them as notes from their senders.
             is JsonPrimitive -> {
-                content.takeIf { it.isString && !it.content.startsWith("<") }?.let {
+                content.takeIf { it.isString && (!it.content.startsWith("<") || fromAgents(it.content)) }?.let {
                     listOf(RecordEntry.UserPrompt(it.content, promptId))
                 } ?: emptyList()
             }
@@ -217,6 +218,8 @@ internal object SessionRecord {
                 emptyList()
             }
         }
+
+    private fun fromAgents(text: String) = AgentPrompts.read(text) is AgentPrompts.Prompt.FromAgents
 
     private fun resultText(element: kotlinx.serialization.json.JsonElement?): String? =
         when (element) {

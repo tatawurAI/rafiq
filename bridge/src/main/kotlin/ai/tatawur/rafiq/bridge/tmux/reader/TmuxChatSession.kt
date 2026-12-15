@@ -530,14 +530,8 @@ internal class TmuxChatSession(
         pane.startTurn(atMs)
         // Messages from other agents show as notes from them, and background notices not at all.
         // A prompt from your phone is yours whatever it holds.
-        val sorted =
-            if (phone != null &&
-                prompt.isNotBlank()
-            ) {
-                AgentPrompts.Prompt.Yours(prompt)
-            } else {
-                AgentPrompts.read(prompt)
-            }
+        val fromPhone = phone != null && prompt.isNotBlank()
+        val sorted = if (fromPhone) AgentPrompts.Prompt.Yours(prompt) else AgentPrompts.read(prompt)
         val yours =
             when (sorted) {
                 is AgentPrompts.Prompt.Yours -> {

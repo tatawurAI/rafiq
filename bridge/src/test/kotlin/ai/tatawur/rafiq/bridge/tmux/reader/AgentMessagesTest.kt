@@ -239,19 +239,18 @@ class AgentMessagesTest {
     fun a_message_with_no_prompt_id_shows_once_when_the_record_catches_up() =
         runTest {
             val record = dir.resolve("record.jsonl").also { Files.createFile(it) }
-            val reader = reader(log, projectsDir = dir)
+            val statuses = FakeStatuses(AgentStatus.BUSY)
+            val reader = reader(log, projectsDir = dir, statuses = statuses)
             val path = "transcript_path" to record.toString()
             val wrapped = "<agent-message from=\"qa\">Checked.</agent-message>"
             reader.onEvent(hook(event("UserPromptSubmit", "prompt" to wrapped, path)))
-            advanceTimeBy(100)
-            reader.onEvent(hook(event("Stop", "last_assistant_message" to "Thanks.", path)))
-            advanceTimeBy(300)
+            settle(1_000)
             record.append(userPrompt(wrapped) + assistantText("Thanks."))
-            settle()
-            reader.onEvent(hook(event("UserPromptSubmit", "prompt" to "next", path)))
-            reader.onEvent(hook(event("Stop", "last_assistant_message" to "Done.", path)))
-            settle()
+            // The turn ends with no Stop, and Chat is filled from the record.
+            statuses.status = AgentStatus.IDLE
+            settle(10_000)
 
+            assertEquals(listOf("Thanks."), log.agentTexts())
             assertEquals(listOf("**From qa**\n\nChecked."), log.notes())
         }
 

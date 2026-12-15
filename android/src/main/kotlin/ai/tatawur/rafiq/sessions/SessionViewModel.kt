@@ -15,6 +15,7 @@ import ai.tatawur.rafiq.client.promptEchoes
 import ai.tatawur.rafiq.client.serverNowMs
 import ai.tatawur.rafiq.client.terminal.Scrollback
 import ai.tatawur.rafiq.client.threadTabRow
+import ai.tatawur.rafiq.client.web.LinkOpener
 import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
@@ -141,6 +142,7 @@ data class ComposerRefusal(
  * @param newClientId makes the id each prompt carries, so its delivery events can be matched to it.
  * @param nowMs your phone's clock in milliseconds since the Unix epoch, for how long a prompt has waited.
  * @param images reads and re-encodes an image you paste or pick.
+ * @param bridgeHost your server's host, which links in the session may not open. Null before pairing.
  */
 @Suppress("TooManyFunctions") // One function per action on the screen; splitting would split its state.
 class SessionViewModel(
@@ -149,6 +151,7 @@ class SessionViewModel(
     private val newClientId: () -> String = { UUID.randomUUID().toString() },
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val images: ImagePreparer = ImagePreparer { null },
+    bridgeHost: String? = null,
 ) : ViewModel() {
     private data class Local(
         val selectedThreadId: String? = null,
@@ -171,6 +174,9 @@ class SessionViewModel(
     )
 
     private val local = MutableStateFlow(Local())
+
+    /** Links you tap in Terminal and Chat. A `localhost` link opens through [openPort], as a port card does. */
+    val links = LinkOpener(repository, sessionId, bridgeHost, viewModelScope, ::openPort)
 
     val state: StateFlow<SessionUiState> =
         combine(repository.session(sessionId), local, repository.connection) { screen, local, connection ->

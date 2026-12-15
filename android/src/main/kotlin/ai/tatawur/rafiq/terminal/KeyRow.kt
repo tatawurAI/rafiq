@@ -8,7 +8,6 @@ import ai.tatawur.rafiq.ui.fold.FoldSplit
 import ai.tatawur.rafiq.ui.fold.Hinge
 import ai.tatawur.rafiq.ui.fold.previewHalfFoldHinge
 import ai.tatawur.rafiq.ui.theme.RafiqTheme
-import ai.tatawur.rafiq.ui.theme.plexMono
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -36,11 +35,9 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -155,20 +152,4 @@ private fun Key(
             Text(label, style = MaterialTheme.typography.labelLarge)
         }
     }
-}
-
-/** Asks before a link from the pane opens, and shows where it really goes. */
-@Composable
-internal fun LinkConfirmation(
-    target: String,
-    onOpen: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.terminal_link_title)) },
-        text = { Text(target, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = plexMono)) },
-        confirmButton = { TextButton(onClick = onOpen) { Text(stringResource(R.string.terminal_link_open)) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.terminal_link_cancel)) } },
-    )
 }

@@ -1,0 +1,1 @@
+Links in Terminal, in messages and in tool output can be tapped: a public page opens in your phone's browser, a `localhost` link opens a preview of that port, a sign-in that returns to `localhost` finishes on your phone, and any other link says why it was not opened. Every link prompt offers Copy.

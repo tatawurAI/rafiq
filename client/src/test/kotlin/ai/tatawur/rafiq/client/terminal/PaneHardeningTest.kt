@@ -2,9 +2,8 @@ package ai.tatawur.rafiq.client.terminal
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
 
-/** Pane bytes are untrusted: no clipboard write, no title, no image, no link without an https target (G14). */
+/** Pane bytes are untrusted: no clipboard write, no title, no image (G14). Links: see LinkTargetTest. */
 class PaneHardeningTest {
     private fun down(vararg frames: String): String = down(*frames.map { it.toByteArray() }.toTypedArray())
 
@@ -58,22 +57,5 @@ class PaneHardeningTest {
         assertEquals(ordinary, down(ordinary))
         val link = "\u001b]8;;https://example.com/docs\u001b\\docs\u001b]8;;\u001b\\"
         assertEquals(link, down(link))
-    }
-
-    @Test
-    fun only_an_https_link_with_a_host_may_open() {
-        assertEquals("https://example.com/a?b=c", httpsLinkTarget("https://example.com/a?b=c"))
-        val refused =
-            listOf(
-                "http://example.com",
-                "javascript:alert(1)",
-                "file:///etc/passwd",
-                "intent://scan#Intent;scheme=zxing;end",
-                "https:///no-host",
-                "https://user:secret@example.com",
-                "https://example.com/\u001b[31m",
-                "",
-            )
-        for (link in refused) assertNull(httpsLinkTarget(link), link)
     }
 }

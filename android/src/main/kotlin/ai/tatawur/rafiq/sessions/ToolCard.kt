@@ -3,13 +3,13 @@ package ai.tatawur.rafiq.sessions
 import ai.tatawur.rafiq.R
 import ai.tatawur.rafiq.client.NoticeKind
 import ai.tatawur.rafiq.client.TimelineItem
+import ai.tatawur.rafiq.client.web.findLinks
 import ai.tatawur.rafiq.files.editTarget
 import ai.tatawur.rafiq.files.nameOf
 import ai.tatawur.rafiq.protocol.ContentBlock
 import ai.tatawur.rafiq.protocol.MessageRole
 import ai.tatawur.rafiq.protocol.ToolCallKind
 import ai.tatawur.rafiq.protocol.ToolCallStatus
-import ai.tatawur.rafiq.ui.components.MarkdownText
 import ai.tatawur.rafiq.ui.theme.RafiqTheme
 import ai.tatawur.rafiq.ui.theme.plexMono
 import androidx.annotation.DrawableRes
@@ -44,14 +44,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 
@@ -139,12 +143,7 @@ fun ToolCard(
             if (expanded) {
                 HorizontalDivider(color = colors.border, thickness = spacing.hairline)
                 onShowChange?.let { ShowChangeLink(tool, it) }
-                Text(
-                    text = tool.output ?: stringResource(R.string.tool_no_output),
-                    modifier = Modifier.padding(horizontal = spacing.smallMedium, vertical = spacing.small),
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = plexMono),
-                    color = colors.textSecondary,
-                )
+                ToolOutput(tool.output)
             }
             if (approval != null) {
                 HorizontalDivider(color = colors.border, thickness = spacing.hairline)
@@ -166,6 +165,37 @@ fun ToolCard(
                 }
             }
         }
+    }
+}
+
+/**
+ * What the tool printed, with its web links tappable. A tap goes through [SessionContent] to the classifier, so
+ * a sign-in or a `localhost` link printed by a command opens the way it would from the Terminal.
+ */
+@Composable
+private fun ToolOutput(output: String?) {
+    val spacing = RafiqTheme.spacing
+    val colors = RafiqTheme.colors
+    val text = output ?: stringResource(R.string.tool_no_output)
+    val linkStyles = TextLinkStyles(SpanStyle(color = colors.accent, textDecoration = TextDecoration.Underline))
+    val linked =
+        remember(text, linkStyles) {
+            buildAnnotatedString {
+                append(text)
+                // Only the start is scanned: it runs on the main thread, and a sign-in or a dev server prints
+                // its link early. findLinks is linear, so this bounds the work, not a worst case.
+                for (range in findLinks(text.take(MAX_LINK_SCAN_CHARS))) {
+                    addLink(LinkAnnotation.Url(text.substring(range), linkStyles), range.first, range.last + 1)
+                }
+            }
+        }
+    SessionContent {
+        Text(
+            text = linked,
+            modifier = Modifier.padding(horizontal = spacing.smallMedium, vertical = spacing.small),
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = plexMono),
+            color = colors.textSecondary,
+        )
     }
 }
 
@@ -244,3 +274,5 @@ private fun ToolCardHeader(
         )
     }
 }
+
+private const val MAX_LINK_SCAN_CHARS = 64 * 1024

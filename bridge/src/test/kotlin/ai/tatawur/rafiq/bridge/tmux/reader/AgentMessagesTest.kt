@@ -23,8 +23,8 @@ class AgentMessagesTest {
 
     private val log = FakeReaderLog()
 
-    private fun TestScope.settle() {
-        advanceTimeBy(5_000)
+    private fun TestScope.settle(ms: Long = 5_000) {
+        advanceTimeBy(ms)
         runCurrent()
     }
 
@@ -160,6 +160,99 @@ class AgentMessagesTest {
             assertEquals(listOf("push it"), log.userMessages().map { it.second })
             assertEquals(listOf("**From team-lead**\n\nRebase now."), log.notes())
             assertEquals(listOf("Pushed.", "Rebased."), log.agentTexts())
+        }
+
+    @Test
+    fun a_prompt_from_your_phone_stays_yours_whatever_it_holds() =
+        runTest {
+            val statuses = FakeStatuses()
+            val io = FakePaneIo()
+            val reader = reader(log, io = io, statuses = statuses)
+            reader.onEvent(hook(event("SessionStart", "source" to "startup")))
+            settle()
+            val wrapped = "<teammate-message teammate_id=\"team-lead\">Rebase now.</teammate-message>"
+            val idle = "<teammate-message teammate_id=\"qa\">{\"type\":\"idle_notification\"}</teammate-message>"
+            for ((n, text) in listOf(wrapped, idle).withIndex()) {
+                statuses.status = AgentStatus.BUSY
+                reader.prompt(SESSION, text, "c-$n")
+                statuses.status = AgentStatus.IDLE
+                reader.onEvent(hook(event("Stop", "last_assistant_message" to "Done.")))
+                settle(500)
+                reader.onEvent(hook(event("UserPromptSubmit", "prompt" to text, "prompt_id" to "p-$n")))
+                settle()
+            }
+
+            assertEquals(listOf(wrapped, idle), log.userMessages().map { it.second })
+            assertEquals(emptyList(), log.notes())
+        }
+
+    @Test
+    fun a_message_that_quotes_its_own_closing_tag_is_shown_whole() =
+        runTest {
+            val reader = reader(log, projectsDir = dir)
+            val prompt =
+                "<agent-message from=\"qa\">End it with </agent-message> on its own.</agent-message>\n" +
+                    "<agent-message from=\"docs\">Noted.</agent-message>"
+            reader.onEvent(hook(event("UserPromptSubmit", "prompt" to prompt)))
+            settle()
+
+            assertEquals(
+                listOf("**From qa**\n\nEnd it with </agent-message> on its own.", "**From docs**\n\nNoted."),
+                log.notes(),
+            )
+            assertEquals(emptyList(), log.userMessages())
+        }
+
+    @Test
+    fun claude_codes_own_text_after_a_message_is_not_shown_as_yours() =
+        runTest {
+            val reader = reader(log, projectsDir = dir)
+            val after =
+                listOf(
+                    "<task-notification>\n<status>completed</status>\n</task-notification>",
+                    "<system-reminder>The date changed.</system-reminder>",
+                    "<local-command-stdout>ok</local-command-stdout>",
+                )
+            for ((n, text) in after.withIndex()) {
+                val prompt = "<agent-message from=\"qa\">Check $n done.</agent-message>\n$text"
+                reader.onEvent(hook(event("UserPromptSubmit", "prompt" to prompt)))
+            }
+            settle()
+
+            assertEquals(emptyList(), log.userMessages())
+            assertEquals(3, log.notes().size)
+        }
+
+    @Test
+    fun a_stray_quote_in_the_header_still_names_the_sender() =
+        runTest {
+            val reader = reader(log, projectsDir = dir)
+            val prompt = "<agent-message from=\"qa\" summary=\"say \"hi\"\">Hello.</agent-message>"
+            reader.onEvent(hook(event("UserPromptSubmit", "prompt" to prompt)))
+            settle()
+
+            assertEquals(listOf("**From qa**\n\nHello."), log.notes())
+            assertEquals(emptyList(), log.userMessages())
+        }
+
+    @Test
+    fun a_message_with_no_prompt_id_shows_once_when_the_record_catches_up() =
+        runTest {
+            val record = dir.resolve("record.jsonl").also { Files.createFile(it) }
+            val reader = reader(log, projectsDir = dir)
+            val path = "transcript_path" to record.toString()
+            val wrapped = "<agent-message from=\"qa\">Checked.</agent-message>"
+            reader.onEvent(hook(event("UserPromptSubmit", "prompt" to wrapped, path)))
+            advanceTimeBy(100)
+            reader.onEvent(hook(event("Stop", "last_assistant_message" to "Thanks.", path)))
+            advanceTimeBy(300)
+            record.append(userPrompt(wrapped) + assistantText("Thanks."))
+            settle()
+            reader.onEvent(hook(event("UserPromptSubmit", "prompt" to "next", path)))
+            reader.onEvent(hook(event("Stop", "last_assistant_message" to "Done.", path)))
+            settle()
+
+            assertEquals(listOf("**From qa**\n\nChecked."), log.notes())
         }
 
     private fun Path.append(text: String) {

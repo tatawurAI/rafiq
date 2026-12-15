@@ -53,6 +53,26 @@ class SessionRecordTest {
     }
 
     @Test
+    fun a_message_from_another_agent_is_kept_and_other_text_in_angle_brackets_is_not() {
+        val note = "<agent-message from=\"qa\">Checked.</agent-message>"
+        append(userPrompt(note))
+        append(userPrompt("$note\n<system-reminder>The date changed.</system-reminder>"))
+        append(userPrompt("$note\n<some-new-wrapper>x</some-new-wrapper>"))
+        append(userPrompt("<agent-message from=\"qa\">never closed"))
+        append(userPrompt("<system-reminder>$note</system-reminder>"))
+
+        val entries = SessionRecord.read(record, 0)!!.entries
+
+        assertEquals(
+            listOf(
+                RecordEntry.UserPrompt(note),
+                RecordEntry.UserPrompt("$note\n<system-reminder>The date changed.</system-reminder>"),
+            ),
+            entries,
+        )
+    }
+
+    @Test
     fun a_first_attach_starts_near_the_end_on_a_line_boundary() {
         val line = assistantText("x".repeat(1_000))
         repeat(400) { append(line) }

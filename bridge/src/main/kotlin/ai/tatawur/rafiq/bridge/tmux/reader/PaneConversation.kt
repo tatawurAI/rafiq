@@ -13,6 +13,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.nio.file.Path
+import java.security.MessageDigest
 import java.util.UUID
 
 /**
@@ -146,9 +147,11 @@ internal class PaneConversation(
         notes: List<AgentPrompts.AgentNote>,
         promptId: String?,
     ) {
-        val base = promptId?.let { "note:${claudeSessionId.orEmpty()}:$it" } ?: ("note:" + UUID.randomUUID())
         notes.forEachIndexed { index, note ->
-            val id = "$base:$index"
+            // Without a prompt id the note's own words make the id, so the record never shows it twice.
+            val id =
+                promptId?.let { "note:${claudeSessionId.orEmpty()}:$it:$index" }
+                    ?: "note:${claudeSessionId.orEmpty()}:${digest(note.from, note.text, index)}"
             if (id !in shownPrompts) {
                 remember(shownPrompts, id)
                 val content = listOf(ContentBlock.Markdown(note.markdown))
@@ -156,6 +159,17 @@ internal class PaneConversation(
             }
         }
     }
+
+    private fun digest(
+        from: String,
+        text: String,
+        index: Int,
+    ): String =
+        MessageDigest
+            .getInstance("SHA-256")
+            .digest("$from\u0000$text\u0000$index".toByteArray())
+            .take(DIGEST_BYTES)
+            .joinToString("") { "%02x".format(it) }
 
     /**
      * The stable id of a prompt's message: `user:<agent session id>:<prompt id>`. The hook and the record carry
@@ -389,6 +403,8 @@ internal class PaneConversation(
 
     /** A prompt from the record: yours as your message, other agents' as notes, background notices not at all. */
     private suspend fun backfillPrompt(entry: RecordEntry.UserPrompt) {
+        // Shown live already, as yours: a prompt from your phone stays yours whatever it holds.
+        if (promptMessageId(entry.promptId)?.let { it in shownPrompts } == true) return
         val text =
             when (val prompt = AgentPrompts.read(entry.text)) {
                 is AgentPrompts.Prompt.Yours -> {
@@ -580,6 +596,9 @@ internal class PaneConversation(
 
     companion object {
         private const val FILL_PREFIX = "claude:fill:"
+
+        // Bytes of the note digest kept in an id: 64 bits, plenty for the notes of one session.
+        private const val DIGEST_BYTES = 8
         private val AGENT_TOOLS = setOf("Agent", "Task")
 
         /** The detail of a thread whose turn is over and waits for your next prompt. */

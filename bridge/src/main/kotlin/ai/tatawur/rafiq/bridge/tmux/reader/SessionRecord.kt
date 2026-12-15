@@ -219,7 +219,14 @@ internal object SessionRecord {
             }
         }
 
-    private fun fromAgents(text: String) = AgentPrompts.read(text) is AgentPrompts.Prompt.FromAgents
+    /**
+     * True for messages from other agents with nothing after them but text you typed. Anything else in angle
+     * brackets stays out, as before.
+     */
+    private fun fromAgents(text: String): Boolean {
+        val prompt = AgentPrompts.read(text) as? AgentPrompts.Prompt.FromAgents
+        return prompt != null && prompt.rest?.startsWith("<") != true
+    }
 
     private fun resultText(element: kotlinx.serialization.json.JsonElement?): String? =
         when (element) {

@@ -44,7 +44,7 @@ internal object AgentPrompts {
     /** Sorts [prompt]. */
     fun read(prompt: String): Prompt {
         val trimmed = prompt.trimStart()
-        if (trimmed.isBlank() || trimmed.startsWith(TASK_NOTICE)) return Prompt.Hidden
+        if (trimmed.isBlank() || isNotAPrompt(trimmed)) return Prompt.Hidden
         var at = 0
         val notes = mutableListOf<AgentNote>()
         var wrapped = false
@@ -54,7 +54,8 @@ internal object AgentPrompts {
             block.note?.let(notes::add)
             at = block.end
         }
-        val rest = trimmed.substring(at).trim().ifEmpty { null }
+        // What follows the messages can be Claude Code's own text, such as a reminder or a command's output.
+        val rest = trimmed.substring(at).trim().takeUnless { it.isEmpty() || isNotAPrompt(it) }
         return when {
             !wrapped -> Prompt.Yours(prompt)
             notes.isEmpty() && rest == null -> Prompt.Hidden
@@ -67,21 +68,38 @@ internal object AgentPrompts {
         val end: Int,
     )
 
-    /** The wrapped message that starts at [from], after any white space, or null when none starts there. */
+    /**
+     * The wrapped message that starts at [from], after any white space, or null when none starts there. A body may
+     * quote its own closing tag, so the block ends at the last closing tag before the next wrapper opens. When the
+     * body quotes an opening wrapper and nothing closes before it, the block ends at the first closing tag.
+     */
     private fun nextBlock(
         text: String,
         from: Int,
     ): Block? {
         val open = OPEN.matchAt(text, skipSpace(text, from)) ?: return null
         val tag = open.groupValues[1]
+        val closing = "</$tag>"
+        val bodyStart = open.range.last + 1
+        val nextOpen = OPEN.find(text, bodyStart)?.range?.first ?: text.length
+        val close =
+            text.lastIndexOf(closing, nextOpen - closing.length).takeIf { it >= bodyStart }
+                ?: text.indexOf(closing, bodyStart).takeIf { it >= 0 }
         // A wrapper that never closes is not a message from another agent.
-        return text.indexOf("</$tag>", open.range.last + 1).takeIf { it >= 0 }?.let { close ->
-            val body = text.substring(open.range.last + 1, close).trim()
-            val attributes = ATTRIBUTE.findAll(open.groupValues[2]).associate { it.groupValues[1] to it.groupValues[2] }
+        return close?.let {
+            val body = text.substring(bodyStart, it).trim()
+            val attributes =
+                ATTRIBUTE.findAll(open.groupValues[2]).associate { a ->
+                    a.groupValues[1] to
+                        a.groupValues[2]
+                }
             val note = if (isIdleNotice(body)) null else AgentNote(senderOf(attributes), body)
-            Block(note, close + tag.length + CLOSE_EXTRA)
+            Block(note, it + closing.length)
         }
     }
+
+    /** True when [text] starts with one of Claude Code's own wrappers: a notice, a reminder or a command's output. */
+    fun isNotAPrompt(text: String): Boolean = NOT_PROMPTS.any { text.startsWith(it) }
 
     private fun skipSpace(
         text: String,
@@ -122,15 +140,24 @@ internal object AgentPrompts {
         return type == IDLE_NOTICE
     }
 
-    private const val TASK_NOTICE = "<task-notification>"
+    private val NOT_PROMPTS =
+        listOf(
+            "<task-notification>",
+            "<system-reminder>",
+            "<local-command-",
+            "<command-name>",
+            "<command-message>",
+            "<command-args>",
+            "<bash-input>",
+            "<bash-stdout>",
+            "<bash-stderr>",
+        )
     private const val IDLE_NOTICE = "idle_notification"
     private const val NO_SENDER = "another agent"
     private const val MAX_NAME = 60
 
-    // `</` and `>` around the tag's name.
-    private const val CLOSE_EXTRA = 3
-    private val OPEN =
-        Regex("<(agent-message|teammate-message|cross-session-message)((?:\\s+[\\w-]+=\"[^\"]*\")*)\\s*>")
+    // The header runs to the first `>`: an attribute with a stray quote still leaves the wrapper recognised.
+    private val OPEN = Regex("<(agent-message|teammate-message|cross-session-message)(?=[\\s>])([^>]*)>")
     private val ATTRIBUTE = Regex("([\\w-]+)=\"([^\"]*)\"")
     private val SENDER_ATTRIBUTES = listOf("from", "teammate_id")
     private val MARKDOWN = setOf('*', '_', '`', '[', ']', '<', '>', '#', '\\')

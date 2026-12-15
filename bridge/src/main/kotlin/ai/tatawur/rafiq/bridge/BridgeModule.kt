@@ -1,7 +1,9 @@
 package ai.tatawur.rafiq.bridge
 
 import ai.tatawur.rafiq.bridge.auth.AuthCallbacks
+import ai.tatawur.rafiq.bridge.auth.SignInStarts
 import ai.tatawur.rafiq.bridge.auth.authRoutes
+import ai.tatawur.rafiq.bridge.auth.signInStartRoutes
 import ai.tatawur.rafiq.bridge.files.GitDiffer
 import ai.tatawur.rafiq.bridge.files.ProjectFileBrowser
 import ai.tatawur.rafiq.bridge.hook.HookSetup
@@ -68,7 +70,10 @@ import kotlinx.coroutines.runBlocking
  * @param push the per-device push registrations, which add `/devices/me/push`. Null keeps them out.
  * @param audit where each Chat prompt and approval answer from a phone is recorded.
  * @param signIns the sign-in relay, which adds `POST /auth/{id}/callback`. Null keeps it out (`RAFIQ_AUTH_RELAY=0`).
- * @param previews live previews, which add `POST /previews/{id}/open`. Null, with no preview slots, keeps it out.
+ * @param signInStarts sign-ins from a link tapped in a session, which add `POST /sessions/{id}/sign-in`. Null keeps
+ *   it out.
+ * @param previews live previews, which add `POST /previews/{id}/open`, `POST /previews/{id}/close` and
+ *   `POST /sessions/{id}/ports/{port}/preview`. Null, with no preview slots, keeps them out.
  * @param uploads where images from your phone are kept, which adds `POST /sessions/{id}/images`. Null keeps it out.
  * @param deviceOf names the device a call came from, for the connection registry and the per-device terminal
  *   limit. By default it is the device the security plugin authenticated the call as.
@@ -89,6 +94,7 @@ fun Application.bridgeModule(
     diffs: GitDiffer = GitDiffer(),
     audit: AuditLog = LoggingAuditLog(),
     signIns: AuthCallbacks? = null,
+    signInStarts: SignInStarts? = null,
     previews: Previews? = null,
     uploads: ImageUploads? = null,
     deviceOf: (ApplicationCall) -> String = { it.attributes.getOrNull(DevicePrincipalKey)?.deviceId ?: UNKNOWN_DEVICE },
@@ -120,7 +126,17 @@ fun Application.bridgeModule(
         fileRoutes(sessions, files, diffs)
         push?.let { pushRoutes(it, deviceOf) }
         signIns?.let { authRoutes(it, deviceOf) }
-        previews?.let { previewRoutes(it, PerDeviceRateLimit(), audit, deviceOf) }
+        signInStarts?.let { signInStartRoutes(it, deviceOf) }
+        previews?.let {
+            previewRoutes(
+                it,
+                PerDeviceRateLimit(),
+                PerDeviceRateLimit(),
+                PerDeviceRateLimit(),
+                audit,
+                deviceOf,
+            )
+        }
         uploads?.let { imageRoutes(it, sessions, PerDeviceRateLimit(), audit, deviceOf) }
         if (devPage) devRoutes(sessions)
         // Open to any caller on purpose, though the host and origin checks still apply: it reveals only

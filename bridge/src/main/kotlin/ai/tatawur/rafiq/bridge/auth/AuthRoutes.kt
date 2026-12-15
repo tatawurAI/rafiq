@@ -5,11 +5,15 @@ import ai.tatawur.rafiq.protocol.api.ApiError
 import ai.tatawur.rafiq.protocol.api.ApiErrorDetail
 import ai.tatawur.rafiq.protocol.api.AuthRelayErrorCodes
 import ai.tatawur.rafiq.protocol.api.MAX_AUTH_CALLBACK_BODY_BYTES
+import ai.tatawur.rafiq.protocol.api.SignInRefusedError
+import ai.tatawur.rafiq.protocol.api.SignInRequest
+import ai.tatawur.rafiq.protocol.api.SignInStartResponse
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.plugins.PayloadTooLargeException
 import io.ktor.server.request.contentLength
+import io.ktor.server.request.receive
 import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
@@ -40,6 +44,58 @@ fun Route.authRoutes(
         }
         val body = call.receiveCapped(MAX_AUTH_CALLBACK_BODY_BYTES) { callbacks.tooLarge(device, id) }
         call.respondOutcome(callbacks.deliver(device, id, body))
+    }
+}
+
+/**
+ * `POST /sessions/{id}/sign-in`: a sign-in link you tapped in the session, whose `redirect_uri` is on loopback (ADR
+ * 0017). The work is in [SignInStarts]. Answers 200 [SignInStartResponse], 422 [SignInRefusedError] with the reason,
+ * 404 `session_not_found`, or 429 `too_many_attempts` with `Retry-After`. No answer repeats the URL.
+ *
+ * The route exists whenever the bridge can open sign-ins, so with `RAFIQ_AUTH_RELAY=0` it answers `relay_off`.
+ */
+fun Route.signInStartRoutes(
+    starts: SignInStarts,
+    deviceOf: (ApplicationCall) -> String,
+) {
+    post("/sessions/{id}/sign-in") {
+        val device = deviceOf(call)
+        val sessionId = call.parameters["id"].orEmpty()
+        val outcome =
+            starts.admit(device, sessionId) ?: starts.start(device, sessionId, call.receive<SignInRequest>().url)
+        call.response.header(HttpHeaders.CacheControl, "no-store")
+        when (outcome) {
+            is SignInStarts.Outcome.Started -> {
+                call.respond(SignInStartResponse(outcome.authId))
+            }
+
+            is SignInStarts.Outcome.Refused -> {
+                call.respond(
+                    HttpStatusCode.UnprocessableEntity,
+                    SignInRefusedError(
+                        ApiErrorDetail(
+                            AuthRelayErrorCodes.SIGN_IN_REFUSED,
+                            "Your server would not start this sign-in.",
+                        ),
+                        outcome.refusal,
+                    ),
+                )
+            }
+
+            is SignInStarts.Outcome.Throttled -> {
+                call.response.header(HttpHeaders.RetryAfter, outcome.retryAfterSeconds.toString())
+                call.respond(
+                    HttpStatusCode.TooManyRequests,
+                    ApiError(
+                        ApiErrorDetail(AuthRelayErrorCodes.TOO_MANY_ATTEMPTS, "Too many sign-ins. Wait a minute."),
+                    ),
+                )
+            }
+
+            SignInStarts.Outcome.UnknownSession -> {
+                throw SessionException.NotFound("session_not_found", "No session '$sessionId'.")
+            }
+        }
     }
 }
 

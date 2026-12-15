@@ -1,6 +1,8 @@
 package ai.tatawur.rafiq.bridge
 
 import ai.tatawur.rafiq.bridge.auth.AuthFlows
+import ai.tatawur.rafiq.bridge.auth.CallbackRateLimit
+import ai.tatawur.rafiq.bridge.auth.SignInStarts
 import ai.tatawur.rafiq.bridge.files.FileScope
 import ai.tatawur.rafiq.bridge.files.GitDiffer
 import ai.tatawur.rafiq.bridge.files.ProjectFileBrowser
@@ -18,6 +20,7 @@ import ai.tatawur.rafiq.bridge.server.BridgeSecurity
 import ai.tatawur.rafiq.bridge.server.DeviceAdminServer
 import ai.tatawur.rafiq.bridge.server.DeviceService
 import ai.tatawur.rafiq.bridge.server.InMemoryConnectionRegistry
+import ai.tatawur.rafiq.bridge.server.LoggingAuditLog
 import ai.tatawur.rafiq.bridge.server.installIdentityCheck
 import ai.tatawur.rafiq.bridge.sessions.SessionManager
 import ai.tatawur.rafiq.bridge.sessions.isTmuxSessionId
@@ -121,7 +124,10 @@ fun main(args: Array<String>) {
         runBlocking {
             startPreviews(
                 config = config,
-                log = PreviewLog(eventLog::openPreviews) { id, payload -> eventLog.append(id, payload) },
+                log =
+                    PreviewLog(eventLog::openPreviews, eventLog::sessionsWithOpenPorts) { id, payload ->
+                        eventLog.append(id, payload)
+                    },
                 sessionIds = { sessions.sessions().map { it.id } },
                 roots = sessionRoots,
                 ports = sessionPorts,
@@ -131,6 +137,16 @@ fun main(args: Array<String>) {
                 scope = scope,
             )
         }
+    // One budget per device for sign-in callbacks and tapped sign-ins together (ADR 0017).
+    val signInLimit = CallbackRateLimit()
+    val signInStarts =
+        SignInStarts(
+            flows = signIns,
+            sessionExists = { id -> sessions.sessions().any { it.id == id } },
+            append = { id, payload -> eventLog.append(id, payload) },
+            limit = signInLimit,
+            audit = LoggingAuditLog(),
+        )
     terminal?.source?.start(scope)
     terminal?.let { warnAboutInheritedSecrets(it) }
     val hookChannel = hookDir?.let { dir -> HookChannel(dir, claude ?: NoopHookSink, scope).start() }
@@ -151,7 +167,8 @@ fun main(args: Array<String>) {
                 push = push,
                 files = ProjectFileBrowser(fileScope),
                 diffs = GitDiffer(fileScope),
-                signIns = signInRelayFor(config, signIns, sessionPorts),
+                signIns = signInRelayFor(config, signIns, sessionPorts, signInLimit),
+                signInStarts = signInStarts,
                 previews = previews,
                 uploads = uploads,
             )

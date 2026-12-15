@@ -151,6 +151,22 @@ class PreviewProxy(
 
     private val listeners = ConcurrentHashMap<PreviewSlot, Listener>()
 
+    /** When each open preview last had a request through its gate, or opened, in [now]'s milliseconds. */
+    private val lastUsed = ConcurrentHashMap<String, Long>()
+
+    /**
+     * When [previewId] last had a request through the gate, or when it opened if it has had none. Null when it is not
+     * open here. Only a request forwarded with a valid cookie, or a ticket swapped for one, counts. A refused request
+     * does not, a refused ticket at the enter path included, and neither does traffic on a WebSocket already open,
+     * so a page left open in a pocket still goes idle and nobody without a ticket can keep one open.
+     */
+    fun lastUsedAt(previewId: String): Long? = lastUsed[previewId]
+
+    /** Records a use of [preview] now, unless it has closed. */
+    private fun used(preview: Preview) {
+        lastUsed.computeIfPresent(preview.id) { _, _ -> now() }
+    }
+
     /** Client connections open across every slot. */
     private val clients = Semaphore(limits.maxClients)
 
@@ -190,10 +206,12 @@ class PreviewProxy(
         val listener = listeners[preview.slot] ?: return false
         listener.served?.closeAll()
         listener.served = Served(preview)
+        lastUsed[preview.id] = now()
         return true
     }
 
     override fun close(preview: Preview) {
+        lastUsed.remove(preview.id)
         val listener = listeners[preview.slot] ?: return
         val served = listener.served?.takeIf { it.preview.id == preview.id } ?: return
         // The port stays bound: only the preview's connections go.
@@ -314,7 +332,9 @@ class PreviewProxy(
         try {
             // A preview that ended between the read and now has already closed its sockets, so do not add one.
             if (listener.served !== served) return
-            when (val decision = gate(served, head, client.inetAddress)) {
+            val decision = gate(served, head, client.inetAddress)
+            if (decision is Decision.Forward) used(served.preview)
+            when (decision) {
                 is Decision.Refuse -> refuse(served.preview.id, output, decision.status, decision.reason)
                 is Decision.Enter -> enter(served, head, output)
                 is Decision.Forward -> forward(served, head, decision.deviceId, client, input, output)
@@ -395,6 +415,7 @@ class PreviewProxy(
             return
         }
         val cookie = (swapped as Redemption.Granted).cookie
+        used(slot.preview)
         HttpMessage.writeHead(
             output,
             "HTTP/1.1 303 See Other",

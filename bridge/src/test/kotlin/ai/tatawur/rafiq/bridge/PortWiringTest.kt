@@ -9,6 +9,7 @@ import ai.tatawur.rafiq.bridge.net.PortCheck
 import ai.tatawur.rafiq.bridge.net.ProcessEntry
 import ai.tatawur.rafiq.bridge.preview.LOOPBACK
 import ai.tatawur.rafiq.bridge.preview.OpenResult
+import ai.tatawur.rafiq.bridge.preview.PortRequest
 import ai.tatawur.rafiq.bridge.preview.Previews
 import ai.tatawur.rafiq.bridge.preview.freePort
 import ai.tatawur.rafiq.bridge.server.DeviceFixture
@@ -18,9 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Timeout
 import java.net.ServerSocket
@@ -60,11 +59,12 @@ class PortWiringTest {
         ports: FakeSessionPorts = FakeSessionPorts(),
         signIns: AuthFlows = AuthFlows(ports = ports),
         leftovers: List<Pair<String, String>> = emptyList(),
+        listedPorts: List<String> = emptyList(),
     ): Previews? =
         runBlocking {
             startPreviews(
                 config = config,
-                log = PreviewLog({ leftovers }) { id, payload -> events += id to payload },
+                log = PreviewLog({ leftovers }, { listedPorts }) { id, payload -> events += id to payload },
                 sessionIds = { listOf("ses_a") },
                 roots = { setOf(SESSION_ROOT) },
                 ports = ports,
@@ -105,11 +105,14 @@ class PortWiringTest {
         val ports = FakeSessionPorts()
         val signIns = AuthFlows(ports = ports)
         ports.listen("ses_a", CALLBACK_PORT)
-        assertNotNull(runBlocking { signIns.openRedirect("ses_a", "example.com", SIGN_IN_URL) })
+        assertIs<AuthFlows.Opened>(runBlocking { signIns.openRedirect("ses_a", "example.com", SIGN_IN_URL) })
         ports.listen("ses_a", DEV_PORT)
 
-        start(config("8443:${freePort()},10000:${freePort()}"), ports, signIns)
-        runBlocking { withTimeout(10_000) { while (DEV_PORT !in previewPorts()) delay(10) } }
+        val previews = assertNotNull(start(config("8443:${freePort()},10000:${freePort()}"), ports, signIns))
+        runBlocking {
+            assertEquals<PortRequest>(PortRequest.NotEligible, previews.request("ses_a", CALLBACK_PORT))
+            assertIs<PortRequest.Opened>(previews.request("ses_a", DEV_PORT))
+        }
 
         assertEquals(listOf(DEV_PORT), previewPorts())
     }
@@ -128,6 +131,16 @@ class PortWiringTest {
             assertNull(start(config("8443:${taken.localPort}"), leftovers = listOf("ses_a" to "pv_old")))
         }
         assertEquals(listOf("ses_a" to EventPayload.PreviewEnded("pv_old")), events.toList())
+    }
+
+    @Test
+    fun a_restart_clears_every_list_of_open_ports_the_log_has_with_previews_on_or_off() {
+        start(config("8443:${freePort()}"), listedPorts = listOf("ses_a"))
+        assertEquals(listOf("ses_a" to EventPayload.SessionPortsChanged(emptyList())), events.toList())
+
+        events.clear()
+        start(BridgeConfig.fromEnvironment(emptyMap()), listedPorts = listOf("ses_b"))
+        assertEquals(listOf("ses_b" to EventPayload.SessionPortsChanged(emptyList())), events.toList())
     }
 
     @Test

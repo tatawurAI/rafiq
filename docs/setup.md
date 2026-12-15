@@ -43,7 +43,7 @@ It goes through these steps:
    - `RAFIQ_AGENTS=claude-code=claude-agent-acp`, when the adapter is installed.
    - `RAFIQ_DEFAULT_MODES=claude-code=default`, when Claude Code is in the agent list. Sessions you start from your phone ask before edits and commands. Without it, `claude-agent-acp` starts them in a mode that edits files without asking. This question defaults to yes.
    - `RAFIQ_ALLOWED_HOSTS` with your `*.ts.net` name, added to any names already there.
-   - `RAFIQ_PREVIEW_SLOTS=8443:18443,10000:18444`, for live previews. Asked only when setup knows your `*.ts.net` name. See [Live previews](#live-previews).
+   - `RAFIQ_PREVIEW_SLOTS=8443:18443,10000:18444,8444:18445,8445:18446`, for live previews: four slots when their four local ports are free, and fewer when another program holds one. Asked only when setup knows your `*.ts.net` name and the file has no slots yet. See [Live previews](#live-previews).
 4. It prints the `tailscale serve --bg 8740` command and offers to run it. On Linux that needs `sudo`, or allow your user once with `sudo tailscale set --operator=$USER`. With preview slots set, it also prints one `tailscale serve` command per slot. It does not run those. Run them yourself.
 5. It prints every setting the bridge will use and where it came from:
 
@@ -250,6 +250,8 @@ export RAFIQ_AUTH_RELAY=0
 
 Any other value than `0` or `1` stops the bridge at start, naming the variable. With it off, sign-ins that show a code still work.
 
+This works in any session, a plain tmux shell included, with no agent and no hooks. Run the sign-in command, such as `gh auth login --web` or `gcloud auth login`, and tap the link it prints in Terminal or Chat. Your server checks that the port the link returns to is one the session's own processes listen on now, and opens the sign-in browser only then. A link whose port belongs to another session, to Rafiq, or to nothing is refused, and the app says why.
+
 ## Terminal
 
 Terminal shows a tmux session on your server in the app, and sends your keys to it. It is a remote shell. It is off until you turn it on, and it reaches only the sessions you name, or every session if you choose.
@@ -383,22 +385,24 @@ The images are files on your server for a day. Anything running as your user can
 
 ## Live previews
 
-When a session starts a dev server on your server, your phone gets a card that opens it. The bridge publishes it through a small proxy that only your paired phone can get through. See [Previews](architecture.md#previews) for how it works.
+When a session on your server serves a web page on a local port, such as a dev server, your phone can open it. The bridge lists the session's open ports, and a preview opens when you tap Open. The bridge publishes it through a small proxy that only your paired phone can get through. See [Previews](architecture.md#previews) for how it works.
 
-Previews are off until you set slots. A slot is a port `tailscale serve` publishes over HTTPS on your tailnet name, and the loopback port the bridge's proxy for that slot listens on. Each open preview takes one slot, so two slots means two previews at once. When `rafiq-bridge setup` adds slots, it also sets `RAFIQ_PREVIEW_HOST` to this machine's name.
+Previews are off until you set slots. A slot is a port `tailscale serve` publishes over HTTPS on your tailnet name, and the loopback port the bridge's proxy for that slot listens on. Each open preview takes one slot, so four slots means four previews at once. When `rafiq-bridge setup` adds slots, it also sets `RAFIQ_PREVIEW_HOST` to this machine's name.
 
 1. Add the slots to `bridge.conf`, or let `rafiq-bridge setup` add them:
 
    ```text
-   RAFIQ_PREVIEW_SLOTS=8443:18443,10000:18444
+   RAFIQ_PREVIEW_SLOTS=8443:18443,10000:18444,8444:18445,8445:18446
    ```
 
-   Each entry is `public:local`. A public port must not be 443, which the bridge itself uses. Local ports must be 1024 or higher and free. No port may appear twice, or be the bridge's own port. The bridge holds every local port from start to stop. When one is in use, the bridge skips that slot and logs a warning that names the port. When none is free, previews stay off.
+   Each entry is `public:local`. A public port must not be 443, which the bridge itself uses. Local ports must be 1024 or higher and free. No port may appear twice, or be the bridge's own port. The bridge holds every local port from start to stop. When one is in use, the bridge skips that slot and logs a warning that names the port. When none is free, previews stay off. Setup proposes only the slots whose local port is free when it runs.
 2. Publish each slot once. These stay in place across restarts:
 
    ```sh
    tailscale serve --bg --https=8443 http://127.0.0.1:18443
    tailscale serve --bg --https=10000 http://127.0.0.1:18444
+   tailscale serve --bg --https=8444 http://127.0.0.1:18445
+   tailscale serve --bg --https=8445 http://127.0.0.1:18446
    ```
 
    The bridge never runs `tailscale` itself, so it never changes a serve setup you wrote.
@@ -406,10 +410,26 @@ Previews are off until you set slots. A slot is a port `tailscale serve` publish
 
 Preview URLs use your `*.ts.net` name. The bridge takes it from `RAFIQ_ALLOWED_HOSTS` when that lists exactly one `*.ts.net` name. Otherwise set `RAFIQ_PREVIEW_HOST=box.example.ts.net`. The bridge refuses to start with slots and no name to use, and names the setting that is wrong.
 
-Things to know:
+### Opening and ending a preview
 
-- Only ports that the session's own processes listen on, on loopback or all addresses, become previews. A server started in Docker, or one that detaches from the session, does not show up.
-- A port the agent itself listens on, such as Claude Code's own local port, is never a preview. A server the agent starts is.
+- A port your session listens on takes no slot by itself. Your phone shows it, and a preview opens only when you tap Open, or tap a `localhost` link in the session. The bridge checks again at that moment that the port belongs to the session.
+- When every slot is in use, the bridge does not close one on its own. The app names the preview used least recently and asks before it closes it.
+- Closing the preview browser on your phone does not end the preview right away. A preview with no request for 15 minutes ends and frees its slot. So does a preview whose port goes away, whose session ends, or that you close.
+
+### Upgrading from two slots
+
+Earlier versions of setup proposed two slots. An existing `bridge.conf` keeps its slots: nothing migrates on its own, and setup does not offer slots when the file already has some. To get four, add the two new slots to the line in `bridge.conf`, or delete the line and rerun `rafiq-bridge setup`. Then add the two `tailscale serve` lines for them, and restart the bridge:
+
+```sh
+tailscale serve --bg --https=8444 http://127.0.0.1:18445
+tailscale serve --bg --https=8445 http://127.0.0.1:18446
+```
+
+### Things to know
+
+- Only ports that the session's own processes listen on, on loopback or all addresses, can be opened. This is a known limit: a web page served from a container started in the session, which the container runtime serves, or by a process that detaches itself from the session, is not offered. Run it in the session's shell to open it.
+- A port the agent itself listens on, such as Claude Code's own local port, is never offered. A server the agent starts is.
+- Rafiq's own ports, the bridge's and every slot's, are never offered, and neither is the port a sign-in is waiting on.
 - A dev server that binds to `0.0.0.0` can already be reached from your local network. Previews do not change that.
 - Anyone on your tailnet who reaches a slot port without the cookie gets 403. A revoked phone's next request gets 403, and its open preview sockets close.
 - If a preview opens to an error page, check that the slot's `tailscale serve` command ran, with `tailscale serve status`.

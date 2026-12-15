@@ -1,6 +1,7 @@
 package ai.tatawur.rafiq.bridge.setup
 
 import ai.tatawur.rafiq.bridge.BridgeConfig
+import ai.tatawur.rafiq.bridge.preview.PreviewSlot
 import java.nio.file.Path
 
 internal const val ADAPTER = "claude-agent-acp"
@@ -12,8 +13,12 @@ internal const val DEFAULT_MODES = "RAFIQ_DEFAULT_MODES"
 internal const val PREVIEW_SLOTS = "RAFIQ_PREVIEW_SLOTS"
 internal const val PREVIEW_HOST = "RAFIQ_PREVIEW_HOST"
 
-/** Two preview slots: two dev servers open at once, on HTTPS ports 8443 and 10000 of your tailnet name. */
-internal const val DEFAULT_PREVIEW_SLOTS = "8443:18443,10000:18444"
+/**
+ * The preview slots setup offers, as `public:local` pairs: four pages open at once, on HTTPS ports 8443, 10000, 8444
+ * and 8445 of your tailnet name. The first two are the slots earlier versions offered, so a rerun keeps them.
+ */
+internal val DEFAULT_PREVIEW_SLOTS =
+    listOf(PreviewSlot(8443, 18443), PreviewSlot(10000, 18444), PreviewSlot(8444, 18445), PreviewSlot(8445, 18446))
 private const val CLAUDE_CODE = "claude-code"
 
 /**
@@ -42,8 +47,10 @@ internal class ProposedSetting(
  * The settings `setup` offers, given what is already set: a data folder and the Claude Code agent when they are
  * missing, the `default` permission mode for Claude Code when no default mode is set, this machine's `*.ts.net`
  * name when the allowed hosts lack it, and preview slots when there are none and a `*.ts.net` name to serve them on.
- * The slots come with `RAFIQ_PREVIEW_HOST` set to that name, unless one is set already, so a second `*.ts.net` name
- * in the allowed hosts cannot leave previews without a host.
+ * The slots are those of [DEFAULT_PREVIEW_SLOTS] whose local port [slotPortFree] says is free: four when all four
+ * are, fewer when another program holds one, and none when every one is taken. The slots come with
+ * `RAFIQ_PREVIEW_HOST` set to that name, unless one is set already, so a second `*.ts.net` name in the allowed hosts
+ * cannot leave previews without a host.
  *
  * [fileHosts] is the file's own `RAFIQ_ALLOWED_HOSTS`, which the new name is added to, so hosts you listed by hand
  * stay. The mode matters because `claude-agent-acp` otherwise starts sessions in a mode that edits files without
@@ -55,6 +62,7 @@ internal fun proposedSettings(
     agentFound: Boolean,
     dnsName: String?,
     fileHosts: String?,
+    slotPortFree: (Int) -> Boolean = { true },
 ): List<ProposedSetting> {
     fun hosts(raw: String?) =
         raw
@@ -94,22 +102,31 @@ internal fun proposedSettings(
         dnsName
             ?.takeIf { loaded.values[PREVIEW_SLOTS].isNullOrBlank() }
             ?.let { name ->
-                ProposedSetting(
-                    PREVIEW_SLOTS,
-                    DEFAULT_PREVIEW_SLOTS,
-                    "Live previews: your phone can open dev servers your sessions start, two at a time, on HTTPS " +
-                        "ports 8443 and 10000 of $name. Each needs a tailscale serve command, printed below.",
-                    needs = ALLOWED_HOSTS.takeIf { proposeHost },
-                    alongWith =
-                        if (loaded.values[PREVIEW_HOST].isNullOrBlank()) {
-                            mapOf(
-                                PREVIEW_HOST to name,
-                            )
-                        } else {
-                            emptyMap()
-                        },
-                )
+                val free = DEFAULT_PREVIEW_SLOTS.filter { slotPortFree(it.localPort) }
+                previewSlots(name, free, loaded, needs = ALLOWED_HOSTS.takeIf { proposeHost })
             },
+    )
+}
+
+/** The slots setting for [slots] on [name], with the preview host unless one is set. Null with no slot. */
+private fun previewSlots(
+    name: String,
+    slots: List<PreviewSlot>,
+    loaded: LoadedSettings,
+    needs: String?,
+): ProposedSetting? {
+    if (slots.isEmpty()) return null
+    val publicPorts = slots.map { it.publicPort.toString() }
+    val listed =
+        publicPorts.dropLast(1).joinToString(", ").let { if (it.isEmpty()) "" else "$it and " } + publicPorts.last()
+    val ports = if (slots.size == 1) "port" else "ports"
+    return ProposedSetting(
+        PREVIEW_SLOTS,
+        slots.joinToString(",") { "${it.publicPort}:${it.localPort}" },
+        "Live previews: your phone can open pages your sessions serve, ${slots.size} at a time, on HTTPS $ports " +
+            "$listed of $name. Each needs a tailscale serve command, printed below.",
+        needs = needs,
+        alongWith = if (loaded.values[PREVIEW_HOST].isNullOrBlank()) mapOf(PREVIEW_HOST to name) else emptyMap(),
     )
 }
 

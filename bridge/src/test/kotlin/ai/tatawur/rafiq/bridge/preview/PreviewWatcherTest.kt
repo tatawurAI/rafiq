@@ -3,6 +3,7 @@ package ai.tatawur.rafiq.bridge.preview
 import ai.tatawur.rafiq.bridge.net.FakeSessionPorts
 import ai.tatawur.rafiq.bridge.net.SessionRoots
 import ai.tatawur.rafiq.protocol.EventPayload
+import ai.tatawur.rafiq.protocol.OpenPort
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -12,6 +13,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -53,97 +56,197 @@ class PreviewWatcherTest {
 
     private fun ended() = events.mapNotNull { (_, payload) -> (payload as? EventPayload.PreviewEnded)?.id }
 
+    private suspend fun PreviewWatcher.opened(
+        session: String,
+        port: Int,
+    ): Preview = assertIs<PortRequest.Opened>(request(session, port)).preview
+
     @Test
-    fun a_listening_port_becomes_a_preview_on_the_first_free_slot() =
+    fun a_listening_port_takes_no_slot_until_the_phone_asks() =
         runTest {
-            started()
+            val watcher = started()
             ports.listen("ses_a", 5173, command = "node")
+            ports.listen("ses_b", 3000, command = "node")
             runCurrent()
-            val (session, preview) = available().single()
+            assertTrue(available().isEmpty())
+            assertTrue(listeners.opened.isEmpty())
+
+            val preview = watcher.opened("ses_a", 5173)
+            val (session, event) = available().single()
             assertEquals("ses_a", session)
-            assertEquals("https://server.example.ts.net:8443/", preview.url)
-            assertEquals("node on port 5173", preview.label)
-            assertEquals(5173, preview.port)
+            assertEquals(preview.id, event.id)
+            assertEquals("https://server.example.ts.net:8443/", event.url)
+            assertEquals("node on port 5173", event.label)
+            assertEquals(5173, event.port)
             assertEquals(listOf(slotA), listeners.opened.map { it.slot })
+        }
+
+    @Test
+    fun asking_again_for_an_open_port_answers_the_same_preview() =
+        runTest {
+            val watcher = started()
+            ports.listen("ses_a", 5173)
+            runCurrent()
+            val first = watcher.opened("ses_a", 5173)
+
+            assertEquals(first, watcher.opened("ses_a", 5173))
+            assertEquals(1, available().size)
+        }
+
+    @Test
+    fun the_port_is_checked_again_when_the_phone_asks() =
+        runTest {
+            val watcher = started()
+            ports.listen("ses_a", 5173)
+            runCurrent()
+            ports.stop("ses_a", 5173)
+
+            assertEquals<PortRequest>(PortRequest.NotEligible, watcher.request("ses_a", 5173))
+            assertEquals(listOf("ses_a" to 5173), ports.checks)
+        }
+
+    @Test
+    fun another_sessions_port_is_not_eligible() =
+        runTest {
+            // ADR 0017, attack 1: a page or link names a port of another session.
+            val watcher = started()
+            ports.listen("ses_b", 3000)
+            runCurrent()
+            assertEquals<PortRequest>(PortRequest.NotEligible, watcher.request("ses_a", 3000))
+
+            // The same holds once the other session has a preview of it.
+            watcher.opened("ses_b", 3000)
+            assertEquals<PortRequest>(PortRequest.NotEligible, watcher.request("ses_a", 3000))
+            assertEquals(listOf("ses_b"), available().map { it.first })
+        }
+
+    @Test
+    fun rafiqs_own_ports_and_other_processes_ports_are_not_eligible() =
+        runTest {
+            // ADR 0017, attack 2: the bridge port and a slot's local port.
+            ports.reserved = setOf(8740, slotA.localPort)
+            ports.listenElsewhere(5432)
+            val watcher = started()
+            for (port in listOf(8740, slotA.localPort, 5432, 80)) {
+                assertEquals<PortRequest>(PortRequest.NotEligible, watcher.request("ses_a", port), "port $port")
+            }
+            assertTrue(listeners.opened.isEmpty())
+        }
+
+    @Test
+    fun with_every_slot_taken_the_answer_lists_them_and_nothing_closes() =
+        runTest {
+            val watcher = started(listOf(slotA))
+            ports.listen("ses_a", 5173)
+            ports.listen("ses_b", 3000)
+            runCurrent()
+            val held = watcher.opened("ses_a", 5173)
+
+            val busy = assertIs<PortRequest.SlotsBusy>(watcher.request("ses_b", 3000))
+            assertEquals(listOf(held), busy.previews)
+            assertTrue(listeners.closed.isEmpty())
+            assertTrue(ended().isEmpty())
+
+            // Once you close one, the next ask gets its slot.
+            assertTrue(watcher.close(held.id))
+            assertEquals(3000, watcher.opened("ses_b", 3000).port)
+        }
+
+    @Test
+    fun closing_ends_a_preview_and_frees_its_slot_once() =
+        runTest {
+            val watcher = started(listOf(slotA))
+            ports.listen("ses_a", 5173)
+            runCurrent()
+            val preview = watcher.opened("ses_a", 5173)
+
+            assertTrue(watcher.close(preview.id))
+            assertFalse(watcher.close(preview.id))
+            assertFalse(watcher.close("pv_unknown"))
+            assertEquals(listOf(preview.id), ended())
+            assertEquals(listOf(preview), listeners.closed)
         }
 
     @Test
     fun a_port_that_leaves_ends_its_preview_and_frees_the_slot() =
         runTest {
-            started(listOf(slotA))
+            val watcher = started(listOf(slotA))
             ports.listen("ses_a", 5173)
             runCurrent()
+            watcher.opened("ses_a", 5173)
             ports.stop("ses_a", 5173)
             runCurrent()
             assertEquals(listOf(available().single().second.id), ended())
             assertEquals(listeners.opened, listeners.closed)
             ports.listen("ses_a", 3000)
             runCurrent()
-            assertEquals(listOf(5173, 3000), available().map { it.second.port })
+            assertEquals(3000, watcher.opened("ses_a", 3000).port)
         }
 
     @Test
-    fun with_no_slot_free_a_port_waits_without_a_card_and_gets_the_next_free_slot() =
+    fun a_preview_asked_for_before_the_watch_lists_its_port_stays_until_the_port_leaves() =
         runTest {
-            started(listOf(slotA))
+            val watcher = watcher()
+            // The watch has listed nothing for the session yet, but the port is the session's when the phone asks.
             ports.listen("ses_a", 5173)
-            ports.listen("ses_b", 3000)
-            runCurrent()
-            assertEquals(listOf(5173), available().map { it.second.port })
-            ports.stop("ses_a", 5173)
-            runCurrent()
-            assertEquals(listOf(5173, 3000), available().map { it.second.port })
-            assertEquals("ses_b", available().last().first)
-        }
+            val preview = watcher.opened("ses_a", 5173)
+            watcher.update("ses_a", emptyList())
+            assertTrue(ended().isEmpty(), "a list from before the port was seen does not end it")
 
-    @Test
-    fun a_port_claimed_by_one_session_is_not_offered_by_another() =
-        runTest {
-            started()
-            ports.listen("ses_a", 5173)
-            runCurrent()
-            ports.listen("ses_b", 5173)
-            runCurrent()
-            assertEquals(listOf("ses_a"), available().map { it.first })
+            watcher.update("ses_a", ports.ports("ses_a"))
+            watcher.update("ses_a", emptyList())
+            assertEquals(listOf(preview.id), ended())
         }
 
     @Test
     fun the_callback_port_of_a_sign_in_is_never_a_preview() =
         runTest {
             signInPorts += "ses_a" to 49152
-            started()
+            val watcher = started()
             ports.listen("ses_a", 49152)
             runCurrent()
-            assertTrue(available().isEmpty())
+            assertEquals<PortRequest>(PortRequest.NotEligible, watcher.request("ses_a", 49152))
             assertTrue(listeners.opened.isEmpty())
         }
 
     @Test
-    fun the_agents_own_listener_is_never_a_preview_and_holds_no_slot() =
+    fun a_preview_whose_port_becomes_a_sign_ins_callback_ends() =
         runTest {
-            started(listOf(slotA))
+            val watcher = started()
+            ports.listen("ses_a", 49152)
+            runCurrent()
+            val preview = watcher.opened("ses_a", 49152)
+            signInPorts += "ses_a" to 49152
+            watcher.update("ses_a", ports.ports("ses_a"))
+            assertEquals(listOf(preview.id), ended())
+        }
+
+    @Test
+    fun the_agents_own_listener_is_never_a_preview() =
+        runTest {
+            val watcher = started(listOf(slotA))
             // Claude Code listens on a localhost port of its own in every session it runs in.
             ports.listen("ses_a", 58130, command = "claude")
-            ports.listen("ses_b", 59667, command = "claude")
             runCurrent()
-            assertTrue(available().isEmpty())
+            assertEquals<PortRequest>(PortRequest.NotEligible, watcher.request("ses_a", 58130))
             assertTrue(listeners.opened.isEmpty())
-            // The dev server it starts is a child with its own name, and gets the slot.
+            // The dev server it starts is a child with its own name, and can have the slot.
             ports.listen("ses_a", 5173, command = "node")
             runCurrent()
-            assertEquals(listOf(5173), available().map { it.second.port })
+            assertEquals(5173, watcher.opened("ses_a", 5173).port)
         }
 
     @Test
     fun a_session_that_ends_ends_its_previews() =
         runTest {
-            started()
+            val watcher = started()
             ports.listen("ses_a", 5173)
             ports.listen("ses_b", 3000)
             runCurrent()
+            val endedA = watcher.opened("ses_a", 5173).id
+            watcher.opened("ses_b", 3000)
             sessions.value = setOf("ses_b")
             runCurrent()
-            val endedA = available().single { it.first == "ses_a" }.second.id
             assertEquals(listOf(endedA), ended())
         }
 
@@ -153,21 +256,20 @@ class PreviewWatcherTest {
             val watcher = started()
             ports.listen("ses_a", 5173)
             runCurrent()
-            val id = available().single().second.id
+            val id = watcher.opened("ses_a", 5173).id
             watcher.portLost(id)
             assertEquals(listOf(id), ended())
             assertEquals(1, available().size)
         }
 
     @Test
-    fun ports_of_other_processes_and_sessions_that_cannot_be_listed_give_no_preview() =
+    fun a_session_whose_ports_cannot_be_listed_gives_no_preview() =
         runTest {
-            ports.listenElsewhere(5432)
             ports.unknown += "ses_b"
-            started()
+            val watcher = started()
             ports.listen("ses_b", 3000)
             runCurrent()
-            assertTrue(available().isEmpty())
+            assertEquals<PortRequest>(PortRequest.NotEligible, watcher.request("ses_b", 3000))
         }
 
     @Test
@@ -177,9 +279,120 @@ class PreviewWatcherTest {
             ports.listen("ses_a", 5173)
             ports.listen("ses_b", 3000)
             runCurrent()
+            watcher.opened("ses_a", 5173)
+            watcher.opened("ses_b", 3000)
             watcher.stop()
             assertEquals(available().map { it.second.id }.toSet(), ended().toSet())
             assertEquals(2, listeners.closed.size)
+        }
+
+    private fun portLists(session: String = "ses_a") =
+        events.filter { it.first == session }.mapNotNull { (it.second as? EventPayload.SessionPortsChanged)?.ports }
+
+    private fun TestScope.afterWindow() {
+        advanceTimeBy(PreviewWatcher.PUBLISH_EVERY.inWholeMilliseconds + 1)
+        runCurrent()
+    }
+
+    @Test
+    fun the_ports_a_session_may_open_are_sent_when_they_change() =
+        runTest {
+            ports.reserved = setOf(8740)
+            started()
+            ports.listen("ses_a", 5173, command = "node")
+            runCurrent()
+            assertEquals(listOf(listOf(OpenPort(5173, "node on port 5173"))), portLists())
+
+            // The agent's own listener and Rafiq's own ports are never in the list, so nothing changes.
+            ports.listen("ses_a", 58130, command = "claude")
+            ports.listen("ses_a", 8740)
+            runCurrent()
+            assertEquals(1, portLists().size)
+
+            ports.listen("ses_a", 8000, command = "python3")
+            afterWindow()
+            ports.stop("ses_a", 5173)
+            afterWindow()
+            assertEquals(
+                listOf(
+                    listOf(OpenPort(5173, "node on port 5173")),
+                    listOf(OpenPort(5173, "node on port 5173"), OpenPort(8000, "python3 on port 8000")),
+                    listOf(OpenPort(8000, "python3 on port 8000")),
+                ),
+                portLists(),
+            )
+            assertTrue(portLists("ses_b").isEmpty(), "a session that never listened sends nothing")
+        }
+
+    @Test
+    fun a_listener_that_comes_and_goes_sends_at_most_one_list_per_window_and_the_last_one_wins() =
+        runTest {
+            started()
+            // A port that flaps every poll for a minute: 30 changes.
+            repeat(30) { n ->
+                if (n % 2 == 0) ports.listen("ses_a", 5173) else ports.stop("ses_a", 5173)
+                advanceTimeBy(2_000)
+                runCurrent()
+            }
+            ports.listen("ses_a", 8000, command = "python3")
+            afterWindow()
+
+            val windows = (60_000 / PreviewWatcher.PUBLISH_EVERY.inWholeMilliseconds).toInt() + 2
+            assertTrue(portLists().size <= windows, "${portLists().size} lists for 30 changes")
+            assertEquals(listOf(OpenPort(8000, "python3 on port 8000")), portLists().last())
+        }
+
+    @Test
+    fun a_sign_ins_callback_port_is_not_in_the_list() =
+        runTest {
+            signInPorts += "ses_a" to 49152
+            started()
+            ports.listen("ses_a", 49152)
+            ports.listen("ses_a", 5173)
+            runCurrent()
+            assertEquals(listOf(5173), portLists().last().map { it.port })
+        }
+
+    @Test
+    fun the_list_names_the_preview_open_on_a_port_while_it_is_open() =
+        runTest {
+            val watcher = started()
+            ports.listen("ses_a", 5173)
+            runCurrent()
+            val preview = watcher.opened("ses_a", 5173)
+            afterWindow()
+            assertEquals(listOf(OpenPort(5173, "node on port 5173", preview.id)), portLists().last())
+            // The preview event comes first, so the app knows the id the list names.
+            val kinds = events.map { it.second::class.simpleName }
+            assertTrue(kinds.indexOf("PreviewAvailable") < kinds.lastIndexOf("SessionPortsChanged"), kinds.toString())
+
+            watcher.close(preview.id)
+            afterWindow()
+            assertEquals(listOf(OpenPort(5173, "node on port 5173")), portLists().last())
+            assertEquals(3, portLists().size)
+        }
+
+    @Test
+    fun a_session_that_ends_sends_an_empty_list() =
+        runTest {
+            started()
+            ports.listen("ses_a", 5173)
+            runCurrent()
+            sessions.value = setOf("ses_b")
+            afterWindow()
+            assertEquals(emptyList(), portLists().last())
+        }
+
+    @Test
+    fun stopping_the_bridge_sends_no_list() =
+        runTest {
+            val watcher = started()
+            ports.listen("ses_a", 5173)
+            runCurrent()
+            watcher.opened("ses_a", 5173)
+            val before = portLists().size
+            watcher.stop()
+            assertEquals(before, portLists().size)
         }
 
     @Test
@@ -195,10 +408,10 @@ class PreviewWatcherTest {
     @Test
     fun a_watch_that_ends_for_a_live_session_starts_again_after_ten_seconds() =
         runTest {
-            started()
+            val watcher = started()
             ports.listen("ses_a", 5173)
             runCurrent()
-            val first = available().single().second.id
+            val first = watcher.opened("ses_a", 5173).id
 
             ports.endWatch("ses_a")
             runCurrent()
@@ -208,7 +421,7 @@ class PreviewWatcherTest {
 
             advanceTimeBy(2)
             assertEquals(2, ports.watchStarts["ses_a"])
-            assertEquals(listOf(5173, 5173), available().map { it.second.port })
+            assertEquals(5173, watcher.opened("ses_a", 5173).port)
         }
 
     @Test

@@ -15,6 +15,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import org.slf4j.LoggerFactory
 import java.util.concurrent.Executors
 import kotlin.time.Duration
@@ -35,10 +36,10 @@ sealed interface OpenResult {
 }
 
 /**
- * Live previews, put together: the registry of slots, the tickets and cookies, one proxy listener per slot, and the
- * watcher that opens and ends previews (ADR 0015). Built only when `RAFIQ_PREVIEW_SLOTS` is set. Building it binds
- * every slot's local port, and they stay bound until [stop]. A slot whose port cannot be bound is skipped with a
- * warning, so [slots] may hold fewer than the settings name, or none.
+ * Live previews, put together: the registry of slots, the tickets and cookies, one proxy listener per slot, the
+ * watcher that follows ports and opens previews on request, and the idle end (ADR 0015, ADR 0017). Built only when
+ * `RAFIQ_PREVIEW_SLOTS` is set. Building it binds every slot's local port, and they stay bound until [stop]. A slot
+ * whose port cannot be bound is skipped with a warning, so [slots] may hold fewer than the settings name, or none.
  *
  * @param append writes an event to a session's log.
  * @param deviceActive true when the device exists and is not revoked, from the device store, never cached.
@@ -90,14 +91,33 @@ class Previews(
     /** Which previews are open. */
     val registry = PreviewRegistry(slots, host)
 
-    /** Opens and ends previews as ports come and go. */
+    /** Follows ports as they come and go, opens previews when asked, and ends them. */
     val watcher: PreviewWatcher = PreviewWatcher(ports, registry, tickets, proxy, append, isSignInPort, log)
 
-    /** Starts watching the sessions in [liveSessions]. */
+    /** Ends previews with no request for 15 minutes. */
+    val idleEnd = PreviewIdleEnd(registry::all, proxy::lastUsedAt, { watcher.close(it) }, now)
+
+    /** Starts watching the sessions in [liveSessions], and ending idle previews. */
     fun start(
         scope: CoroutineScope,
         liveSessions: Flow<Set<String>>,
-    ): Job = watcher.start(scope, liveSessions)
+    ): Job =
+        scope.launch {
+            watcher.start(this, liveSessions)
+            idleEnd.start(this)
+        }
+
+    /** Opens a preview of [port] for [sessionId], when your phone asks. See [PreviewWatcher.request]. */
+    suspend fun request(
+        sessionId: String,
+        port: Int,
+    ): PortRequest = watcher.request(sessionId, port)
+
+    /** Ends [previewId] now. False when it was not open. */
+    suspend fun close(previewId: String): Boolean = watcher.close(previewId)
+
+    /** When [preview] last had a request, or opened, for the list of previews that hold the slots. */
+    fun lastUsedAt(preview: Preview): Long = proxy.lastUsedAt(preview.id) ?: now()
 
     /** Ends every preview and closes every listener, when the bridge stops. */
     suspend fun stop() {

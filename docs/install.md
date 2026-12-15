@@ -136,6 +136,8 @@ Each release also has `rafiq-<version>.apk`, signed with the project's release k
 
 Repeat steps 2 and 3 with the new version. The link in `~/.local/bin` now points at the new folder. Your data stays in `RAFIQ_DATA_DIR`, so your paired phones keep working. Restart the bridge, and delete the old folder in `~/.local/opt` when you no longer need it.
 
+A new version may offer settings your `bridge.conf` does not have yet. Setup never changes a setting you already have. For live previews, see [Upgrading from two slots](setup.md#upgrading-from-two-slots).
+
 ## Uninstall
 
 ```sh

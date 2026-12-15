@@ -80,6 +80,16 @@ class LoggingAuditLog(
             "outcome=${clean(outcome)}",
     )
 
+    override fun signInStart(
+        deviceId: String,
+        sessionId: String,
+        authId: String?,
+        outcome: String,
+    ) = write(
+        "Sign-in start: device=${clean(deviceId)} session=${clean(sessionId)} auth=${authId?.let(::clean) ?: "-"} " +
+            "outcome=${clean(outcome)}",
+    )
+
     override fun preview(
         deviceId: String,
         sessionId: String?,

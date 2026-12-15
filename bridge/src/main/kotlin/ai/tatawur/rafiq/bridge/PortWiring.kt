@@ -42,17 +42,20 @@ internal fun sessionPortsFor(
  * What [startPreviews] needs from the event log.
  *
  * @property openPreviews every preview the log still has open, as session id and preview id.
+ * @property openPorts every session whose last `session_ports_changed` lists a port.
  * @property append writes an event to a session's log.
  */
 internal class PreviewLog(
     val openPreviews: suspend () -> List<Pair<String, String>>,
+    val openPorts: suspend () -> List<String> = { emptyList() },
     val append: suspend (sessionId: String, payload: EventPayload) -> Unit,
 )
 
 /**
  * Live previews (ADR 0015): the proxies and the watcher, started, or null with no `RAFIQ_PREVIEW_SLOTS` or with no
- * slot whose port could be bound, which leaves the open route out and emits no preview event. Either way, previews a
- * restart left open in the log are ended first, and with previews on their ids answer "ended" rather than "unknown".
+ * slot whose port could be bound, which leaves the preview routes out and emits no preview event. Either way, previews
+ * a restart left open in the log are ended first, with previews on their ids answer "ended" rather than "unknown",
+ * and each session's last list of open ports is cleared.
  *
  * A port that is the callback port of an open sign-in in [signIns] is never a preview.
  *
@@ -87,6 +90,8 @@ internal suspend fun startPreviews(
             )
         }
     Previews.endLeftovers(log.openPreviews, log.append, previews?.registry)
+    // The lists a restart left behind may name ports that are gone. Each session's next list follows from its watch.
+    log.openPorts().forEach { log.append(it, EventPayload.SessionPortsChanged(emptyList())) }
     val serving = previews?.takeIf { it.slots.isNotEmpty() }
     if (previews != null && serving == null) {
         LoggerFactory

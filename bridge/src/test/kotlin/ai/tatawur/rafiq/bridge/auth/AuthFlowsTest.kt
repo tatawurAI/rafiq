@@ -53,7 +53,7 @@ class AuthFlowsTest {
         runTest {
             ports.listen("ses_a", CALLBACK_PORT)
 
-            val opened = assertNotNull(flows().openRedirect("ses_a", "example.com", signInUrl()))
+            val opened = assertIs<AuthFlows.Opened>(flows().openRedirect("ses_a", "example.com", signInUrl()))
 
             val required = opened.events.single() as EventPayload.AuthRequired
             assertEquals(AuthKind.REDIRECT, required.kind)
@@ -70,7 +70,7 @@ class AuthFlowsTest {
             val flows = flows()
             assertFalse(flows.isCallbackPort("ses_a", CALLBACK_PORT))
 
-            val opened = assertNotNull(flows.openRedirect("ses_a", "example.com", signInUrl()))
+            val opened = assertIs<AuthFlows.Opened>(flows.openRedirect("ses_a", "example.com", signInUrl()))
 
             assertTrue(flows.isCallbackPort("ses_a", CALLBACK_PORT))
             assertFalse(flows.isCallbackPort("ses_b", CALLBACK_PORT), "another session's port")
@@ -84,7 +84,7 @@ class AuthFlowsTest {
         runTest {
             ports.listen("ses_a", CALLBACK_PORT)
             val flows = flows()
-            val opened = assertNotNull(flows.openRedirect("ses_a", "example.com", signInUrl()))
+            val opened = assertIs<AuthFlows.Opened>(flows.openRedirect("ses_a", "example.com", signInUrl()))
 
             assertIs<AuthFlows.Lookup.Found>(flows.claim(opened.id))
 
@@ -120,7 +120,10 @@ class AuthFlowsTest {
         runTest {
             ports.listen("ses_a", CALLBACK_PORT)
 
-            assertNull(flows().openRedirect("ses_a", "example.com", url))
+            assertEquals<AuthFlows.RedirectStart>(
+                AuthFlows.Refused(RedirectRefusal.NOT_A_REDIRECT_SIGN_IN),
+                flows().openRedirect("ses_a", "example.com", url),
+            )
         }
 
     @ParameterizedTest
@@ -147,7 +150,10 @@ class AuthFlowsTest {
             ports.listen("ses_a", CALLBACK_PORT)
             val long = signInUrl() + "&pad=" + "a".repeat(4096)
 
-            assertNull(flows().openRedirect("ses_a", "example.com", long))
+            assertEquals<AuthFlows.RedirectStart>(
+                AuthFlows.Refused(RedirectRefusal.NOT_A_REDIRECT_SIGN_IN),
+                flows().openRedirect("ses_a", "example.com", long),
+            )
             assertNull(flows().openDeviceCode("ses_a", "GitHub", "$GITHUB?x=${"a".repeat(4096)}", "WDJB-MJHT"))
         }
 
@@ -156,17 +162,39 @@ class AuthFlowsTest {
         runTest {
             val flows = flows()
             // 11: the bridge's own port.
-            assertNull(flows.openRedirect("ses_a", "example.com", signInUrl(port = BRIDGE_PORT)))
+            assertEquals<AuthFlows.RedirectStart>(
+                AuthFlows.Refused(RedirectRefusal.PORT_RESERVED),
+                flows.openRedirect("ses_a", "example.com", signInUrl(port = BRIDGE_PORT)),
+            )
             // 12: a database outside the session, and another session's port.
             ports.listenElsewhere(DATABASE_PORT)
-            assertNull(flows.openRedirect("ses_a", "example.com", signInUrl(port = DATABASE_PORT)))
+            assertEquals<AuthFlows.RedirectStart>(
+                AuthFlows.Refused(RedirectRefusal.PORT_NOT_IN_SESSION),
+                flows.openRedirect("ses_a", "example.com", signInUrl(port = DATABASE_PORT)),
+            )
             ports.listen("ses_b", CALLBACK_PORT)
-            assertNull(flows.openRedirect("ses_a", "example.com", signInUrl()))
+            assertEquals<AuthFlows.RedirectStart>(
+                AuthFlows.Refused(RedirectRefusal.PORT_NOT_IN_SESSION),
+                flows.openRedirect("ses_a", "example.com", signInUrl()),
+            )
             // 3: nothing listens yet.
-            assertNull(flows.openRedirect("ses_a", "example.com", signInUrl(port = CALLBACK_PORT + 1)))
+            assertEquals<AuthFlows.RedirectStart>(
+                AuthFlows.Refused(RedirectRefusal.PORT_NOT_LISTENING),
+                flows.openRedirect(
+                    "ses_a",
+                    "example.com",
+                    signInUrl(
+                        port =
+                            CALLBACK_PORT + 1,
+                    ),
+                ),
+            )
             // 43: ports cannot be listed here.
             ports.unknown += "ses_b"
-            assertNull(flows.openRedirect("ses_b", "example.com", signInUrl()))
+            assertEquals<AuthFlows.RedirectStart>(
+                AuthFlows.Refused(RedirectRefusal.PORTS_UNKNOWN),
+                flows.openRedirect("ses_b", "example.com", signInUrl()),
+            )
         }
 
     @Test
@@ -174,11 +202,38 @@ class AuthFlowsTest {
         runTest {
             ports.listen("ses_a", CALLBACK_PORT)
 
-            assertNull(flows(redirects = false).openRedirect("ses_a", "example.com", signInUrl()))
-            assertNull(AuthFlows().openRedirect("ses_a", "example.com", signInUrl()))
+            assertEquals<AuthFlows.RedirectStart>(
+                AuthFlows.Refused(RedirectRefusal.RELAY_OFF),
+                flows(redirects = false).openRedirect("ses_a", "example.com", signInUrl()),
+            )
+            assertEquals<AuthFlows.RedirectStart>(
+                AuthFlows.Refused(RedirectRefusal.PORTS_UNKNOWN),
+                AuthFlows().openRedirect("ses_a", "example.com", signInUrl()),
+            )
             assertNotNull(
                 AuthFlows().openDeviceCode("ses_a", "GitHub", GITHUB, "WDJB-MJHT"),
                 "device codes need no port",
+            )
+        }
+
+    @Test
+    fun the_first_rule_broken_is_the_refusal_given() =
+        runTest {
+            val notASignIn = "https://accounts.example.com/auth"
+            // Relay off comes before everything, even with no port detection and a URL that is not a sign-in.
+            assertEquals<AuthFlows.RedirectStart>(
+                AuthFlows.Refused(RedirectRefusal.RELAY_OFF),
+                AuthFlows(redirects = false).openRedirect("ses_a", "example.com", notASignIn),
+            )
+            // No port detection comes before the URL.
+            assertEquals<AuthFlows.RedirectStart>(
+                AuthFlows.Refused(RedirectRefusal.PORTS_UNKNOWN),
+                AuthFlows().openRedirect("ses_a", "example.com", notASignIn),
+            )
+            // The URL comes before the port: a reserved port in a URL that is not a sign-in is a URL refusal.
+            assertEquals<AuthFlows.RedirectStart>(
+                AuthFlows.Refused(RedirectRefusal.NOT_A_REDIRECT_SIGN_IN),
+                flows().openRedirect("ses_a", "example.com", signInUrl(port = BRIDGE_PORT).replace("https:", "http:")),
             )
         }
 
@@ -187,9 +242,10 @@ class AuthFlowsTest {
         runTest {
             ports.listen("ses_a", CALLBACK_PORT)
             val flows = flows()
-            val first = assertNotNull(flows.openRedirect("ses_a", "example.com", signInUrl()))
+            val first = assertIs<AuthFlows.Opened>(flows.openRedirect("ses_a", "example.com", signInUrl()))
 
-            val second = assertNotNull(flows.openRedirect("ses_a", "example.com", signInUrl(state = "other")))
+            val second =
+                assertIs<AuthFlows.Opened>(flows.openRedirect("ses_a", "example.com", signInUrl(state = "other")))
 
             // 23
             assertEquals(EventPayload.AuthResolved(first.id, AuthOutcome.SUPERSEDED), second.events.first())
@@ -202,11 +258,12 @@ class AuthFlowsTest {
         runTest {
             ports.listen("ses_a", CALLBACK_PORT)
             val flows = flows()
-            val first = assertNotNull(flows.openRedirect("ses_a", "example.com", signInUrl()))
+            val first = assertIs<AuthFlows.Opened>(flows.openRedirect("ses_a", "example.com", signInUrl()))
             assertIs<AuthFlows.Lookup.Found>(flows.claim(first.id))
 
             // The agent prints another sign-in while the first redirect is in flight.
-            val second = assertNotNull(flows.openRedirect("ses_a", "example.com", signInUrl(state = "other")))
+            val second =
+                assertIs<AuthFlows.Opened>(flows.openRedirect("ses_a", "example.com", signInUrl(state = "other")))
             flows.finished(first.id, AuthOutcome.COMPLETED)
 
             assertIs<EventPayload.AuthRequired>(second.events.single())
@@ -222,7 +279,7 @@ class AuthFlowsTest {
         runTest {
             ports.listen("ses_a", CALLBACK_PORT)
             val flows = flows(maxOpen = 1)
-            val first = assertNotNull(flows.openRedirect("ses_a", "example.com", signInUrl()))
+            val first = assertIs<AuthFlows.Opened>(flows.openRedirect("ses_a", "example.com", signInUrl()))
             assertIs<AuthFlows.Lookup.Found>(flows.claim(first.id))
 
             assertNotNull(flows.openDeviceCode("ses_b", "GitHub", GITHUB, "WDJB-MJHT"))
@@ -235,11 +292,14 @@ class AuthFlowsTest {
             val flows = flows()
             LogCapture().use { logs ->
                 repeat(3) { assertNotNull(flows.openDeviceCode("ses_a", "GitHub", GITHUB, "WDJB-MJHT")) }
-                repeat(2) { assertNotNull(flows.openRedirect("ses_a", "example.com", signInUrl())) }
-                val sixth = assertNotNull(flows.openRedirect("ses_a", "example.com", signInUrl()))
+                repeat(2) { assertIs<AuthFlows.Opened>(flows.openRedirect("ses_a", "example.com", signInUrl())) }
+                val sixth = assertIs<AuthFlows.Opened>(flows.openRedirect("ses_a", "example.com", signInUrl()))
 
                 assertNull(flows.openDeviceCode("ses_a", "GitHub", GITHUB, "QRST-UVWX"))
-                assertNull(flows.openRedirect("ses_a", "example.com", signInUrl()))
+                assertEquals<AuthFlows.RedirectStart>(
+                    AuthFlows.Limited,
+                    flows.openRedirect("ses_a", "example.com", signInUrl()),
+                )
                 assertIs<AuthFlows.Lookup.Found>(flows.inspect(sixth.id), "a refused open supersedes nothing")
                 assertEquals(2, logs.text().count { "in the last minute" in it }, "one line per refusal")
             }
@@ -267,7 +327,7 @@ class AuthFlowsTest {
         runTest {
             ports.listen("ses_a", CALLBACK_PORT)
             val flows = flows()
-            val opened = assertNotNull(flows.openRedirect("ses_a", "example.com", signInUrl()))
+            val opened = assertIs<AuthFlows.Opened>(flows.openRedirect("ses_a", "example.com", signInUrl()))
 
             advanceTimeBy(10.minutes - 1.seconds)
             runCurrent()
@@ -306,7 +366,7 @@ class AuthFlowsTest {
         runTest {
             ports.listen("ses_a", CALLBACK_PORT)
             val flows = flows()
-            val opened = assertNotNull(flows.openRedirect("ses_a", "example.com", signInUrl()))
+            val opened = assertIs<AuthFlows.Opened>(flows.openRedirect("ses_a", "example.com", signInUrl()))
             runCurrent()
 
             ports.stop("ses_a", CALLBACK_PORT)
@@ -324,7 +384,7 @@ class AuthFlowsTest {
         runTest {
             ports.listen("ses_a", CALLBACK_PORT)
             val flows = flows()
-            val opened = assertNotNull(flows.openRedirect("ses_a", "example.com", signInUrl()))
+            val opened = assertIs<AuthFlows.Opened>(flows.openRedirect("ses_a", "example.com", signInUrl()))
 
             val closed = flows.closeSession("ses_a", AuthOutcome.CANCELLED)
 
@@ -337,7 +397,7 @@ class AuthFlowsTest {
         runTest {
             ports.listen("ses_a", CALLBACK_PORT)
             val flows = flows()
-            val opened = assertNotNull(flows.openRedirect("ses_a", "example.com", signInUrl()))
+            val opened = assertIs<AuthFlows.Opened>(flows.openRedirect("ses_a", "example.com", signInUrl()))
 
             assertIs<AuthFlows.Lookup.Found>(flows.claim(opened.id))
             assertEquals<AuthFlows.Lookup>(AuthFlows.Lookup.AlreadyUsed, flows.claim(opened.id))
@@ -369,7 +429,7 @@ class AuthFlowsTest {
         runTest {
             ports.listen("ses_a", CALLBACK_PORT)
             val flows = flows()
-            val opened = assertNotNull(flows.openRedirect("ses_a", "example.com", signInUrl()))
+            val opened = assertIs<AuthFlows.Opened>(flows.openRedirect("ses_a", "example.com", signInUrl()))
 
             repeat(3) {
                 assertIs<AuthFlows.Lookup.Found>(flows.claim(opened.id))
@@ -388,7 +448,7 @@ class AuthFlowsTest {
     fun of_many_concurrent_claims_on_one_flow_exactly_one_wins() {
         ports.listen("ses_a", CALLBACK_PORT)
         val flows = AuthFlows(ports = ports)
-        val opened = assertNotNull(runBlocking { flows.openRedirect("ses_a", "example.com", signInUrl()) })
+        val opened = assertIs<AuthFlows.Opened>(runBlocking { flows.openRedirect("ses_a", "example.com", signInUrl()) })
 
         val results =
             runBlocking {
@@ -405,7 +465,7 @@ class AuthFlowsTest {
         runTest {
             ports.listen("ses_a", CALLBACK_PORT)
             val flows = flows()
-            val opened = assertNotNull(flows.openRedirect("ses_a", "example.com", signInUrl()))
+            val opened = assertIs<AuthFlows.Opened>(flows.openRedirect("ses_a", "example.com", signInUrl()))
 
             val found = flows.inspect(opened.id)
 

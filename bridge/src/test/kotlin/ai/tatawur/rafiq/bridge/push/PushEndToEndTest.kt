@@ -30,6 +30,7 @@ import java.net.http.HttpClient
 import java.nio.file.Path
 import java.security.KeyStore
 import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.KeyManagerFactory
@@ -59,8 +60,11 @@ class PushEndToEndTest {
 
     private val requests = Channel<Request>(Channel.UNLIMITED)
 
-    /** The status the fake push service answers with, per path. Anything not listed gets 201. */
-    private val answers = HashMap<String, Int>()
+    /**
+     * The status the fake push service answers with, per path. Anything not listed gets 201. The test changes it
+     * while the server thread reads it.
+     */
+    private val answers = ConcurrentHashMap<String, Int>()
     private val hits = AtomicInteger()
     private lateinit var server: HttpsServer
     private lateinit var client: HttpClient
@@ -130,8 +134,10 @@ class PushEndToEndTest {
         hits.incrementAndGet()
         val path = exchange.requestURI.path
         val headers = exchange.requestHeaders.entries.associate { it.key.lowercase() to it.value.joinToString(",") }
-        requests.trySend(Request(path, headers, exchange.requestBody.readAllBytes()))
+        // The answer is chosen before the test hears of the request. A test that changes [answers] once it has
+        // received one request then changes the answer to the next, never to this one.
         val status = answers[path] ?: 201
+        requests.trySend(Request(path, headers, exchange.requestBody.readAllBytes()))
         if (status in 300..399) exchange.responseHeaders.add("Location", "/up/elsewhere")
         exchange.sendResponseHeaders(status, -1)
         exchange.close()

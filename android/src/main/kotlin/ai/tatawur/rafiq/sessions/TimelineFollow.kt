@@ -17,7 +17,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Feeds the timeline's [scroll] rule from [listState]: your own scrolls, and size changes that are not yours.
@@ -128,18 +127,60 @@ private fun offBottom(listState: LazyListState): State<Boolean> =
 private const val OFF_BOTTOM_MS = 400L
 
 /**
- * Scrolls to the end, then keeps the list there for a moment while rows settle: an image that loads or a message
- * that lays out late can grow a row above the last one and push the bottom down. Your own scroll ends it at once.
+ * Runs the scrolls to the end that this asks for, one [settle] at a time. An ask made while a settle runs does
+ * not restart it: the settle takes it and keeps watching for longer. An ask it did not take, because your own scroll
+ * ended it first, starts the next settle once it returns, so no ask is lost.
  */
-internal suspend fun LazyListState.settleAtEnd(lastIndex: () -> Int) {
-    scrollToEnd(lastIndex())
-    withTimeoutOrNull(END_SETTLE_MS) {
-        var step = EndSettle.KEEP
-        while (step != EndSettle.DONE) {
-            withFrameNanos { }
-            step = EndSettle.next(userScrolling = isScrollInProgress, aboveBottom = canScrollForward)
-            if (step == EndSettle.SCROLL) scrollToEnd(lastIndex())
-        }
+internal suspend fun TimelineScroll.followEndRequests(settle: suspend (newAsk: () -> Boolean) -> Unit) {
+    snapshotFlow { endRequest }.collect {
+        if (takeEndRequest()) settle(::takeEndRequest)
+    }
+}
+
+/** What [settleAtEnd] watches and moves: the timeline's list in the app, a fake in tests. */
+internal interface EndTarget {
+    /** True while your own drag or fling moves the list. */
+    val userScrolling: Boolean
+
+    /** True while the list can still scroll toward its end. */
+    val aboveBottom: Boolean
+
+    suspend fun scrollToEnd()
+}
+
+/** The timeline's list as an [EndTarget]. */
+internal class ListEnd(
+    private val list: LazyListState,
+    private val lastIndex: () -> Int,
+) : EndTarget {
+    override val userScrolling: Boolean get() = list.isScrollInProgress
+    override val aboveBottom: Boolean get() = list.canScrollForward
+
+    override suspend fun scrollToEnd() = list.scrollToEnd(lastIndex())
+}
+
+/**
+ * Scrolls to the end, then keeps the list there while rows settle: an image that loads, a message that lays out late
+ * or catch-up that is still arriving can push the bottom down. It watches until [END_SETTLE_NS] pass with no new ask
+ * taken through [newAsk], and your own scroll ends it at once.
+ *
+ * @param frame waits for the next frame and returns its time in nanoseconds.
+ */
+internal suspend fun settleAtEnd(
+    target: EndTarget,
+    newAsk: () -> Boolean,
+    frame: suspend () -> Long = { withFrameNanos { it } },
+) {
+    target.scrollToEnd()
+    var deadline = frame() + END_SETTLE_NS
+    while (true) {
+        val now = frame()
+        val step = EndSettle.next(userScrolling = target.userScrolling, aboveBottom = target.aboveBottom)
+        if (step == EndSettle.DONE) return
+        // Taken before the deadline check, so an ask is either part of this settle or left for the next one.
+        if (newAsk()) deadline = now + END_SETTLE_NS
+        if (now >= deadline) return
+        if (step == EndSettle.SCROLL) target.scrollToEnd()
     }
 }
 
@@ -163,7 +204,8 @@ internal enum class EndSettle {
     }
 }
 
-private const val END_SETTLE_MS = 1_500L
+/** How long a settle watches after it starts or takes an ask, in nanoseconds. */
+internal const val END_SETTLE_NS = 1_500_000_000L
 
 internal suspend fun LazyListState.scrollToEnd(lastIndex: Int) {
     if (lastIndex < 0) return

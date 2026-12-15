@@ -118,13 +118,13 @@ internal fun SessionBottomPane(
                                 tabsPx = (TAB_ROW_HEIGHT + spacing.hairline).roundToPx(),
                             ),
                         hasApproval = state.pinned != null,
-                        wantsTabs = state.screen.threads.size > 1,
+                        wantsTabs = state.wantsTabs,
                     )
                 }
             }
         Column(modifier = Modifier.fillMaxWidth().then(if (imeVisible) Modifier else Modifier.fillMaxHeight())) {
             if (rows.tabs) {
-                ThreadTabs(state.screen.threads, state.selectedThread?.id, actions.onSelectThread)
+                SessionThreadTabs(state, actions)
                 HorizontalDivider(color = RafiqTheme.colors.border, thickness = spacing.hairline)
             }
             Column(
@@ -169,6 +169,25 @@ private fun approvalMinHeight(): Dp {
 // Material's tab row keeps a 48dp minimum touch height.
 private val TAB_ROW_HEIGHT = 48.dp
 
+/** The row of thread tabs for this session, with its "earlier" tab when some are left out. */
+@Composable
+private fun SessionThreadTabs(
+    state: SessionUiState,
+    actions: SessionActions,
+) {
+    ThreadTabs(
+        threads = state.tabs,
+        selectedId = state.selectedThread?.id,
+        onSelect = actions.onSelectThread,
+        earlier = state.earlierTabs,
+        onShowEarlier = actions.onShowEarlierTabs,
+    )
+}
+
+/** A session with more than one thread shows the tab row, even when all but one wait behind "earlier". */
+private val SessionUiState.wantsTabs: Boolean
+    get() = screen.threads.size > 1
+
 /**
  * The header, tabs, connection banner and timeline, taking whatever height is left.
  *
@@ -185,9 +204,7 @@ internal fun ColumnScope.TimelinePane(
     onPinnedCardOnScreen: (Boolean) -> Unit,
 ) {
     SessionHeader(state, actions)
-    if (showTabs && state.screen.threads.size > 1) {
-        ThreadTabs(state.screen.threads, state.selectedThread?.id, actions.onSelectThread)
-    }
+    if (showTabs && state.wantsTabs) SessionThreadTabs(state, actions)
     val working = state.screen.workingSubagents
     if (working.isNotEmpty() && state.selectedThread?.kind == ThreadKind.MAIN) {
         SubagentsWorkingLine(working.size, onOpen = { actions.onSelectThread(working.first().id) })

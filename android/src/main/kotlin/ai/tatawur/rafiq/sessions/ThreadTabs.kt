@@ -38,6 +38,9 @@ import androidx.compose.ui.unit.Dp
  * status dot, and a count badge while approvals on that thread wait on you. Long helper titles are
  * cut to [MAX_TAB_TITLE] characters so one helper cannot crowd out the rest. It scrolls sideways
  * when the threads do not fit.
+ *
+ * @param threads the tabs to show, already picked by [ai.tatawur.rafiq.client.threadTabRow].
+ * @param earlier how many threads were left out. More than zero adds one last tab that shows them.
  */
 @Composable
 fun ThreadTabs(
@@ -45,6 +48,8 @@ fun ThreadTabs(
     selectedId: String?,
     onSelect: (threadId: String) -> Unit,
     modifier: Modifier = Modifier,
+    earlier: Int = 0,
+    onShowEarlier: () -> Unit = {},
 ) {
     val selectedIndex = threads.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
     val colors = RafiqTheme.colors
@@ -87,6 +92,33 @@ fun ThreadTabs(
                 ThreadTabLabel(thread, title, selected)
             }
         }
+        if (earlier > 0) EarlierTab(earlier, onShowEarlier)
+    }
+}
+
+/** The tab standing for [count] threads left out of the row. It is never the selected one. */
+@Composable
+private fun EarlierTab(
+    count: Int,
+    onClick: () -> Unit,
+) {
+    val description = pluralStringResource(R.plurals.threads_earlier_description, count, count)
+    Tab(
+        selected = false,
+        onClick = onClick,
+        modifier =
+            Modifier
+                .heightIn(min = RafiqTheme.spacing.minTouchTarget)
+                .widthIn(min = RafiqTheme.spacing.minTouchTarget)
+                .semantics { contentDescription = description },
+        unselectedContentColor = RafiqTheme.colors.textMuted,
+    ) {
+        Text(
+            text = pluralStringResource(R.plurals.threads_earlier, count, count),
+            modifier = Modifier.padding(horizontal = RafiqTheme.spacing.smallMedium),
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+        )
     }
 }
 
@@ -182,6 +214,7 @@ private fun ThreadTabsPreview() {
                         ),
                     selectedId = "m",
                     onSelect = {},
+                    earlier = 4,
                 )
                 SubagentsWorkingLine(count = 1, onOpen = {})
                 SubagentsWorkingLine(count = 3, onOpen = {})

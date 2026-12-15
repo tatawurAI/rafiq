@@ -97,6 +97,9 @@ data class ThreadTab(
  *   and an open sign-in browser reads the outcome here.
  * @property openPorts the ports the session listens on now, from its latest `session_ports_changed`, in your
  *   server's order. Empty until the first one arrives.
+ * @property threadActivityMs each thread's last activity, keyed by thread id: the `ts_ms` of the newest event that
+ *   changed its tab or its timeline, in your server's milliseconds since the Unix epoch. The thread tabs use it to
+ *   leave out subagents that finished a while ago.
  */
 data class SessionScreenState(
     val sessionId: String,
@@ -109,6 +112,7 @@ data class SessionScreenState(
     val deliveries: Map<String, EventPayload.PromptDelivery> = emptyMap(),
     val authOutcomes: Map<String, AuthOutcome> = emptyMap(),
     val openPorts: List<OpenPort> = emptyList(),
+    val threadActivityMs: Map<String, Long> = emptyMap(),
 ) {
     /** The main thread, once its `thread_updated` event has arrived. Prompts go to it. */
     val mainThread: ThreadTab?

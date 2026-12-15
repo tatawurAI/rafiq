@@ -102,6 +102,7 @@ import kotlinx.coroutines.launch
  * @property onOpenSignIn opens the sign-in browser for a sign-in card, or null where none can open.
  * @property onOpenPreview opens the preview browser for a preview card, or null where none can open.
  * @property onOpenPort asks your server for a preview of one of the session's open ports, from a port card.
+ * @property onShowEarlierTabs shows the thread tabs left out of the row, for the rest of this visit.
  * @property onSetMode switches the permission mode, to one of the session's available modes.
  * @property images attaching an image to the next prompt, or null where the composer takes text only.
  */
@@ -109,6 +110,7 @@ import kotlinx.coroutines.launch
 data class SessionActions(
     val onBack: () -> Unit = {},
     val onSelectThread: (threadId: String) -> Unit = {},
+    val onShowEarlierTabs: () -> Unit = {},
     val onDraftChange: (String) -> Unit = {},
     val onSend: () -> Unit = {},
     val onQuickReply: (QuickReply) -> Unit = {},

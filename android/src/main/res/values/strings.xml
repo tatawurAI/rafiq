@@ -56,6 +56,15 @@
     <item quantity="other">%1$d approvals waiting on you</item>
   </plurals>
   <string name="thread_main">Main</string>
+  <!-- The last thread tab, standing for subagents that finished a while ago. Tapping it shows them. -->
+  <plurals name="threads_earlier">
+    <item quantity="one">%1$d earlier</item>
+    <item quantity="other">%1$d earlier</item>
+  </plurals>
+  <plurals name="threads_earlier_description">
+    <item quantity="one">Show %1$d earlier subagent</item>
+    <item quantity="other">Show %1$d earlier subagents</item>
+  </plurals>
   <plurals name="subagents_working">
     <item quantity="one">%1$d subagent working</item>
     <item quantity="other">%1$d subagents working</item>

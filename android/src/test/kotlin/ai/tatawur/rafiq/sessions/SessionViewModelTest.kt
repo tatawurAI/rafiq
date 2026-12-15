@@ -279,6 +279,72 @@ class SessionViewModelTest {
             assertEquals(null, viewModel.state.value.previewToOpen)
         }
 
+    @Test
+    fun an_old_finished_subagent_waits_behind_earlier_until_you_tap_it() =
+        runTest(dispatcher) {
+            val now = 60 * 60_000L
+            val done = ThreadTab("t-old", "t-main", ThreadKind.SUBAGENT, "Test writer", AgentState.DONE, 0)
+            val state =
+                screen().let {
+                    it.copy(
+                        threads = listOf(it.threads.first(), done),
+                        threadActivityMs = mapOf("t-main" to now, "t-old" to now - 30 * 60_000L),
+                    )
+                }
+            val viewModel = SessionViewModel(FakeRepository(state), "s-1", nowMs = { now })
+            backgroundScope.launch { viewModel.state.collect {} }
+
+            assertEquals(
+                listOf("t-main"),
+                viewModel.state.value.tabs
+                    .map { it.id },
+            )
+            assertEquals(1, viewModel.state.value.earlierTabs)
+
+            viewModel.showEarlierTabs()
+
+            assertEquals(
+                listOf("t-main", "t-old"),
+                viewModel.state.value.tabs
+                    .map { it.id },
+            )
+            assertEquals(0, viewModel.state.value.earlierTabs)
+        }
+
+    @Test
+    fun the_ten_minutes_run_on_your_servers_clock_however_far_off_your_phones_is() =
+        runTest(dispatcher) {
+            val serverNow = 60 * 60_000L
+            val hour = 60 * 60_000L
+
+            fun sub(id: String) = ThreadTab(id, "t-main", ThreadKind.SUBAGENT, id, AgentState.DONE, 0)
+            val state =
+                screen().let {
+                    it.copy(
+                        threads = listOf(it.threads.first(), sub("t-old"), sub("t-recent")),
+                        threadActivityMs =
+                            mapOf(
+                                "t-main" to serverNow,
+                                "t-old" to serverNow - 30 * 60_000L,
+                                "t-recent" to serverNow - 5 * 60_000L,
+                            ),
+                    )
+                }
+            for (phoneNow in listOf(serverNow - hour, serverNow + hour)) {
+                val viewModel = SessionViewModel(FakeRepository(state), "s-1", nowMs = { phoneNow })
+                val collecting = backgroundScope.launch { viewModel.state.collect {} }
+
+                assertEquals(
+                    listOf("t-main", "t-recent"),
+                    viewModel.state.value.tabs
+                        .map { it.id },
+                    "phone at $phoneNow",
+                )
+                assertEquals(1, viewModel.state.value.earlierTabs, "phone at $phoneNow")
+                collecting.cancel()
+            }
+        }
+
     private val picture = PreparedImage(byteArrayOf(1, 2, 3), "image/png", PixelSize(1, 1))
 
     @Test

@@ -307,8 +307,8 @@ Run these in a plain shell in a tmux session, with no agent running in it. Open 
 
 | ID | Do | You should see | Result |
 |---|---|---|---|
-| SI-34 | In the plain shell, run `gh auth login --web` and pick GitHub.com. Tap the `https://github.com/login/device` link it prints. | "Open this link?" with the address and "It opens in your phone's browser.", and Open, "Copy link" and Cancel. No sign-in card shows: no agent step ran. | [ ] pass [ ] fail |
-| SI-35 | Tap Open. Enter the code that `gh` printed in Terminal, and finish on the page. | Your phone's own browser opens the page, not Rafiq's sign-in browser. `gh` in Terminal says you are logged in. | [ ] pass [ ] fail |
+| SI-34 | In the plain shell, run `gh auth login --web` and pick GitHub.com. Tap the `https://github.com/login/device` link it prints. | "Open this link?" with the address and "It opens in your phone's browser.", and Open, "Copy link" and Cancel. No sign-in card shows: no agent step ran (#119 tracks the card). | [ ] pass [ ] fail |
+| SI-35 | Tap Open. Enter the code that `gh` printed in Terminal, and finish on the page. | Your phone's own browser opens the page, not Rafiq's sign-in browser. `gh` in Terminal says you are logged in. (#119 tracks the card.) | [ ] pass [ ] fail |
 | SI-36 | Question: in the plain shell, run `gcloud auth login`. Does the link it prints carry `redirect_uri=http://localhost:<port>`? If not, try `gcloud auth login --launch-browser`. Tap the link that does. | "Sign in at accounts.google.com?" and "Your server starts the sign-in for this session, then the sign-in browser opens. When it returns to localhost, your server passes it on to the tool that asked." Note which command printed the localhost link. | [ ] pass [ ] fail |
 | SI-37 | Tap Open. | "Starting the sign-in on your server. To open another link, cancel this first." Then a card "Sign in to accounts.google.com" shows in the session and the sign-in browser opens on Google's page. | [ ] pass [ ] fail |
 | SI-38 | Sign in on the page. | "Handing the sign-in to your server", then "Sent to your server. The tool there answered with status <n>. The agent says next whether you are signed in." `gcloud` in Terminal says you are signed in. | [ ] pass [ ] fail |
@@ -333,8 +333,8 @@ Every link you tap in a session asks first. Nothing opens until you tap Open. A 
 | LK-8 | Print a link with another scheme as a terminal hyperlink: `printf '\e]8;;ssh://box.example.ts.net\e\\ssh link\e]8;;\e\\\n'`. Tap "ssh link". | "Link not opened" and "Only web links open from a session." | [ ] pass [ ] fail |
 | LK-9 | Run `echo http://example.com/` and tap it. | "Link not opened" and "This link is not https." | [ ] pass [ ] fail |
 | LK-10 | Run `echo https://box.example.ts.net/`, with your server's own name, and tap it. | "Link not opened" and "This link points at your server itself." | [ ] pass [ ] fail |
-| LK-11 | Needs #132. Hold a link in a Chat message until your phone buzzes. | The link is copied. Nothing opens and no prompt shows. On Android 12 the app says "Link copied". Android 13 and later show their own copy confirmation. | [ ] pass [ ] fail |
-| LK-12 | Needs #132. Do the same for a link in a table in a Chat reply, and for a URL in a tool step's output. | The same as LK-11 for each. A tap on the same links still shows the prompt. | [ ] pass [ ] fail |
+| LK-11 | Hold a link in a Chat message until your phone buzzes. | The link is copied. Nothing opens and no prompt shows. On Android 12 the app says "Link copied". Android 13 and later show their own copy confirmation. | [ ] pass [ ] fail |
+| LK-12 | Do the same for a link in a table in a Chat reply, and for a URL in a tool step's output. | The same as LK-11 for each. A tap on the same links still shows the prompt. | [ ] pass [ ] fail |
 | LK-13 | In Terminal, hold a link. | Text selection starts. The link does not open and is not copied. In Terminal, copy a link with "Copy link" in its prompt (issue 125). | [ ] pass [ ] fail |
 
 ## 7. Live previews
@@ -463,6 +463,5 @@ self.addEventListener('fetch', function () {});
 | The two CLIs from SET-6 | |
 | Rows SI-13 to SI-22: run from an ACP card, or from a tapped link (SI-36 and SI-37) | |
 | Number of preview slots (SET-2) | |
-| Rows LK-11 and LK-12 not runnable until #132 is merged | |
 | Fold checklist done, and its sign-off | |
 | Ready to ship? | [ ] yes [ ] no |

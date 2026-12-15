@@ -84,6 +84,9 @@
   <string name="preview_card_port">Port %1$d on your server</string>
   <string name="preview_card_open">Open preview</string>
   <string name="preview_card_ended">This preview ended.</string>
+  <!-- A port the session listens on (ADR 0017). The label already names the port, as "node on port 5173". -->
+  <string name="port_card_title">%1$s is open</string>
+  <string name="port_card_open">Open</string>
   <string name="web_close">Close</string>
   <string name="web_secure">Secure connection</string>
   <string name="web_loading">Loading</string>

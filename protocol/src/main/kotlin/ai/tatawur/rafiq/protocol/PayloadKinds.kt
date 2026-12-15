@@ -251,3 +251,19 @@ enum class FileChangeKind {
 
 /** The id of the option that sends your answers to an approval with questions, with [ApprovalQuestion]. */
 const val QUESTION_ANSWERS_OPTION: String = "answers"
+
+/**
+ * One port of an [EventPayload.SessionPortsChanged].
+ *
+ * @property port the port on your server that a process of the session listens on.
+ * @property label what is listening, as `<command name> on port <n>`. It comes from the process name, so it is
+ *   untrusted text and the app shows it as plain text.
+ * @property previewId the [EventPayload.PreviewAvailable.id] of the preview open on this port, so the app offers
+ *   "Open again" instead of claiming a new slot. Null when no preview is open on it.
+ */
+@Serializable
+data class OpenPort(
+    @SerialName("port") val port: Int,
+    @SerialName("label") val label: String,
+    @SerialName("preview_id") val previewId: String? = null,
+)

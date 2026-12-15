@@ -2,10 +2,12 @@ package ai.tatawur.rafiq.client.web
 
 import ai.tatawur.rafiq.client.CommandResult
 import ai.tatawur.rafiq.client.ConnectionState
+import ai.tatawur.rafiq.client.PortOpen
 import ai.tatawur.rafiq.client.SessionListItem
 import ai.tatawur.rafiq.client.SessionReducer
 import ai.tatawur.rafiq.client.SessionRepository
 import ai.tatawur.rafiq.client.SessionScreenState
+import ai.tatawur.rafiq.client.SignInStart
 import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.AgentThread
 import ai.tatawur.rafiq.protocol.AuthKind
@@ -425,6 +427,18 @@ class BrowserModelTest {
             authId: String,
             url: String,
         ): CommandResult<AuthCallbackResponse> = callbackResult.also { posted += authId to url }
+
+        override suspend fun openPort(
+            sessionId: String,
+            port: Int,
+        ): CommandResult<PortOpen> = CommandResult.NotFound
+
+        override suspend fun closePreview(previewId: String): CommandResult<Unit> = CommandResult.NotFound
+
+        override suspend fun startSignIn(
+            sessionId: String,
+            url: String,
+        ): CommandResult<SignInStart> = CommandResult.NotFound
 
         override suspend fun openPreview(previewId: String): CommandResult<PreviewOpenResponse> {
             opened += previewId

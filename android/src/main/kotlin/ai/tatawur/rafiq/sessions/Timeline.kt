@@ -183,6 +183,10 @@ private fun TimelineEntry(
                 onOpenPreview = actions.onOpenPreview,
             )
         }
+
+        is TimelineItem.PortOpened -> {
+            PortOpenedCard(item, onOpen = actions.onOpenPort)
+        }
     }
 }
 

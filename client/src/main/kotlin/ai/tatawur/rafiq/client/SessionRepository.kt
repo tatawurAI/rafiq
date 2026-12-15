@@ -2,10 +2,13 @@ package ai.tatawur.rafiq.client
 
 import ai.tatawur.rafiq.protocol.Session
 import ai.tatawur.rafiq.protocol.api.AuthCallbackResponse
+import ai.tatawur.rafiq.protocol.api.BusyPreview
 import ai.tatawur.rafiq.protocol.api.HookSetupPreview
+import ai.tatawur.rafiq.protocol.api.PortPreviewResponse
 import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
 import ai.tatawur.rafiq.protocol.api.ProjectFolderListing
 import ai.tatawur.rafiq.protocol.api.ProjectsOverview
+import ai.tatawur.rafiq.protocol.api.SignInRefusal
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
 import ai.tatawur.rafiq.protocol.api.UploadedImage
 import kotlinx.coroutines.flow.Flow
@@ -147,10 +150,60 @@ interface SessionRepository {
     suspend fun openPreview(previewId: String): CommandResult<PreviewOpenResponse>
 
     /**
+     * Asks your server for a preview of [port], one of the session's open ports. Nothing takes a preview slot until
+     * this is called. When every slot is busy the answer is [PortOpen.SlotsBusy], and nothing was closed: the screen
+     * asks you which preview to [closePreview] first. A port the session no longer listens on is
+     * [CommandResult.NotFound].
+     */
+    suspend fun openPort(
+        sessionId: String,
+        port: Int,
+    ): CommandResult<PortOpen>
+
+    /** Ends preview [previewId] now and frees its slot. Ending one that already ended succeeds too. */
+    suspend fun closePreview(previewId: String): CommandResult<Unit>
+
+    /**
+     * Asks your server to start the sign-in at [url], a link you tapped in the session whose `redirect_uri` is a
+     * loopback address. On [SignInStart.Started] an `auth_required` event follows and the sign-in browser opens on
+     * it. [url] may carry the flow's state, so it is never logged.
+     */
+    suspend fun startSignIn(
+        sessionId: String,
+        url: String,
+    ): CommandResult<SignInStart>
+
+    /**
      * Learns from the result of a bridge call made outside this repository, such as a file read: a refused
      * token or Tailscale login then shows in [connection] as it does for the repository's own calls.
      */
     fun noteResult(result: CommandResult<*>) {}
+}
+
+/** What [SessionRepository.openPort] got. */
+sealed interface PortOpen {
+    /** The port has a preview now. Open it with [SessionRepository.openPreview] on its id. */
+    data class Opened(
+        val preview: PortPreviewResponse,
+    ) : PortOpen
+
+    /** Every slot holds a preview, listed in [previews]. Nothing was opened or closed. */
+    data class SlotsBusy(
+        val previews: List<BusyPreview>,
+    ) : PortOpen
+}
+
+/** What [SessionRepository.startSignIn] got. */
+sealed interface SignInStart {
+    /** Your server appended `auth_required` with [authId]. */
+    data class Started(
+        val authId: String,
+    ) : SignInStart
+
+    /** Your server would not start it, for [refusal]. Nothing was appended. */
+    data class Refused(
+        val refusal: SignInRefusal,
+    ) : SignInStart
 }
 
 /** The state of the app's link to the paired bridge. */

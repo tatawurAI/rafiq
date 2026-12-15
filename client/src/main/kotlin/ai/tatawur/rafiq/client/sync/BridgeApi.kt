@@ -1,6 +1,8 @@
 package ai.tatawur.rafiq.client.sync
 
 import ai.tatawur.rafiq.client.CommandResult
+import ai.tatawur.rafiq.client.PortOpen
+import ai.tatawur.rafiq.client.SignInStart
 import ai.tatawur.rafiq.protocol.Session
 import ai.tatawur.rafiq.protocol.api.AgentInfo
 import ai.tatawur.rafiq.protocol.api.ApiError
@@ -8,6 +10,7 @@ import ai.tatawur.rafiq.protocol.api.ApiErrorDetail
 import ai.tatawur.rafiq.protocol.api.ApprovalAnswer
 import ai.tatawur.rafiq.protocol.api.AuthCallbackRequest
 import ai.tatawur.rafiq.protocol.api.AuthCallbackResponse
+import ai.tatawur.rafiq.protocol.api.AuthRelayErrorCodes
 import ai.tatawur.rafiq.protocol.api.CreateSessionRequest
 import ai.tatawur.rafiq.protocol.api.DiffScope
 import ai.tatawur.rafiq.protocol.api.FileContent
@@ -15,6 +18,8 @@ import ai.tatawur.rafiq.protocol.api.FileListing
 import ai.tatawur.rafiq.protocol.api.GitDiff
 import ai.tatawur.rafiq.protocol.api.HookSetupPreview
 import ai.tatawur.rafiq.protocol.api.HookSetupRequest
+import ai.tatawur.rafiq.protocol.api.PortPreviewResponse
+import ai.tatawur.rafiq.protocol.api.PreviewErrorCodes
 import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
 import ai.tatawur.rafiq.protocol.api.ProjectFolderListing
 import ai.tatawur.rafiq.protocol.api.ProjectsOverview
@@ -22,6 +27,10 @@ import ai.tatawur.rafiq.protocol.api.PromptRequest
 import ai.tatawur.rafiq.protocol.api.PushRegistration
 import ai.tatawur.rafiq.protocol.api.SessionSummary
 import ai.tatawur.rafiq.protocol.api.SetModeRequest
+import ai.tatawur.rafiq.protocol.api.SignInRefusedError
+import ai.tatawur.rafiq.protocol.api.SignInRequest
+import ai.tatawur.rafiq.protocol.api.SignInStartResponse
+import ai.tatawur.rafiq.protocol.api.SlotsBusyError
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
 import ai.tatawur.rafiq.protocol.api.UploadedImage
 import ai.tatawur.rafiq.protocol.protocolJson
@@ -276,6 +285,74 @@ class BridgeApi(
     suspend fun openPreview(previewId: String): CommandResult<PreviewOpenResponse> =
         call(HttpMethod.POST, "/previews/${segment(previewId)}/open", "{}", PreviewOpenResponse.serializer())
 
+    /**
+     * `POST /sessions/{id}/ports/{port}/preview`: claims a preview slot for [port]. A 409
+     * [PreviewErrorCodes.SLOTS_BUSY] is [PortOpen.SlotsBusy], with the previews that hold the slots. A port the session
+     * does not listen on, [PreviewErrorCodes.PORT_NOT_ELIGIBLE], comes back as [CommandResult.NotFound].
+     */
+    suspend fun openPort(
+        sessionId: String,
+        port: Int,
+    ): CommandResult<PortOpen> =
+        post("/sessions/${segment(sessionId)}/ports/$port/preview", "{}") { response ->
+            when {
+                response.status in SUCCESS -> {
+                    decode(response.body, PortPreviewResponse.serializer()).map { PortOpen.Opened(it) }
+                }
+
+                response.status == CONFLICT && errorCode(response) == PreviewErrorCodes.SLOTS_BUSY -> {
+                    decode(response.body, SlotsBusyError.serializer()).map { PortOpen.SlotsBusy(it.previews) }
+                }
+
+                else -> {
+                    failure(response)
+                }
+            }
+        }
+
+    /** `POST /previews/{id}/close`: ends the preview now. One that already ended answers 204 too. */
+    suspend fun closePreview(previewId: String): CommandResult<Unit> =
+        command("/previews/${segment(previewId)}/close", "{}")
+
+    /**
+     * `POST /sessions/{id}/sign-in`: starts the redirect sign-in at [url] for the session. A 422
+     * [AuthRelayErrorCodes.SIGN_IN_REFUSED] is [SignInStart.Refused] with the reason. [url] goes only in the body, so
+     * it is in no request line or log.
+     */
+    suspend fun startSignIn(
+        sessionId: String,
+        url: String,
+    ): CommandResult<SignInStart> =
+        post(
+            "/sessions/${segment(sessionId)}/sign-in",
+            protocolJson.encodeToString(SignInRequest.serializer(), SignInRequest(url)),
+        ) { response ->
+            when {
+                response.status in SUCCESS -> {
+                    decode(response.body, SignInStartResponse.serializer()).map { SignInStart.Started(it.authId) }
+                }
+
+                response.status == UNPROCESSABLE && errorCode(response) == AuthRelayErrorCodes.SIGN_IN_REFUSED -> {
+                    decode(response.body, SignInRefusedError.serializer()).map { SignInStart.Refused(it.refusal) }
+                }
+
+                else -> {
+                    failure(response)
+                }
+            }
+        }
+
+    /** Posts [body] to [path] and lets [read] map whatever status came back. */
+    private suspend fun <T> post(
+        path: String,
+        body: String,
+        read: (HttpResponse) -> CommandResult<T>,
+    ): CommandResult<T> =
+        when (val result = send(HttpMethod.POST, path, body)) {
+            is Sent.Answered -> read(result.response)
+            is Sent.NotSent -> result.reason
+        }
+
     private suspend fun command(
         path: String,
         body: String,
@@ -350,6 +427,7 @@ class BridgeApi(
         private const val UNAUTHORIZED = 401
         private const val NOT_FOUND = 404
         private const val CONFLICT = 409
+        private const val UNPROCESSABLE = 422
         private const val TOO_MANY_REQUESTS = 429
         private const val MILLIS_PER_SECOND = 1_000L
 

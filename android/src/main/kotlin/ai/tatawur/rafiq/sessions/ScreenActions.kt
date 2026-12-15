@@ -101,6 +101,7 @@ import kotlinx.coroutines.launch
  * @property onShowChange opens the change to a file an edit card names, or null when the app offers none.
  * @property onOpenSignIn opens the sign-in browser for a sign-in card, or null where none can open.
  * @property onOpenPreview opens the preview browser for a preview card, or null where none can open.
+ * @property onOpenPort asks your server for a preview of one of the session's open ports, from a port card.
  * @property onSetMode switches the permission mode, to one of the session's available modes.
  * @property images attaching an image to the next prompt, or null where the composer takes text only.
  */
@@ -124,6 +125,7 @@ data class SessionActions(
     val onShowChange: ((path: String) -> Unit)? = null,
     val onOpenSignIn: ((authId: String) -> Unit)? = null,
     val onOpenPreview: ((previewId: String) -> Unit)? = null,
+    val onOpenPort: (port: Int) -> Unit = {},
     val onDismissHooksOffer: () -> Unit = {},
     val onDismissRefusal: () -> Unit = {},
     val onSetMode: (modeId: String) -> Unit = {},

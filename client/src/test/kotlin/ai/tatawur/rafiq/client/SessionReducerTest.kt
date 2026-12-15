@@ -13,6 +13,7 @@ import ai.tatawur.rafiq.protocol.ContentBlock
 import ai.tatawur.rafiq.protocol.Event
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
+import ai.tatawur.rafiq.protocol.OpenPort
 import ai.tatawur.rafiq.protocol.QUESTION_ANSWERS_OPTION
 import ai.tatawur.rafiq.protocol.QuestionOption
 import ai.tatawur.rafiq.protocol.Session
@@ -313,6 +314,52 @@ class SessionReducerTest {
     }
 
     @Test
+    fun only_a_port_the_previous_list_did_not_hold_adds_a_card() {
+        val vite = OpenPort(5173, "node on port 5173")
+        val api = OpenPort(8000, "python3 on port 8000")
+
+        val state =
+            fold(
+                opening +
+                    ports(vite) +
+                    ports(vite, api) +
+                    // A preview opening on a port it already listed is no new port.
+                    ports(vite.copy(previewId = "pv_1"), api) +
+                    ports(api) +
+                    ports(api, vite),
+            )
+
+        val cards = state.timelines.getValue("main").filterIsInstance<TimelineItem.PortOpened>()
+        assertEquals(listOf(5173 to 3L, 8000 to 4L, 5173 to 7L), cards.map { it.port to it.seq })
+        assertEquals(listOf(api, vite), state.openPorts)
+    }
+
+    @Test
+    fun replaying_port_changes_gives_the_same_ports_and_timeline() {
+        // The first list arrives before the main thread, so its card waits and moves onto the main thread.
+        val events =
+            events(
+                listOf(
+                    EventPayload.SessionUpdated(session),
+                    ports(OpenPort(5173, "node on port 5173")),
+                    EventPayload.ThreadUpdated(thread("main", ThreadKind.MAIN)),
+                    ports(OpenPort(5173, "node on port 5173"), OpenPort(8000, "python3 on port 8000")),
+                ),
+            )
+
+        val once = SessionReducer.fold("ses_1", events)
+        val again = SessionReducer.fold("ses_1", events)
+        val replayed = events.fold(once) { state, event -> SessionReducer.reduce(state, event).state }
+
+        assertEquals(once, again)
+        assertEquals(once, replayed)
+        assertEquals(
+            listOf("port:2:5173", "port:4:8000"),
+            once.timelines.getValue("main").map { it.key },
+        )
+    }
+
+    @Test
     fun replaying_events_already_applied_changes_nothing() {
         val events =
             events(
@@ -355,6 +402,8 @@ class SessionReducerTest {
 
         assertEquals(listOf("sub-a2"), state.workingSubagents.map { it.id })
     }
+
+    private fun ports(vararg ports: OpenPort) = EventPayload.SessionPortsChanged(ports.toList())
 
     private fun fold(payloads: List<EventPayload>) = SessionReducer.fold("ses_1", events(payloads))
 

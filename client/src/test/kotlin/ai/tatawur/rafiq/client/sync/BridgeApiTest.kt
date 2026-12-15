@@ -2,15 +2,20 @@ package ai.tatawur.rafiq.client.sync
 
 import ai.tatawur.rafiq.client.CommandResult
 import ai.tatawur.rafiq.client.ConnectionState
+import ai.tatawur.rafiq.client.PortOpen
+import ai.tatawur.rafiq.client.SignInStart
 import ai.tatawur.rafiq.protocol.FileChangeKind
 import ai.tatawur.rafiq.protocol.api.AuthCallbackResponse
 import ai.tatawur.rafiq.protocol.api.AuthErrorCodes
 import ai.tatawur.rafiq.protocol.api.AuthRelayErrorCodes
+import ai.tatawur.rafiq.protocol.api.BusyPreview
 import ai.tatawur.rafiq.protocol.api.DiffScope
 import ai.tatawur.rafiq.protocol.api.FileErrorCodes
 import ai.tatawur.rafiq.protocol.api.ImageErrorCodes
+import ai.tatawur.rafiq.protocol.api.PortPreviewResponse
 import ai.tatawur.rafiq.protocol.api.PreviewErrorCodes
 import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
+import ai.tatawur.rafiq.protocol.api.SignInRefusal
 import ai.tatawur.rafiq.protocol.api.UploadedImage
 import kotlinx.coroutines.test.runTest
 import java.io.IOException
@@ -18,6 +23,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** Screens branch on the kind of [CommandResult], so each bridge answer must map to the right one. */
 class BridgeApiTest {
@@ -283,6 +289,110 @@ class BridgeApiTest {
             )
             assertEquals(HttpMethod.POST, requests.single().method)
             assertEquals("https://bridge.example.ts.net/previews/pv_1/open", requests.single().url)
+        }
+
+    @Test
+    fun opening_a_port_maps_each_answer_to_what_the_ports_list_branches_on() =
+        runTest {
+            val requests = mutableListOf<HttpRequest>()
+
+            fun api(
+                status: Int,
+                body: String,
+            ) = BridgeApi({ request -> HttpResponse(status, body).also { requests += request } }) {
+                BridgeCredentials("https://bridge.example.ts.net", "test-token")
+            }
+            val opened =
+                """{"id":"pv_1","url":"https://server.example.ts.net:8443","label":"node on port 5173",""" +
+                    """"port":5173}"""
+            val busy =
+                """{"error":{"code":"slots_busy","message":"Not now."},"previews":[{"id":"pv_2",""" +
+                    """"session_id":"ses_docs_site","port":3000,"label":"node on port 3000",""" +
+                    """"last_used_at_ms":60000}]}"""
+
+            assertEquals(
+                CommandResult.Ok(
+                    PortOpen.Opened(
+                        PortPreviewResponse("pv_1", "https://server.example.ts.net:8443", "node on port 5173", 5173),
+                    ),
+                ),
+                api(200, opened).openPort("ses/1", 5173),
+            )
+            assertEquals(HttpMethod.POST, requests.single().method)
+            assertEquals("https://bridge.example.ts.net/sessions/ses%2F1/ports/5173/preview", requests.single().url)
+            assertEquals(
+                CommandResult.Ok(
+                    PortOpen.SlotsBusy(listOf(BusyPreview("pv_2", "ses_docs_site", 3000, "node on port 3000", 60_000))),
+                ),
+                api(409, busy).openPort("ses_1", 5173),
+            )
+            assertEquals(
+                CommandResult.NotFound,
+                api(404, error(PreviewErrorCodes.PORT_NOT_ELIGIBLE)).openPort("ses_1", 5173),
+            )
+            assertEquals(
+                CommandResult.Failed("turn_in_progress_elsewhere", "Not now."),
+                api(409, error("turn_in_progress_elsewhere")).openPort("ses_1", 5173),
+            )
+            assertEquals(
+                CommandResult.RateLimited(retryAfterMs = 2_000),
+                BridgeApi({ HttpResponse(429, error("too_many_attempts"), retryAfterSeconds = 2) }) {
+                    BridgeCredentials("https://bridge.example.ts.net", "test-token")
+                }.openPort("ses_1", 5173),
+            )
+        }
+
+    @Test
+    fun closing_a_preview_posts_to_its_route() =
+        runTest {
+            val requests = mutableListOf<HttpRequest>()
+            val api =
+                BridgeApi({ request -> HttpResponse(204, "").also { requests += request } }) {
+                    BridgeCredentials("https://bridge.example.ts.net", "test-token")
+                }
+
+            assertEquals(CommandResult.Ok(Unit), api.closePreview("pv_1"))
+            assertEquals(HttpMethod.POST, requests.single().method)
+            assertEquals("https://bridge.example.ts.net/previews/pv_1/close", requests.single().url)
+            assertEquals(
+                CommandResult.NotFound,
+                BridgeApi(answer(404, error(PreviewErrorCodes.UNKNOWN_PREVIEW))) {
+                    BridgeCredentials("https://bridge.example.ts.net", "test-token")
+                }.closePreview("pv_1"),
+            )
+        }
+
+    @Test
+    fun a_tapped_sign_in_sends_its_url_in_the_body_only_and_reads_back_the_auth_id_or_the_refusal() =
+        runTest {
+            val requests = mutableListOf<HttpRequest>()
+
+            fun api(
+                status: Int,
+                body: String,
+            ) = BridgeApi({ request -> HttpResponse(status, body).also { requests += request } }) {
+                BridgeCredentials("https://bridge.example.ts.net", "test-token")
+            }
+            val url = "https://login.example.com/authorize?redirect_uri=http://localhost:53682/cb&state=placeholder"
+            val refused = """{"error":{"code":"sign_in_refused","message":"No."},"refusal":"port_not_in_session"}"""
+
+            assertEquals(
+                CommandResult.Ok(SignInStart.Started("au_1")),
+                api(200, """{"auth_id":"au_1"}""").startSignIn("ses_1", url),
+            )
+            assertEquals(HttpMethod.POST, requests.single().method)
+            assertEquals("https://bridge.example.ts.net/sessions/ses_1/sign-in", requests.single().url)
+            assertEquals("""{"url":"$url"}""", requests.single().jsonBody)
+            assertEquals(
+                CommandResult.Ok(SignInStart.Refused(SignInRefusal.PORT_NOT_IN_SESSION)),
+                api(422, refused).startSignIn("ses_1", url),
+            )
+            assertEquals(CommandResult.NotFound, api(404, error("session_not_found")).startSignIn("ses_1", url))
+            assertEquals(
+                CommandResult.Failed("invalid_request", "Not now."),
+                api(422, error("invalid_request")).startSignIn("ses_1", url),
+            )
+            assertTrue(requests.none { "placeholder" in it.toString() })
         }
 
     private fun answer(

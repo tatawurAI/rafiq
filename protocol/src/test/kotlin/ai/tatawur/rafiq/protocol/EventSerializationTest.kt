@@ -92,6 +92,40 @@ class EventSerializationTest {
     }
 
     @Test
+    fun a_ports_change_has_the_documented_wire_shape() {
+        val ports =
+            EventPayload.SessionPortsChanged(
+                listOf(OpenPort(5173, "node on port 5173", previewId = "p-1"), OpenPort(8000, "python3 on port 8000")),
+            )
+
+        assertEquals(
+            """{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"session_ports_changed",""" +
+                """"ports":[{"port":5173,"label":"node on port 5173","preview_id":"p-1"},""" +
+                """{"port":8000,"label":"python3 on port 8000"}]}}""",
+            encode(event(ports)),
+        )
+    }
+
+    // A released app that predates the kind must keep the event, its seq and its bytes, and show it as plain text.
+    @Test
+    fun a_ports_change_decodes_as_unknown_in_a_build_without_the_kind() {
+        val json =
+            """{"session_id":"s-1","seq":9,"ts_ms":0,"payload":{"type":"session_ports_changed",""" +
+                """"ports":[{"port":5173,"label":"node on port 5173"}]}}"""
+        val older = protocolJson.decodeFromString(OlderEvent.serializer(), json)
+
+        assertEquals(9, older.seq)
+        assertEquals("session_ports_changed", (older.payload as OlderPayload.Unknown).type)
+        assertEquals(json, protocolJson.encodeToString(OlderEvent.serializer(), older))
+        // The older model still reads the kinds it knows, so the line above is not true of everything.
+        val ended = """{"session_id":"s-1","seq":10,"ts_ms":0,"payload":{"type":"preview_ended","id":"p-1"}}"""
+        assertEquals(
+            OlderPayload.PreviewEnded("p-1"),
+            protocolJson.decodeFromString(OlderEvent.serializer(), ended).payload,
+        )
+    }
+
+    @Test
     fun a_sign_in_from_an_older_bridge_has_no_callback_port() {
         val older =
             decode(
@@ -176,6 +210,9 @@ class EventSerializationTest {
                 port = 3000,
             ),
             EventPayload.PreviewEnded(id = "p-1"),
+            EventPayload.SessionPortsChanged(
+                listOf(OpenPort(5173, "node on port 5173", previewId = "p-2"), OpenPort(8000, "python3 on port 8000")),
+            ),
             EventPayload.FileChanged(
                 path = "src/forecast.kt",
                 changeType = FileChangeKind.MODIFIED,

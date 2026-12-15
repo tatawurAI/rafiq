@@ -4,12 +4,17 @@ import ai.tatawur.rafiq.client.ApprovalCard
 import ai.tatawur.rafiq.client.CommandResult
 import ai.tatawur.rafiq.client.ConnectionState
 import ai.tatawur.rafiq.client.EchoState
+import ai.tatawur.rafiq.client.NoticeDetail
+import ai.tatawur.rafiq.client.NoticeKind
 import ai.tatawur.rafiq.client.PRESUMED_LOST
 import ai.tatawur.rafiq.client.PixelSize
+import ai.tatawur.rafiq.client.PortOpen
 import ai.tatawur.rafiq.client.SessionListItem
 import ai.tatawur.rafiq.client.SessionRepository
 import ai.tatawur.rafiq.client.SessionScreenState
+import ai.tatawur.rafiq.client.SignInStart
 import ai.tatawur.rafiq.client.ThreadTab
+import ai.tatawur.rafiq.client.TimelineItem
 import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.ApprovalOption
 import ai.tatawur.rafiq.protocol.ApprovalOptionKind
@@ -20,6 +25,7 @@ import ai.tatawur.rafiq.protocol.ThreadKind
 import ai.tatawur.rafiq.protocol.api.AuthCallbackResponse
 import ai.tatawur.rafiq.protocol.api.HookSetupPreview
 import ai.tatawur.rafiq.protocol.api.ImageErrorCodes
+import ai.tatawur.rafiq.protocol.api.PortPreviewResponse
 import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
 import ai.tatawur.rafiq.protocol.api.ProjectFolderListing
 import ai.tatawur.rafiq.protocol.api.ProjectsOverview
@@ -76,6 +82,8 @@ class SessionViewModelTest {
         val promptImageIds = mutableListOf<List<String>>()
         var uploadResult: CommandResult<UploadedImage> = CommandResult.Ok(UploadedImage("img-1", "image/png", 3, 1))
         val uploads = mutableListOf<ByteArray>()
+        var openPortResult: CommandResult<PortOpen> = CommandResult.NotFound
+        val openedPorts = mutableListOf<Int>()
 
         val link = MutableStateFlow<ConnectionState>(ConnectionState.Live)
         override val connection: StateFlow<ConnectionState> = link
@@ -159,6 +167,18 @@ class SessionViewModelTest {
             url: String,
         ): CommandResult<AuthCallbackResponse> = CommandResult.NotFound
 
+        override suspend fun openPort(
+            sessionId: String,
+            port: Int,
+        ): CommandResult<PortOpen> = openPortResult.also { openedPorts += port }
+
+        override suspend fun closePreview(previewId: String): CommandResult<Unit> = CommandResult.NotFound
+
+        override suspend fun startSignIn(
+            sessionId: String,
+            url: String,
+        ): CommandResult<SignInStart> = CommandResult.NotFound
+
         override suspend fun openPreview(previewId: String): CommandResult<PreviewOpenResponse> = CommandResult.NotFound
     }
 
@@ -209,6 +229,54 @@ class SessionViewModelTest {
                     .isEmpty(),
                 "the message appears only when the bridge sends it back",
             )
+        }
+
+    @Test
+    fun an_opened_port_opens_its_preview_once_the_preview_is_in_the_session() =
+        runTest(dispatcher) {
+            val preview = PortPreviewResponse("pv-1", "https://server.example.ts.net:8443", "node on port 5173", 5173)
+            val repository =
+                FakeRepository(screen()).apply {
+                    openPortResult =
+                        CommandResult.Ok(PortOpen.Opened(preview))
+                }
+            val viewModel = SessionViewModel(repository, "s-1")
+            backgroundScope.launch { viewModel.state.collect {} }
+
+            viewModel.openPort(5173)
+            // The preview browser reads the preview from the session, so nothing opens before its event arrives.
+            assertEquals(null, viewModel.state.value.previewToOpen)
+
+            repository.screen.update { state ->
+                val notice =
+                    TimelineItem.Notice(
+                        "preview:pv-1",
+                        1,
+                        NoticeKind.PREVIEW,
+                        preview.label,
+                        preview.url,
+                        NoticeDetail.Preview(preview.id, preview.label, preview.port),
+                    )
+                state.copy(timelines = mapOf("t-main" to listOf(notice)))
+            }
+            assertEquals(listOf(5173), repository.openedPorts)
+            assertEquals("pv-1", viewModel.state.value.previewToOpen)
+
+            viewModel.previewOpened()
+            assertEquals(null, viewModel.state.value.previewToOpen)
+        }
+
+    @Test
+    fun a_port_the_session_no_longer_has_says_so_and_opens_nothing() =
+        runTest(dispatcher) {
+            val repository = FakeRepository(screen())
+            val viewModel = SessionViewModel(repository, "s-1")
+            backgroundScope.launch { viewModel.state.collect {} }
+
+            viewModel.openPort(5173)
+
+            assertEquals(Feedback.NotFound, viewModel.state.value.feedback)
+            assertEquals(null, viewModel.state.value.previewToOpen)
         }
 
     private val picture = PreparedImage(byteArrayOf(1, 2, 3), "image/png", PixelSize(1, 1))

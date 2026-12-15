@@ -150,12 +150,21 @@ fun SessionRoute(
                 onShowChange = onShowChange,
                 onOpenSignIn = onOpenSignIn,
                 onOpenPreview = onOpenPreview,
+                onOpenPort = viewModel::openPort,
                 onDismissHooksOffer = viewModel::dismissHooksOffer,
                 onDismissRefusal = viewModel::dismissRefusal,
                 onSetMode = viewModel::setMode,
                 images = ImageActions(viewModel::attachImage, viewModel::removeImage),
             )
         }
+    // A port you tapped Open on has its preview now. Opening goes through the same path as a preview card.
+    val previewToOpen = state.previewToOpen
+    LaunchedEffect(previewToOpen) {
+        if (previewToOpen != null) {
+            onOpenPreview?.invoke(previewToOpen)
+            viewModel.previewOpened()
+        }
+    }
     val hinge = LocalHinge.current
     val landing = Landing(landAtLatest, onLandedAtLatest)
     if (terminal == null) {

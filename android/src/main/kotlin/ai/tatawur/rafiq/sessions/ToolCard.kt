@@ -10,6 +10,9 @@ import ai.tatawur.rafiq.protocol.ContentBlock
 import ai.tatawur.rafiq.protocol.MessageRole
 import ai.tatawur.rafiq.protocol.ToolCallKind
 import ai.tatawur.rafiq.protocol.ToolCallStatus
+import ai.tatawur.rafiq.ui.components.LaidOut
+import ai.tatawur.rafiq.ui.components.LocalLinkLongPress
+import ai.tatawur.rafiq.ui.components.copyLinkOnLongPress
 import ai.tatawur.rafiq.ui.theme.RafiqTheme
 import ai.tatawur.rafiq.ui.theme.plexMono
 import androidx.annotation.DrawableRes
@@ -170,7 +173,8 @@ fun ToolCard(
 
 /**
  * What the tool printed, with its web links tappable. A tap goes through [SessionContent] to the classifier, so
- * a sign-in or a `localhost` link printed by a command opens the way it would from the Terminal.
+ * a sign-in or a `localhost` link printed by a command opens the way it would from the Terminal. A long-press
+ * copies the link.
  */
 @Composable
 private fun ToolOutput(output: String?) {
@@ -189,12 +193,17 @@ private fun ToolOutput(output: String?) {
                 }
             }
         }
+    val laidOut = remember { LaidOut() }
     SessionContent {
         Text(
             text = linked,
-            modifier = Modifier.padding(horizontal = spacing.smallMedium, vertical = spacing.small),
+            modifier =
+                Modifier
+                    .padding(horizontal = spacing.smallMedium, vertical = spacing.small)
+                    .copyLinkOnLongPress(LocalLinkLongPress.current) { laidOut.result },
             style = MaterialTheme.typography.bodySmall.copy(fontFamily = plexMono),
             color = colors.textSecondary,
+            onTextLayout = { laidOut.result = it },
         )
     }
 }

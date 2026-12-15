@@ -94,6 +94,7 @@ private fun TableRow(
     val spacing = RafiqTheme.spacing
     Row {
         cells.forEachIndexed { column, text ->
+            val laidOut = remember { LaidOut() }
             Text(
                 text = text,
                 style = style,
@@ -103,10 +104,12 @@ private fun TableRow(
                         ColumnAlignment.CENTER -> TextAlign.Center
                         ColumnAlignment.END -> TextAlign.End
                     },
+                onTextLayout = { laidOut.result = it },
                 modifier =
                     Modifier
                         .width(widths[column])
-                        .padding(horizontal = spacing.small, vertical = spacing.xSmall),
+                        .padding(horizontal = spacing.small, vertical = spacing.xSmall)
+                        .copyLinkOnLongPress(LocalLinkLongPress.current) { laidOut.result },
             )
         }
     }

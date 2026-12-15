@@ -1,0 +1,1 @@
+Hold a link in a message or in a tool's output to copy it. Nothing opens. A sign-in link is copied as sensitive, so your phone keeps it out of the clipboard preview. On Android 12 and older, the app says "Link copied".

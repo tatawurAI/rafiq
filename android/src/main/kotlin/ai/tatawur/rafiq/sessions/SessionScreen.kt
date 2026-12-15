@@ -178,7 +178,7 @@ fun SessionRoute(
     val landing = Landing(landAtLatest, onLandedAtLatest)
     // Outside the provider below, so a public page goes to the system's handler, your phone's browser.
     SessionLinkPrompt(viewModel.links, onOpenSignIn)
-    CompositionLocalProvider(LocalSessionLinks provides viewModel.links::onTap) {
+    CompositionLocalProvider(LocalSessionLinks provides viewModel.links) {
         if (terminal == null) {
             SessionScreen(state, actions, dictation, modifier, hinge = hinge, landing = landing)
         } else {

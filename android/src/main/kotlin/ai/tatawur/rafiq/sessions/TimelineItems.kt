@@ -225,7 +225,7 @@ private fun PlainNotice(
             // Any other link goes through the classifier like a link in a message.
             url != null && onLink != null && notice.kind != NoticeKind.AUTH_REQUIRED &&
                 notice.kind != NoticeKind.PREVIEW -> {
-                { onLink(url) }
+                { onLink.onTap(url) }
             }
 
             notice.kind == NoticeKind.CHAT_INCOMPLETE -> {

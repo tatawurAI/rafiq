@@ -35,6 +35,9 @@ import com.mikepenz.markdown.model.rememberMarkdownState
  * Parsing runs off the main thread. While a streaming message grows, the previous rendering stays
  * on screen until the new one is ready, so the bubble never collapses to empty between deltas and
  * the list around it does not jump.
+ *
+ * A link opens through [androidx.compose.ui.platform.LocalUriHandler] when tapped, and goes to
+ * [LocalLinkLongPress] when held, in paragraphs, headings, lists, quotes and tables.
  */
 @Composable
 fun MarkdownText(
@@ -89,6 +92,15 @@ fun MarkdownText(
         dimens = markdownDimens(codeBackgroundCornerSize = RafiqTheme.spacing.small),
         components =
             markdownComponents(
+                paragraph = LinkedMarkdownComponents.paragraph,
+                heading1 = LinkedMarkdownComponents.heading1,
+                heading2 = LinkedMarkdownComponents.heading2,
+                heading3 = LinkedMarkdownComponents.heading3,
+                heading4 = LinkedMarkdownComponents.heading4,
+                heading5 = LinkedMarkdownComponents.heading5,
+                heading6 = LinkedMarkdownComponents.heading6,
+                setextHeading1 = LinkedMarkdownComponents.setextHeading1,
+                setextHeading2 = LinkedMarkdownComponents.setextHeading2,
                 codeFence = { MarkdownCodeFence(it.content, it.node, it.typography.code, block = codeBlock) },
                 codeBlock = { MarkdownCodeBlock(it.content, it.node, it.typography.code, block = codeBlock) },
                 checkbox = { MarkdownCheckBox(it.content, it.node, it.typography.text) },

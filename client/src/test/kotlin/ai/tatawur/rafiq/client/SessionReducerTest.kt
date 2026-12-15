@@ -403,6 +403,28 @@ class SessionReducerTest {
         assertEquals(listOf("sub-a2"), state.workingSubagents.map { it.id })
     }
 
+    @Test
+    fun each_thread_keeps_the_time_of_the_last_event_that_changed_it() {
+        val payloads =
+            opening +
+                EventPayload.ThreadUpdated(thread("sub-a1", ThreadKind.SUBAGENT, parent = "main")) +
+                EventPayload.ThreadUpdated(thread("sub-a2", ThreadKind.SUBAGENT, parent = "main")) +
+                agentMessage("msg_1", "Hi") +
+                EventPayload.ThreadUpdated(
+                    thread("sub-a1", ThreadKind.SUBAGENT, parent = "main").copy(status = AgentState.DONE),
+                ) +
+                // The same thread again, unchanged, is not new activity.
+                EventPayload.ThreadUpdated(thread("sub-a2", ThreadKind.SUBAGENT, parent = "main"))
+        val events = payloads.mapIndexed { index, payload -> Event("ses_1", index + 1L, (index + 1L) * 1_000, payload) }
+        val last = events.size * 1_000L
+
+        val state = SessionReducer.fold("ses_1", events)
+
+        assertEquals(last - 1_000, state.threadActivityMs["sub-a1"], "its status change is its last activity")
+        assertEquals(last - 3_000, state.threadActivityMs["sub-a2"], "a repeat that changes nothing is not activity")
+        assertEquals(last - 2_000, state.threadActivityMs["main"], "the message on the main thread")
+    }
+
     private fun ports(vararg ports: OpenPort) = EventPayload.SessionPortsChanged(ports.toList())
 
     private fun fold(payloads: List<EventPayload>) = SessionReducer.fold("ses_1", events(payloads))

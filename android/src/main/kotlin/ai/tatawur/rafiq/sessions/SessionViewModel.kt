@@ -13,6 +13,7 @@ import ai.tatawur.rafiq.client.ThreadTab
 import ai.tatawur.rafiq.client.TimelineItem
 import ai.tatawur.rafiq.client.promptEchoes
 import ai.tatawur.rafiq.client.terminal.Scrollback
+import ai.tatawur.rafiq.client.threadTabRow
 import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
@@ -35,6 +36,8 @@ import java.util.UUID
  * Everything the session view shows.
  *
  * @property selectedThread the open tab: the one you picked while it exists, otherwise the main thread.
+ * @property tabs the thread tabs the row shows, by [threadTabRow]: active, open or recent threads.
+ * @property earlierTabs how many threads wait behind the "earlier" tab, or zero for no such tab.
  * @property timeline the selected thread's items, oldest first.
  * @property pinned the newest open approval, pinned above the composer.
  * @property sending true while a prompt is on its way. The draft stays until the bridge takes it.
@@ -54,6 +57,8 @@ data class SessionUiState(
     val screen: SessionScreenState,
     val isLoaded: Boolean = false,
     val selectedThread: ThreadTab? = null,
+    val tabs: List<ThreadTab> = emptyList(),
+    val earlierTabs: Int = 0,
     val timeline: List<TimelineItem> = emptyList(),
     val pinned: ApprovalCard? = null,
     val draft: String = "",
@@ -140,6 +145,7 @@ class SessionViewModel(
 ) : ViewModel() {
     private data class Local(
         val selectedThreadId: String? = null,
+        val showEarlierTabs: Boolean = false,
         val draft: String = "",
         val draftVersion: Int = 0,
         val sending: Boolean = false,
@@ -165,10 +171,14 @@ class SessionViewModel(
                     ?: screen.mainThread
                     ?: screen.threads.firstOrNull()
             val openIds = screen.openApprovals.mapTo(mutableSetOf()) { it.id }
+            val tabRow =
+                threadTabRow(screen.threads, screen.threadActivityMs, selected?.id, nowMs(), local.showEarlierTabs)
             SessionUiState(
                 screen = screen,
                 isLoaded = true,
                 selectedThread = selected,
+                tabs = tabRow.shown,
+                earlierTabs = tabRow.earlier,
                 timeline = selected?.let { screen.timelines[it.id] }.orEmpty(),
                 pinned = screen.openApprovals.lastOrNull(),
                 draft = local.draft,
@@ -227,6 +237,11 @@ class SessionViewModel(
 
     fun selectThread(threadId: String) {
         local.update { it.copy(selectedThreadId = threadId) }
+    }
+
+    /** You tapped the "earlier" tab: every thread shows until you leave the session. */
+    fun showEarlierTabs() {
+        local.update { it.copy(showEarlierTabs = true) }
     }
 
     fun updateDraft(text: String) {

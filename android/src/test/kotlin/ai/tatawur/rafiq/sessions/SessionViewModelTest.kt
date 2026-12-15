@@ -279,6 +279,38 @@ class SessionViewModelTest {
             assertEquals(null, viewModel.state.value.previewToOpen)
         }
 
+    @Test
+    fun an_old_finished_subagent_waits_behind_earlier_until_you_tap_it() =
+        runTest(dispatcher) {
+            val now = 60 * 60_000L
+            val done = ThreadTab("t-old", "t-main", ThreadKind.SUBAGENT, "Test writer", AgentState.DONE, 0)
+            val state =
+                screen().let {
+                    it.copy(
+                        threads = listOf(it.threads.first(), done),
+                        threadActivityMs = mapOf("t-old" to now - 30 * 60_000L),
+                    )
+                }
+            val viewModel = SessionViewModel(FakeRepository(state), "s-1", nowMs = { now })
+            backgroundScope.launch { viewModel.state.collect {} }
+
+            assertEquals(
+                listOf("t-main"),
+                viewModel.state.value.tabs
+                    .map { it.id },
+            )
+            assertEquals(1, viewModel.state.value.earlierTabs)
+
+            viewModel.showEarlierTabs()
+
+            assertEquals(
+                listOf("t-main", "t-old"),
+                viewModel.state.value.tabs
+                    .map { it.id },
+            )
+            assertEquals(0, viewModel.state.value.earlierTabs)
+        }
+
     private val picture = PreparedImage(byteArrayOf(1, 2, 3), "image/png", PixelSize(1, 1))
 
     @Test

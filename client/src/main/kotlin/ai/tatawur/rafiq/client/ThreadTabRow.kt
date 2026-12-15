@@ -1,0 +1,47 @@
+package ai.tatawur.rafiq.client
+
+import ai.tatawur.rafiq.protocol.AgentState
+import ai.tatawur.rafiq.protocol.ThreadKind
+
+/**
+ * The thread tabs the session view shows, in tab order, and how many wait behind one "earlier" tab.
+ *
+ * @property earlier how many threads are left out. Zero means there is no "earlier" tab.
+ */
+data class ThreadTabRow(
+    val shown: List<ThreadTab>,
+    val earlier: Int,
+)
+
+/** A finished thread keeps its tab for this long after its last activity, in milliseconds. */
+const val RECENT_THREAD_MS: Long = 10 * 60_000L
+
+/**
+ * Picks the tabs worth a place in the row, so a long session's finished subagents do not crowd it. A thread shows
+ * when it is the main thread, works, waits on you, is the tab you have open, or had activity in the last
+ * [RECENT_THREAD_MS]. The rest go behind one "earlier" tab, until you tap it and [showEarlier] is true.
+ *
+ * @param activityMs each thread's last activity, from [SessionScreenState.threadActivityMs]. A thread with none
+ *   counts as not recent.
+ * @param nowMs your phone's clock, in milliseconds since the Unix epoch.
+ */
+fun threadTabRow(
+    threads: List<ThreadTab>,
+    activityMs: Map<String, Long>,
+    selectedId: String?,
+    nowMs: Long,
+    showEarlier: Boolean = false,
+): ThreadTabRow {
+    if (showEarlier) return ThreadTabRow(threads, earlier = 0)
+    val shown =
+        threads.filter { thread ->
+            thread.kind == ThreadKind.MAIN ||
+                thread.isActive() ||
+                thread.id == selectedId ||
+                activityMs[thread.id]?.let { nowMs - it <= RECENT_THREAD_MS } == true
+        }
+    return ThreadTabRow(shown, earlier = threads.size - shown.size)
+}
+
+private fun ThreadTab.isActive(): Boolean =
+    status == AgentState.WORKING || status == AgentState.WAITING_ON_YOU || openApprovals > 0

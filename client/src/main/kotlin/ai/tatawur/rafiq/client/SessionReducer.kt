@@ -55,9 +55,19 @@ object SessionReducer {
         event: Event,
     ): Reduction =
         when {
-            event.sessionId != state.sessionId || event.seq <= state.lastSeq -> Reduction.Ignored(state)
-            event.seq > state.lastSeq + 1 -> Reduction.Gap(state, event.seq)
-            else -> Reduction.Applied(state.apply(event).copy(lastSeq = event.seq))
+            event.sessionId != state.sessionId || event.seq <= state.lastSeq -> {
+                Reduction.Ignored(state)
+            }
+
+            event.seq > state.lastSeq + 1 -> {
+                Reduction.Gap(state, event.seq)
+            }
+
+            else -> {
+                Reduction.Applied(
+                    state.apply(event).withActivity(state, event.timestampMs).copy(lastSeq = event.seq),
+                )
+            }
         }
 
     /** Builds a session's state from its stored events, oldest first, stopping at the first gap. */
@@ -65,6 +75,28 @@ object SessionReducer {
         sessionId: String,
         events: Iterable<Event>,
     ): SessionScreenState = events.fold(SessionScreenState(sessionId)) { state, event -> reduce(state, event).state }
+}
+
+/**
+ * Marks each thread whose tab or timeline the event changed as active at [timestampMs]. Comparing the states keeps
+ * this true for every event kind, including ones that reach a thread indirectly, such as an approval's badge.
+ */
+private fun SessionScreenState.withActivity(
+    before: SessionScreenState,
+    timestampMs: Long,
+): SessionScreenState {
+    val previous = before.threads.associateBy { it.id }
+    val touched =
+        threads
+            .filter { it != previous[it.id] || timelines[it.id] != before.timelines[it.id] }
+            .map { it.id }
+    return if (touched.isEmpty()) {
+        this
+    } else {
+        copy(
+            threadActivityMs = threadActivityMs + touched.map { it to timestampMs },
+        )
+    }
 }
 
 // Where items that belong on the main thread wait until the main thread's own event arrives. The

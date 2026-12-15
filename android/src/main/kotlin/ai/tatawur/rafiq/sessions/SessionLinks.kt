@@ -9,6 +9,8 @@ import ai.tatawur.rafiq.client.web.LinkRefusal
 import ai.tatawur.rafiq.client.web.LinkTarget
 import ai.tatawur.rafiq.client.web.holdsSignIn
 import ai.tatawur.rafiq.protocol.api.SignInRefusal
+import ai.tatawur.rafiq.ui.components.LinkLongPress
+import ai.tatawur.rafiq.ui.components.LocalLinkLongPress
 import ai.tatawur.rafiq.ui.theme.RafiqTheme
 import ai.tatawur.rafiq.ui.theme.plexMono
 import androidx.compose.foundation.layout.Arrangement
@@ -25,7 +27,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.res.stringResource
@@ -34,10 +38,10 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /**
- * Where a link tapped in a session's content goes: [LinkOpener.onTap] of the session on screen. Null outside a
- * session, where [SessionContent] then opens nothing.
+ * The links of the session on screen: a tap goes to [LinkOpener.onTap], a long-press to [LinkOpener.copyOf].
+ * Null outside a session, where [SessionContent] then opens and copies nothing.
  */
-val LocalSessionLinks = staticCompositionLocalOf<((url: String) -> Unit)?> { null }
+val LocalSessionLinks = staticCompositionLocalOf<LinkOpener?> { null }
 
 /**
  * The [UriHandler] inside a session's content. Compose's text links and the Markdown renderer open links through
@@ -53,13 +57,32 @@ class SessionUriHandler(
 
 /**
  * Wraps content that shows what a session wrote: messages, tool output, notices. A link tapped in it goes to
- * [LocalSessionLinks], and so through the classifier (ADR 0017). App chrome and the browsers stay outside.
+ * [LocalSessionLinks], and so through the classifier (ADR 0017). A link held in it is copied, as the prompt's
+ * Copy would copy it, and opens nothing. App chrome and the browsers stay outside.
  */
 @Composable
 fun SessionContent(content: @Composable () -> Unit) {
-    val onTap = LocalSessionLinks.current
-    val handler = remember(onTap) { SessionUriHandler(onTap) }
-    CompositionLocalProvider(LocalUriHandler provides handler, content = content)
+    val links = LocalSessionLinks.current
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val label = stringResource(R.string.link_copy)
+    val namedLabel = stringResource(R.string.link_copy_named)
+    val handler = remember(links) { SessionUriHandler(links?.let { it::onTap }) }
+    val onLongPress: LinkLongPress? =
+        remember(links, context, haptics, label, namedLabel) {
+            links?.let { opener ->
+                LinkLongPress(copyLabel = { namedLabel.format(it) }) { url ->
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    val copy = opener.copyOf(url)
+                    copyLink(context, label, copy.url, copy.sensitive)
+                }
+            }
+        }
+    CompositionLocalProvider(
+        LocalUriHandler provides handler,
+        LocalLinkLongPress provides onLongPress,
+        content = content,
+    )
 }
 
 /**

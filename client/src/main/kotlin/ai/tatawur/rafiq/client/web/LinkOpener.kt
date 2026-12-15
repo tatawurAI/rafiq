@@ -100,6 +100,24 @@ sealed interface LinkProblem {
     data object Failed : LinkProblem
 }
 
+/** A link to put on the clipboard. [sensitive] asks the clipboard to hide it, since it carries a sign-in. */
+data class LinkCopy(
+    val url: String,
+    val sensitive: Boolean,
+) {
+    override fun toString(): String = "LinkCopy(url=<redacted>, sensitive=$sensitive)"
+}
+
+/** The prompt a tap on [url] shows: why it is refused, or what it opens. */
+private fun promptFor(
+    url: String,
+    bridgeHost: String?,
+): LinkPrompt =
+    when (val target = classifyLink(url, bridgeHost)) {
+        is LinkTarget.Refused -> LinkPrompt.Refused(url, target.reason)
+        else -> LinkPrompt.Confirm(url, target)
+    }
+
 /** Where the screen must go once a link is opened. Each is sent once. */
 sealed interface LinkOpen {
     /** Your phone's own browser, for a public page. */
@@ -156,12 +174,14 @@ class LinkOpener(
      */
     fun onTap(url: String) {
         if (current.value is LinkPrompt.Opening) return
-        current.value =
-            when (val target = classifyLink(url, bridgeHost)) {
-                is LinkTarget.Refused -> LinkPrompt.Refused(url, target.reason)
-                else -> LinkPrompt.Confirm(url, target)
-            }
+        current.value = promptFor(url, bridgeHost)
     }
+
+    /**
+     * A long-press on [url]: what to put on the clipboard. It opens nothing, starts nothing and leaves the prompt
+     * as it is. The link is sensitive when a tap would have shown it as a sign-in, as the prompt's Copy does.
+     */
+    fun copyOf(url: String): LinkCopy = LinkCopy(url, sensitive = promptFor(url, bridgeHost).holdsSignIn)
 
     /** You confirmed the link on screen. */
     fun confirm() {

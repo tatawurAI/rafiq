@@ -18,6 +18,7 @@ import ai.tatawur.rafiq.protocol.api.ProjectsOverview
 import ai.tatawur.rafiq.protocol.api.SignInRefusal
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
 import ai.tatawur.rafiq.protocol.api.UploadedImage
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -319,6 +320,54 @@ class LinkOpenerTest {
         assertEquals(true, LinkPrompt.NotOpened(signInUrl, LinkProblem.NoCard).holdsSignIn)
         assertEquals(true, LinkPrompt.Refused(signInUrl, LinkRefusal.AMBIGUOUS_SIGN_IN).holdsSignIn)
         assertEquals(false, LinkPrompt.Refused("https://nas.local/", LinkRefusal.PRIVATE_NETWORK).holdsSignIn)
+    }
+
+    @Test
+    fun a_long_press_copies_a_link_and_opens_nothing() =
+        runTest {
+            val h = Harness(this)
+
+            for (url in listOf("https://example.com/docs", "http://localhost:5173/", signInUrl)) {
+                h.opener.copyOf(url)
+                testScheduler.runCurrent()
+            }
+
+            assertNull(h.opener.prompt.value)
+            assertEquals(emptyList(), h.opens)
+            assertEquals(emptyList(), h.ports)
+            assertEquals(emptyList(), h.repository.signIns)
+        }
+
+    @Test
+    fun a_long_press_leaves_the_prompt_on_screen_as_it_was() =
+        runTest {
+            val h = Harness(this)
+            h.opener.onTap("https://example.com/docs")
+            val shown = h.opener.prompt.value
+
+            h.opener.copyOf("http://localhost:5173/")
+
+            assertEquals(shown, h.opener.prompt.value)
+        }
+
+    @Test
+    fun a_long_press_copies_a_sign_in_as_sensitive_and_a_page_as_plain() {
+        val opener = LinkOpener(FakeLinks(), "s-1", "studio.example.com", CoroutineScope(Job()), {})
+        val ambiguous =
+            "https://login.example.com/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A8085%2Fcb&state=a&state=b"
+
+        assertEquals(LinkCopy(signInUrl, sensitive = true), opener.copyOf(signInUrl))
+        assertEquals(LinkCopy(ambiguous, sensitive = true), opener.copyOf(ambiguous))
+        assertEquals(LinkCopy("https://example.com/docs", sensitive = false), opener.copyOf("https://example.com/docs"))
+        assertEquals(LinkCopy("ftp://example.com/", sensitive = false), opener.copyOf("ftp://example.com/"))
+    }
+
+    @Test
+    fun a_copied_link_never_shows_its_url_in_logs() {
+        assertEquals(
+            "LinkCopy(url=<redacted>, sensitive=true)",
+            LinkCopy("https://login.example.com/?state=s1", sensitive = true).toString(),
+        )
     }
 
     private class FakeLinks : SessionRepository {

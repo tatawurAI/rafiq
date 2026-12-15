@@ -19,10 +19,12 @@ import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
 import ai.tatawur.rafiq.protocol.QUESTION_ANSWERS_OPTION
+import ai.tatawur.rafiq.protocol.api.FileErrorCodes
 import ai.tatawur.rafiq.protocol.api.SendRefusal
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -31,7 +33,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Everything the session view shows.
@@ -53,6 +57,7 @@ import java.util.UUID
  * @property preparingImage true while an image you just pasted or picked is being read and re-encoded.
  * @property previewToOpen a preview the screen should open once in the preview browser, after you tapped Open on a
  *   port, and then report with [SessionViewModel.previewOpened].
+ * @property closePrompt every preview slot is in use, and the screen asks whether to close one to open a port.
  */
 data class SessionUiState(
     val screen: SessionScreenState,
@@ -75,6 +80,7 @@ data class SessionUiState(
     val attachment: PreparedImage? = null,
     val preparingImage: Boolean = false,
     val previewToOpen: String? = null,
+    val closePrompt: ClosePreviewPrompt? = null,
 ) {
     /** The selected thread's running turn, for the progress line, or null when none runs. */
     val progress: EventPayload.TurnProgress?
@@ -161,6 +167,7 @@ class SessionViewModel(
         val attachment: PreparedImage? = null,
         val preparingImage: Boolean = false,
         val previewToOpen: String? = null,
+        val closePrompt: ClosePreviewPrompt? = null,
     )
 
     private val local = MutableStateFlow(Local())
@@ -201,6 +208,7 @@ class SessionViewModel(
                 attachment = local.attachment,
                 preparingImage = local.preparingImage,
                 previewToOpen = local.previewToOpen,
+                closePrompt = local.closePrompt,
             )
         }.stateIn(
             viewModelScope,
@@ -399,22 +407,113 @@ class SessionViewModel(
         local.update { it.copy(feedback = null) }
     }
 
+    // True while a claim or a close is on its way to your server. Taps meanwhile are dropped, so a double tap
+    // claims once and opens the browser once. Read and written on the main thread only.
+    private var claiming = false
+
+    // The wait for an opened preview to reach the session. A new open cancels it, so an earlier preview never
+    // opens over what you tapped since. viewModelScope cancels it when the view model is cleared.
+    private var waiting: Job? = null
+
     /**
-     * Asks your server for a preview of [port] and, once it has one, has the screen open it in the preview browser.
-     * The browser opens only when the preview's `preview_available` event is in the session, because it reads the
-     * preview's address from there. When every slot is busy nothing opens.
+     * Opens a preview of [port] in the preview browser. A port whose preview is still open opens that one, with no
+     * new claim on a slot. Otherwise, including when that preview has ended, your server is asked for one. When
+     * every slot is in use, the screen asks whether to close the preview used least recently, and nothing closes
+     * until you say yes. A tap while an earlier one is on its way to your server does nothing.
      */
     fun openPort(port: Int) {
-        viewModelScope.launch {
-            val result = repository.openPort(sessionId, port)
-            val opened = (result as? CommandResult.Ok)?.value as? PortOpen.Opened
-            if (opened == null) {
-                local.update { it.copy(feedback = result.feedback()) }
-                return@launch
-            }
-            val previewId = opened.preview.id
-            repository.session(sessionId).first { it.hasOpenPreview(previewId) }
+        if (claiming) return
+        waiting?.cancel()
+        val screen = state.value.screen
+        val previewId =
+            screen.openPorts
+                .firstOrNull { it.port == port }
+                ?.previewId
+                ?.takeIf { screen.hasOpenPreview(it) }
+        if (previewId != null) {
             local.update { it.copy(previewToOpen = previewId) }
+        } else {
+            whileClaiming { claim(port, afterClosing = false) }
+        }
+    }
+
+    /** You said yes on [SessionUiState.closePrompt]: its preview closes, then the port is asked for once more. */
+    fun closeAndOpen() {
+        val prompt = local.value.closePrompt
+        if (prompt == null || claiming) return
+        local.update { it.copy(closePrompt = null) }
+        waiting?.cancel()
+        whileClaiming {
+            val closed = repository.closePreview(prompt.preview.id)
+            // Unknown to your server means it ended already, so its slot is free all the same.
+            if (closed is CommandResult.Ok || closed == CommandResult.NotFound) {
+                claim(prompt.port, afterClosing = true)
+            } else {
+                local.update { it.copy(feedback = closed.feedback()) }
+            }
+        }
+    }
+
+    /** You said no on [SessionUiState.closePrompt]. Nothing closes and nothing opens. */
+    fun keepPreviews() {
+        local.update { it.copy(closePrompt = null) }
+    }
+
+    /** Runs [work], a claim or a close then a claim, with further taps dropped until it is done. */
+    private fun whileClaiming(work: suspend () -> Unit) {
+        claiming = true
+        viewModelScope.launch {
+            try {
+                work()
+            } finally {
+                claiming = false
+            }
+        }
+    }
+
+    /**
+     * Asks your server for a preview of [port]. Busy slots prompt to close one, but only the first time: after a
+     * close you agreed to, busy again just says so, so the screen never asks twice in a row.
+     */
+    private suspend fun claim(
+        port: Int,
+        afterClosing: Boolean,
+    ) {
+        val result = repository.openPort(sessionId, port)
+        when (val answer = (result as? CommandResult.Ok)?.value) {
+            is PortOpen.Opened -> {
+                waiting = viewModelScope.launch { showWhenReady(answer.preview.id) }
+            }
+
+            is PortOpen.SlotsBusy -> {
+                val oldest = leastRecentlyUsed(answer.previews)
+                local.update {
+                    if (afterClosing || oldest == null) {
+                        it.copy(feedback = SlotsBusyFeedback)
+                    } else {
+                        it.copy(closePrompt = ClosePreviewPrompt(port, oldest))
+                    }
+                }
+            }
+
+            null -> {
+                local.update { it.copy(feedback = result.portFeedback()) }
+            }
+        }
+    }
+
+    /**
+     * Has the screen open [previewId] once its card is in the session, since the preview browser reads the
+     * preview's address from there. The wait is bounded: a preview whose event never comes says so instead of
+     * opening by surprise later.
+     */
+    private suspend fun showWhenReady(previewId: String) {
+        val ready =
+            withTimeoutOrNull(PREVIEW_WAIT) {
+                repository.session(sessionId).first { it.hasOpenPreview(previewId) }
+            }
+        local.update {
+            if (ready == null) it.copy(feedback = PreviewNotOpenedFeedback) else it.copy(previewToOpen = previewId)
         }
     }
 
@@ -495,6 +594,18 @@ class SessionViewModel(
     }
 
     private companion object {
+        /**
+         * Why a port did not open. Only NotFound means the port went away. A gone session, which the bridge answers
+         * with a 404 of its own, reads as the session it is. Anything else, an old bridge's bare 404 included,
+         * keeps the usual feedback.
+         */
+        fun CommandResult<*>.portFeedback(): Feedback? =
+            when {
+                this == CommandResult.NotFound -> PortGoneFeedback
+                this is CommandResult.Failed && code == FileErrorCodes.SESSION_NOT_FOUND -> Feedback.NotFound
+                else -> feedback()
+            }
+
         /** Whether the preview's card is in the session and can still be opened. */
         fun SessionScreenState.hasOpenPreview(previewId: String): Boolean =
             timelines.values.any { items ->
@@ -512,6 +623,10 @@ class SessionViewModel(
         // A prompt your server took but said nothing more about for this long is likely lost at a reconnect.
         // Typing it at once takes about a second, and "not confirmed" comes after about five.
         const val SENT_TOO_LONG_MS = 10_000L
+
+        // How long an opened port's preview may take to reach the session. Its event follows the answer at
+        // once over a live socket, so this only runs out when the socket is down.
+        val PREVIEW_WAIT = 15.seconds
 
         // Keeps the session's socket open across a configuration change such as unfolding.
         const val STOP_TIMEOUT_MS = 5_000L

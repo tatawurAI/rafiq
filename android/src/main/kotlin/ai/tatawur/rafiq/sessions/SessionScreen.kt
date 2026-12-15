@@ -166,6 +166,13 @@ fun SessionRoute(
             viewModel.previewOpened()
         }
     }
+    state.closePrompt?.let {
+        ClosePreviewDialog(
+            it,
+            onClose = viewModel::closeAndOpen,
+            onKeep = viewModel::keepPreviews,
+        )
+    }
     val hinge = LocalHinge.current
     val landing = Landing(landAtLatest, onLandedAtLatest)
     if (terminal == null) {
@@ -298,6 +305,7 @@ fun SessionScreen(
                     scroll,
                     pinnedAnsweredBelow = answeredBelow,
                     showTabs = false,
+                    showPorts = false,
                 ) {}
             }
         },

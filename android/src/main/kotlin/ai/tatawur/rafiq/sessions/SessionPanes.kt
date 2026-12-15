@@ -83,8 +83,9 @@ import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
 
 /**
- * Below the hinge: the thread tabs, the pinned approval at full size, scrolling if it runs long,
- * or the quick replies when nothing waits, then the composer on the bottom edge. The tabs sit
+ * Below the hinge: the thread tabs, the pinned approval at full size and the session's open ports,
+ * scrolling if they run long, or the quick replies when nothing waits, then the composer on the
+ * bottom edge. The tabs sit
  * here rather than above the hinge so that every control is in the half you touch. On a short
  * pane the approval keeps room for its request and first row of buttons, and the tabs step
  * aside (see [bottomPaneRows]).
@@ -137,22 +138,36 @@ internal fun SessionBottomPane(
             ) {
                 FeedbackBar(state.feedback, actions.onDismissFeedback)
                 if (!imeVisible) {
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                        val pinned = state.pinned
-                        if (pinned != null) {
-                            PinnedApprovalFull(
-                                approval = pinned,
-                                answering = pinned.id in state.answering,
-                                onAnswer = { optionId -> actions.onApprove(pinned.id, optionId) },
-                                onAnswerQuestions = { answers -> actions.onAnswerQuestions(pinned.id, answers) },
-                                onJump = pinned.threadId?.let { { actions.onJump(pinned) } },
-                            )
-                        }
-                    }
+                    PaneControls(state, actions, Modifier.weight(1f))
                 }
                 SessionComposer(state, actions, dictation, showQuickReplies = rows.quickReplies)
             }
         }
+    }
+}
+
+/** The pinned approval at full size, then the session's open ports, scrolling if they run long. */
+@Composable
+private fun PaneControls(
+    state: SessionUiState,
+    actions: SessionActions,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(RafiqTheme.spacing.small),
+    ) {
+        val pinned = state.pinned
+        if (pinned != null) {
+            PinnedApprovalFull(
+                approval = pinned,
+                answering = pinned.id in state.answering,
+                onAnswer = { optionId -> actions.onApprove(pinned.id, optionId) },
+                onAnswerQuestions = { answers -> actions.onAnswerQuestions(pinned.id, answers) },
+                onJump = pinned.threadId?.let { { actions.onJump(pinned) } },
+            )
+        }
+        OpenPortsList(state.screen.openPorts, actions.onOpenPort)
     }
 }
 
@@ -169,29 +184,16 @@ private fun approvalMinHeight(): Dp {
 // Material's tab row keeps a 48dp minimum touch height.
 private val TAB_ROW_HEIGHT = 48.dp
 
-/** The row of thread tabs for this session, with its "earlier" tab when some are left out. */
-@Composable
-private fun SessionThreadTabs(
-    state: SessionUiState,
-    actions: SessionActions,
-) {
-    ThreadTabs(
-        threads = state.tabs,
-        selectedId = state.selectedThread?.id,
-        onSelect = actions.onSelectThread,
-        earlier = state.earlierTabs,
-        onShowEarlier = actions.onShowEarlierTabs,
-    )
-}
-
 /** A session with more than one thread shows the tab row, even when all but one wait behind "earlier". */
 private val SessionUiState.wantsTabs: Boolean
     get() = screen.threads.size > 1
 
 /**
- * The header, tabs, connection banner and timeline, taking whatever height is left.
+ * The header, tabs, connection banner, open ports and timeline, taking whatever height is left.
  *
  * @param showTabs false when the thread tabs show elsewhere, as below the hinge in Flex Mode.
+ * @param showPorts false when the open ports show elsewhere, as below the hinge in Flex Mode. The cover
+ *   screen never shows them: it has no room, and a preview is no use at that size.
  */
 @Composable
 internal fun ColumnScope.TimelinePane(
@@ -201,6 +203,7 @@ internal fun ColumnScope.TimelinePane(
     scroll: TimelineScroll,
     pinnedAnsweredBelow: Boolean,
     showTabs: Boolean = true,
+    showPorts: Boolean = true,
     onPinnedCardOnScreen: (Boolean) -> Unit,
 ) {
     SessionHeader(state, actions)
@@ -213,6 +216,14 @@ internal fun ColumnScope.TimelinePane(
     ConnectionBanner(state.connection, onPairAgain = actions.onPairAgain)
     val openHooks = actions.onOpenHooks
     if (state.offerHooks && openHooks != null) HooksOffer(onReview = openHooks, onDismiss = actions.onDismissHooksOffer)
+    if (showPorts && !compact) {
+        val spacing = RafiqTheme.spacing
+        OpenPortsList(
+            state.screen.openPorts,
+            actions.onOpenPort,
+            Modifier.padding(horizontal = spacing.medium, vertical = spacing.xSmall),
+        )
+    }
     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
         val threadId = state.selectedThread?.id
         if (!state.isLoaded) {

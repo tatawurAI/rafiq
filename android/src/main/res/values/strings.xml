@@ -96,6 +96,16 @@
   <!-- A port the session listens on (ADR 0017). The label already names the port, as "node on port 5173". -->
   <string name="port_card_title">%1$s is open</string>
   <string name="port_card_open">Open</string>
+  <string name="ports_title">Open ports</string>
+  <string name="port_open_again">Open again</string>
+  <string name="port_gone">That port is no longer open for this session.</string>
+  <string name="port_preview_not_opened">The preview did not open. Try again.</string>
+  <string name="port_slots_busy">Every preview slot is in use, so nothing opened.</string>
+  <!-- Asked before closing a preview to free its slot. %1$s is the preview's label, as "node on port 3000". -->
+  <string name="port_close_title">Close a preview?</string>
+  <string name="port_close_body">Every preview slot is in use. %1$s was used least recently. Close it to open port %2$d?</string>
+  <string name="port_close_confirm">Close and open</string>
+  <string name="port_close_keep">Keep it</string>
   <string name="web_close">Close</string>
   <string name="web_secure">Secure connection</string>
   <string name="web_loading">Loading</string>

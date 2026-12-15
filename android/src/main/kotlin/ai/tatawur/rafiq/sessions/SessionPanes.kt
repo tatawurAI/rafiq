@@ -184,21 +184,6 @@ private fun approvalMinHeight(): Dp {
 // Material's tab row keeps a 48dp minimum touch height.
 private val TAB_ROW_HEIGHT = 48.dp
 
-/** The row of thread tabs for this session, with its "earlier" tab when some are left out. */
-@Composable
-private fun SessionThreadTabs(
-    state: SessionUiState,
-    actions: SessionActions,
-) {
-    ThreadTabs(
-        threads = state.tabs,
-        selectedId = state.selectedThread?.id,
-        onSelect = actions.onSelectThread,
-        earlier = state.earlierTabs,
-        onShowEarlier = actions.onShowEarlierTabs,
-    )
-}
-
 /** A session with more than one thread shows the tab row, even when all but one wait behind "earlier". */
 private val SessionUiState.wantsTabs: Boolean
     get() = screen.threads.size > 1

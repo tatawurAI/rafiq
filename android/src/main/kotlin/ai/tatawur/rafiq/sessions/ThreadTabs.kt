@@ -122,6 +122,21 @@ private fun EarlierTab(
     }
 }
 
+/** The row of thread tabs for this session, with its "earlier" tab when some are left out. */
+@Composable
+internal fun SessionThreadTabs(
+    state: SessionUiState,
+    actions: SessionActions,
+) {
+    ThreadTabs(
+        threads = state.tabs,
+        selectedId = state.selectedThread?.id,
+        onSelect = actions.onSelectThread,
+        earlier = state.earlierTabs,
+        onShowEarlier = actions.onShowEarlierTabs,
+    )
+}
+
 /** A tab's status dot, title and waiting count. */
 @Composable
 private fun ThreadTabLabel(

@@ -528,16 +528,50 @@ internal class TmuxChatSession(
         val earlier = if (waiting == null) recentPrompt(pane.paneId, prompt) else null
         val phone = waiting ?: earlier
         pane.startTurn(atMs)
-        val shown = prompt.isNotBlank() && !prompt.startsWith(TASK_NOTICE)
-        if (shown && phone?.logged?.compareAndSet(false, true) != false) {
+        val yours = sortPrompt(pane, prompt, promptId, fromPhone = phone != null)
+        if (yours != null && phone?.logged?.compareAndSet(false, true) != false) {
             val fallback = phone?.let { "user:${it.clientId}" } ?: ("user:" + UUID.randomUUID())
             // A phone prompt with images shows them as you sent them, not as the paths or marks the agent reports.
             val content = phone?.takeIf { it.images.isNotEmpty() }?.let { userContent(it.text, it.images) }
-            pane.userMessage(prompt, pane.promptMessageId(promptId) ?: fallback, content)
+            pane.userMessage(yours, pane.promptMessageId(promptId) ?: fallback, content)
         }
         landed(waiting, earlier)
         approvals.withdrawForPane(pane.paneId)
         pane.state(AgentState.WORKING, WORKING_DETAIL)
+    }
+
+    /**
+     * What of [prompt] shows as yours. Messages from other agents in it show as notes from them, and Claude Code's
+     * own notices not at all. A prompt from your phone is yours whatever it holds.
+     */
+    private suspend fun sortPrompt(
+        pane: PaneConversation,
+        prompt: String,
+        promptId: String?,
+        fromPhone: Boolean,
+    ): String? {
+        val sorted =
+            if (fromPhone &&
+                prompt.isNotBlank()
+            ) {
+                AgentPrompts.Prompt.Yours(prompt)
+            } else {
+                AgentPrompts.read(prompt)
+            }
+        return when (sorted) {
+            is AgentPrompts.Prompt.Yours -> {
+                sorted.text
+            }
+
+            is AgentPrompts.Prompt.FromAgents -> {
+                pane.agentNotes(sorted.notes, promptId)
+                sorted.rest
+            }
+
+            AgentPrompts.Prompt.Hidden -> {
+                null
+            }
+        }
     }
 
     /** A phone prompt reached the agent: the one waiting now is confirmed, one already given up on is delivered. */
@@ -1250,7 +1284,6 @@ internal class TmuxChatSession(
         private val SUBAGENT_EVENTS = setOf(ClaudeHook.SUBAGENT_START, ClaudeHook.SUBAGENT_STOP)
         private const val APPROVAL_DETAIL = "Waiting for your approval"
         private const val DESK_QUESTION = "A question is waiting in Terminal"
-        private const val TASK_NOTICE = "<task-notification>"
         private val NEW_RECORD_SOURCES = setOf("startup", "clear")
         private val PASTED = Regex("^<pasted_content[^>]*>(.*)</pasted_content[^>]*>$", RegexOption.DOT_MATCHES_ALL)
         private val logger = LoggerFactory.getLogger(TmuxChatSession::class.java)

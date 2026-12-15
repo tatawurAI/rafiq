@@ -2,6 +2,7 @@ package ai.tatawur.rafiq.sessions
 
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -50,4 +51,31 @@ class TimelineScrollTest {
 
         assertFalse(scroll.takeEndRequest())
     }
+
+    // An ask during a settle must neither cancel it nor be lost. One it did not take starts the next settle after.
+    @Test
+    fun an_ask_during_a_settle_waits_for_it_and_then_gets_its_own() =
+        runTest(UnconfinedTestDispatcher()) {
+            val scroll = TimelineScroll()
+            val settles = mutableListOf<String>()
+            val firstDone = CompletableDeferred<Unit>()
+            var started = 0
+            backgroundScope.launch {
+                scroll.followEndRequests {
+                    val name = "settle ${++started}"
+                    settles += "$name started"
+                    if (name == "settle 1") firstDone.await()
+                    settles += "$name ended"
+                }
+            }
+
+            scroll.returned()
+            Snapshot.sendApplyNotifications()
+            scroll.contentChanged("msg-2")
+            Snapshot.sendApplyNotifications()
+            firstDone.complete(Unit)
+            Snapshot.sendApplyNotifications()
+
+            assertEquals(listOf("settle 1 started", "settle 1 ended", "settle 2 started", "settle 2 ended"), settles)
+        }
 }

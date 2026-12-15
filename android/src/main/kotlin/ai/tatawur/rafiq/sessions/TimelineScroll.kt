@@ -30,8 +30,8 @@ internal class TimelineScroll(
         private set
 
     /**
-     * Counts the scrolls to the end asked for, and is 0 until the first. The timeline keys its scroll on it, so each
-     * new ask starts a scroll and a fresh settle. A flag would lose an ask made in the same frame that the last
+     * Counts the scrolls to the end asked for, and is 0 until the first. The timeline watches it, so each new ask
+     * starts a settle or extends the one running. A flag would lose an ask made in the same frame that the last
      * scroll finished in: the frame would read it as still set, and nothing would scroll again.
      */
     var endRequest by mutableIntStateOf(0)

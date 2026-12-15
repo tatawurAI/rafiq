@@ -1,8 +1,8 @@
 # Phone acceptance checklist
 
-A maintainer runs this on a real phone once, for everything merged since the last phone test: push and approvals from notifications, pairing, the project picker, Chat for tmux sessions, files and changes, sign-in and live previews. No automated test reaches a phone's notification shade, lock screen, camera, WebView or biometric prompt, so this is the only check of them.
+A maintainer runs this on a real phone once, for everything merged since the last phone test: push and approvals from notifications, pairing, the project picker, Chat for tmux sessions, files and changes, sign-in, links in a session and live previews. No automated test reaches a phone's notification shade, lock screen, camera, WebView or biometric prompt, so this is the only check of them.
 
-It is the acceptance run for Milestones 3, 5 and 7 Wave 2, and it points at the Milestone 4 run for the fold. Run it on a debug build first. Use the release build for the final pass.
+It is the acceptance run for Milestones 3, 5, 7 Wave 2 and 8, and it points at the Milestone 4 run for the fold. Run it on a debug build first. Use the release build for the final pass.
 
 ## How to use it
 
@@ -45,8 +45,8 @@ mkdir -p /srv/notes-plain && echo hello > /srv/notes-plain/a.txt        # a fold
 
 | ID | Do | You should see | Result |
 |---|---|---|---|
-| SET-1 | Install the bridge ([install.md](../install.md)). On your server run `rafiq-bridge setup`. Answer `y` to each question, including the permission mode, and the preview slots (`RAFIQ_PREVIEW_SLOTS=8443:18443,10000:18444`). | Setup prints the `tailscale serve --bg 8740` line and one `tailscale serve --bg --https=<port> http://127.0.0.1:<local>` line per slot, then a pairing code and QR code. | [ ] pass [ ] fail |
-| SET-2 | Run the two slot lines from SET-1 yourself, for example `tailscale serve --bg --https=8443 http://127.0.0.1:18443`. Then `tailscale serve status`. | Both slot ports are listed, over HTTPS, for `box.example.ts.net`. | [ ] pass [ ] fail |
+| SET-1 | Install the bridge ([install.md](../install.md)). On your server run `rafiq-bridge setup`. Answer `y` to each question, including the permission mode, and the preview slots (`RAFIQ_PREVIEW_SLOTS=8443:18443,10000:18444,8444:18445,8445:18446`). Setup proposes four slots when their four local ports are free, and fewer when another program holds one. | Setup prints the `tailscale serve --bg 8740` line and one `tailscale serve --bg --https=<port> http://127.0.0.1:<local>` line per slot, then a pairing code and QR code. | [ ] pass [ ] fail |
+| SET-2 | Run the slot lines from SET-1 yourself, for example `tailscale serve --bg --https=8443 http://127.0.0.1:18443`. Then `tailscale serve status`. | Every slot port is listed, over HTTPS, for `box.example.ts.net`. Write the number of slots in the sign-off: PV-11 and PV-36 fill every one. | [ ] pass [ ] fail |
 | SET-3 | Add `RAFIQ_PROJECT_ROOTS=/srv` to `bridge.conf` and restart the bridge. | The bridge starts. Its log names no setting as wrong. | [ ] pass [ ] fail |
 | SET-4 | Build the test project from the commands above. | `git status` in `/srv/weather-app` shows a staged `README.md`, an unstaged `app.js`, and untracked `notes.txt`, `.env`, `logo.bin` and `bundle.min.js`. | [ ] pass [ ] fail |
 | SET-5 | In `/srv/weather-app` run `npx vite` (or any dev server that serves a page and hot reloads). Leave it off for now if you want to start it from the agent in section 7. | The dev server listens on a port of your choice, on loopback or all addresses. | [ ] pass [ ] fail |
@@ -179,6 +179,20 @@ Set `RAFIQ_TERMINAL=1` and `RAFIQ_TMUX_SESSIONS=dev`, restart the bridge, and st
 | TW-34 | In a tmux session with hooks, ask Claude Code to run an Explore subagent in the background, then wait for its turn to end. | A tab for the subagent appears with its steps. Main shows a line that it started and "1 subagent working". The session list shows the session as working, not "Needs you", until the subagent ends. Then the tab reads done and Main shows that it finished. | [ ] pass [ ] fail |
 | TW-35 | While a background subagent works, quit Claude Code at your desk. | The subagent's tab reads done within a few seconds, and the session does not stay working. | [ ] pass [ ] fail |
 
+### Added in Milestone 8
+
+Issues 126, 127 and 130.
+
+| ID | Do | You should see | Result |
+|---|---|---|---|
+| TW-36 | Leave the `dev` session for a while, with the agent busy on a long task. Open it again once a lot has happened. | Chat lands on the newest item, and you can scroll to the end. It does not stop part of the way down. | [ ] pass [ ] fail |
+| TW-37 | In the same session, scroll up a few screens while the agent works. Tap "Jump to latest". | The timeline goes to the newest item and keeps following new ones. | [ ] pass [ ] fail |
+| TW-38 | Run two background subagents (as in TW-34) and let both finish. Within 10 minutes of the last one, look at the tabs. | Main and both subagents have tabs. There is no "earlier" tab. | [ ] pass [ ] fail |
+| TW-39 | Wait 11 minutes after the subagents finished. Then send any message on Main, so the session has new activity. | The finished subagents leave the row. One tab "2 earlier" stands for them. Main and any working subagent keep their tabs. The time is your server's, so the row changes only when the session has new activity, not while it sits idle. | [ ] pass [ ] fail |
+| TW-40 | Tap "2 earlier". Then open one of the old subagents, and leave the session and come back. | Tapping shows every tab. The open one keeps its tab while it is open. After you come back, the old ones are behind "earlier" again. | [ ] pass [ ] fail |
+| TW-41 | In a tmux session, have Claude Code work with another agent that messages it, for example a teammate or another session that sends it a message. | The message shows as a quiet note that starts "From <name>", with its text and no tags. It is not shown as your own bubble. Idle notices from a teammate do not show at all. | [ ] pass [ ] fail |
+| TW-42 | At your desk, type a message to Claude Code that quotes a tag after other words, for example: please explain `<agent-message from="x">`. | On your phone it shows as your own bubble, whole. A message you send from your phone is always yours, whatever it holds. | [ ] pass [ ] fail |
+
 ## 4. Milestone 4: the fold
 
 Covers the fold, the cover screen, Flex Mode, the widget and unfold continuity. Issues 18, 19, 20. The rows are in the [fold checklist](fold-checklist.md). Run all of it. It is the Milestone 4 section of this run, and does not repeat here.
@@ -232,7 +246,7 @@ Open a session in `/srv/weather-app`. Use the project from SET-4.
 
 ## 6. Sign-in: device code and the relay
 
-Covers the sign-in card, the in-app sign-in browser, the device-code flow and the localhost redirect relay. Issues 23 and 24. The code is in [architecture.md](../architecture.md#auth-relay) and [ADR 0015](../adr/0015-sign-in-relay-and-live-previews.md).
+Covers the sign-in card, the in-app sign-in browser, the device-code flow, the localhost redirect relay, sign-ins started from a link you tap, and links in Terminal and Chat. Issues 23, 24, 92 and 93. The code is in [architecture.md](../architecture.md#auth-relay), [ADR 0015](../adr/0015-sign-in-relay-and-live-previews.md) and [ADR 0017](../adr/0017-open-what-a-session-shows.md).
 
 Questions first, because they decide how many rows you can run.
 
@@ -240,7 +254,7 @@ Questions first, because they decide how many rows you can run.
 |---|---|---|---|
 | SI-1 | Question: which agent CLIs print their sign-in URL while the command runs, and which print it only when the command ends? Run each CLI from SET-6 as a command in a session, for example "run `gh auth login`". | Note each CLI, and whether a card showed while the command waited. The bridge shows no card for an agent that reports output only at the end. | [ ] pass [ ] fail |
 | SI-2 | Question: does a sign-in started by Claude Code through `claude-agent-acp` show the card? Ask a session to run a sign-in command. | [architecture.md](../architecture.md#auth-relay) says `claude-agent-acp` reports output only when the command ends, so no card shows. Note what you see. | [ ] pass [ ] fail |
-| SI-3 | Question: in a tmux session (the `dev` session), does a device-code command show a card while it waits? | The bridge reads the pane while a shell step runs. Note whether a card shows, and how soon. The redirect relay is not offered in tmux. | [ ] pass [ ] fail |
+| SI-3 | Question: in a tmux session (the `dev` session), does a device-code command show a card while it waits? | The bridge reads the pane while a shell step runs. Note whether a card shows, and how soon. A redirect sign-in in tmux starts from a link you tap instead (SI-36). | [ ] pass [ ] fail |
 
 ### Device code
 
@@ -260,7 +274,7 @@ Questions first, because they decide how many rows you can run.
 
 | ID | Do | You should see | Result |
 |---|---|---|---|
-| SI-13 | Needs an ACP agent that reports command output while the command runs. If SI-1 and SI-2 found none, mark SI-13 to SI-22 not runnable and say so in the sign-off. Ask that agent to run the redirect CLI from SET-6 in an ACP session. | A card "Sign in to <host>" with "Open sign-in page", while the command waits. | [ ] pass [ ] fail |
+| SI-13 | Needs an ACP agent that reports command output while the command runs. If SI-1 and SI-2 found none, start the sign-in from a tapped link instead (SI-36 and SI-37), then run SI-14 to SI-22 from there, and say so in the sign-off. Ask that agent to run the redirect CLI from SET-6 in an ACP session. | A card "Sign in to <host>" with "Open sign-in page", while the command waits. | [ ] pass [ ] fail |
 | SI-14 | Open it and sign in. | You land on the provider's page and sign in. The page redirects to `localhost`, and the app does not load it. The screen says "Handing the sign-in to your server". | [ ] pass [ ] fail |
 | SI-15 | Wait for the answer. | "Sent to your server. The tool there answered with status <n>. The agent says next whether you are signed in." The screen closes after a moment. | [ ] pass [ ] fail |
 | SI-16 | Look at the session. | The command finished and the card has resolved. The CLI on your server says it is signed in. | [ ] pass [ ] fail |
@@ -287,9 +301,47 @@ Questions first, because they decide how many rows you can run.
 | SI-32 | Start a device-code sign-in, open the browser, then end the turn so the card is cancelled. | The browser shows "This sign-in is over. It finished, expired, or a newer one took its place." (see SI-12). It does not say "Signed in". | [ ] pass [ ] fail |
 | SI-33 | Open a sign-in page, move to another screen of Rafiq (for example open Files from the session), then come back with Back. | The sign-in starts over at its first page, not where you left it. The provider login you gave before leaving is gone. Rafiq did not keep the page alive in the background. | [ ] pass [ ] fail |
 
+### Sign-in from a tapped link
+
+Run these in a plain shell in a tmux session, with no agent running in it. Open the session's Terminal on your phone. The bridge reads no pane text for these: the link you tap is what starts them.
+
+| ID | Do | You should see | Result |
+|---|---|---|---|
+| SI-34 | In the plain shell, run `gh auth login --web` and pick GitHub.com. Tap the `https://github.com/login/device` link it prints. | "Open this link?" with the address and "It opens in your phone's browser.", and Open, "Copy link" and Cancel. No sign-in card shows: no agent step ran (#119 tracks the card). | [ ] pass [ ] fail |
+| SI-35 | Tap Open. Enter the code that `gh` printed in Terminal, and finish on the page. | Your phone's own browser opens the page, not Rafiq's sign-in browser. `gh` in Terminal says you are logged in. (#119 tracks the card.) | [ ] pass [ ] fail |
+| SI-36 | Question: in the plain shell, run `gcloud auth login`. Does the link it prints carry `redirect_uri=http://localhost:<port>`? If not, try `gcloud auth login --launch-browser`. Tap the link that does. | "Sign in at accounts.google.com?" and "Your server starts the sign-in for this session, then the sign-in browser opens. When it returns to localhost, your server passes it on to the tool that asked." Note which command printed the localhost link. | [ ] pass [ ] fail |
+| SI-37 | Tap Open. | "Starting the sign-in on your server. To open another link, cancel this first." Then a card "Sign in to accounts.google.com" shows in the session and the sign-in browser opens on Google's page. | [ ] pass [ ] fail |
+| SI-38 | Sign in on the page. | "Handing the sign-in to your server", then "Sent to your server. The tool there answered with status <n>. The agent says next whether you are signed in." `gcloud` in Terminal says you are signed in. | [ ] pass [ ] fail |
+| SI-39 | Start a static server in a second tmux session, for example `python3 -m http.server 5180`. In the first shell, print a sign-in link that returns to that port: `echo 'https://accounts.example.com/auth?redirect_uri=http://localhost:5180/&state=abc'`. Tap it, then Open. | "Sign-in not started" and "The sign-in returns to a port that is not this session's." No card and no browser. | [ ] pass [ ] fail |
+| SI-40 | Do the same with a port nothing listens on, for example `redirect_uri=http://localhost:5199/`. | "Sign-in not started" and "Nothing in this session waits on the sign-in's return port yet. Start the sign-in in the session first." | [ ] pass [ ] fail |
+| SI-41 | Set `RAFIQ_AUTH_RELAY=0`, restart the bridge, and repeat SI-36 and SI-37. Put the setting back afterwards. | "Sign-in not started" and "The sign-in relay is off on your server." | [ ] pass [ ] fail |
+| SI-42 | Start SI-37 again, and tap Cancel while it says "Starting the sign-in on your server". Wait a minute. | Nothing opens later on its own. | [ ] pass [ ] fail |
+
+### Links in Terminal and Chat
+
+Every link you tap in a session asks first. Nothing opens until you tap Open. A link the app will not open says why and never repeats the address. Every prompt offers "Copy link".
+
+| ID | Do | You should see | Result |
+|---|---|---|---|
+| LK-1 | Ask the agent to reply with a link to `https://example.com/docs`. Tap it in Chat. | "Open this link?" with the address and "It opens in your phone's browser." Open, "Copy link" and Cancel. | [ ] pass [ ] fail |
+| LK-2 | Tap Open. | Your phone's own browser opens the page. Rafiq's in-app browsers do not. | [ ] pass [ ] fail |
+| LK-3 | In Terminal, run `echo https://example.com/docs` and tap the link. | The same prompt as LK-1. | [ ] pass [ ] fail |
+| LK-4 | Tap the link again, then "Copy link". Paste into a note in another app. | The whole address pastes. Nothing opened. | [ ] pass [ ] fail |
+| LK-5 | Tap the link again, then Cancel. | The prompt goes. Nothing opens. | [ ] pass [ ] fail |
+| LK-6 | In Terminal, run `echo http://192.168.0.5/admin` and tap it. | "Link not opened" and "This link points at a host on your network or tailnet, which a session may not open on your phone." The address is not shown. "Copy link" and Close. | [ ] pass [ ] fail |
+| LK-7 | Run `echo https://printer.example.ts.net/` and tap it. | The same as LK-6: a tailnet host is not opened. | [ ] pass [ ] fail |
+| LK-8 | Print a link with another scheme as a terminal hyperlink: `printf '\e]8;;ssh://box.example.ts.net\e\\ssh link\e]8;;\e\\\n'`. Tap "ssh link". | "Link not opened" and "Only web links open from a session." | [ ] pass [ ] fail |
+| LK-9 | Run `echo http://example.com/` and tap it. | "Link not opened" and "This link is not https." | [ ] pass [ ] fail |
+| LK-10 | Run `echo https://box.example.ts.net/`, with your server's own name, and tap it. | "Link not opened" and "This link points at your server itself." | [ ] pass [ ] fail |
+| LK-11 | Hold a link in a Chat message until your phone buzzes. | The link is copied. Nothing opens and no prompt shows. On Android 12 the app says "Link copied". Android 13 and later show their own copy confirmation. | [ ] pass [ ] fail |
+| LK-12 | Do the same for a link in a table in a Chat reply, and for a URL in a tool step's output. | The same as LK-11 for each. A tap on the same links still shows the prompt. | [ ] pass [ ] fail |
+| LK-13 | In Terminal, hold a link. | Text selection starts. The link does not open and is not copied. In Terminal, copy a link with "Copy link" in its prompt (issue 125). | [ ] pass [ ] fail |
+
 ## 7. Live previews
 
-Covers the preview card, the in-app preview browser and the proxy. Issue 25. The code is in [architecture.md](../architecture.md#previews) and [ADR 0015](../adr/0015-sign-in-relay-and-live-previews.md). Slots come from SET-1 and SET-2.
+Covers the open ports list, the preview card, the in-app preview browser and the proxy. Issues 25, 90 and 91. The code is in [architecture.md](../architecture.md#previews), [ADR 0015](../adr/0015-sign-in-relay-and-live-previews.md) and [ADR 0017](../adr/0017-open-what-a-session-shows.md). Slots come from SET-1 and SET-2.
+
+A preview no longer opens by itself. A port the session listens on takes no slot until you tap Open.
 
 Run the four risk rows first. The whole section depends on them, and they are the likeliest to fail on your tailnet. If PV-1 or PV-2 fails, stop and report it: no preview can work.
 
@@ -297,9 +349,9 @@ Run the four risk rows first. The whole section depends on them, and they are th
 
 | ID | Do | You should see | Result |
 |---|---|---|---|
-| PV-1 | Question: does `tailscale serve --https=<non-443>` work on your tailnet? From a second device on your tailnet, open `https://box.example.ts.net:8443/` while a dev server runs and a preview is up (see PV-5), or without one. | Any HTTP answer, even a 403 or a 502, shows the slot is published. A connection error or a certificate error means serve did not publish the port. Note your Tailscale version and what you saw. | [ ] pass [ ] fail |
-| PV-2 | Question: does serve pass the original `Host` header, as `box.example.ts.net:8443`? Open a preview (PV-5). In the bridge log, look for the `Preview:` audit lines with outcomes `opened` and `entered`. | A preview that opens means the proxy saw `Host` equal to `<host>:<public port>`. If serve sends another `Host`, every preview gets 421: the page does not load, and the bridge logs `Preview request refused: ... status=421`. Note which. | [ ] pass [ ] fail |
-| PV-3 | Question: do WebSocket upgrades (hot reload) pass through serve? Open a preview of a vite page (PV-5), edit a file on your server. | The page updates without a reload (PV-9). If the page does not update, check the browser's console for a failed WebSocket. Note what you see. | [ ] pass [ ] fail |
+| PV-1 | Question: does `tailscale serve --https=<non-443>` work on your tailnet? From a second device on your tailnet, open `https://box.example.ts.net:8443/` while a dev server runs and a preview is open (see PV-6), or without one. | Any HTTP answer, even a 403 or a 502, shows the slot is published. A connection error or a certificate error means serve did not publish the port. Note your Tailscale version and what you saw. | [ ] pass [ ] fail |
+| PV-2 | Question: does serve pass the original `Host` header, as `box.example.ts.net:8443`? Open a preview (PV-5 and PV-6). In the bridge log, look for the `Preview:` audit lines with outcomes `opened` and `entered`. | A preview that opens means the proxy saw `Host` equal to `<host>:<public port>`. If serve sends another `Host`, every preview gets 421: the page does not load, and the bridge logs `Preview request refused: ... status=421`. Note which. | [ ] pass [ ] fail |
+| PV-3 | Question: do WebSocket upgrades (hot reload) pass through serve? Open a preview of a vite page (PV-5 and PV-6), edit a file on your server. | The page updates without a reload (PV-9). If the page does not update, check the browser's console for a failed WebSocket. Note what you see. | [ ] pass [ ] fail |
 | PV-4 | Question: does the WebView send `Sec-Fetch-Site` on every request, including the first one and sub-resources? The proxy refuses a request without it (403). Open a preview with images, a stylesheet and a script from the preview's own origin. | The page loads whole, with its styles and script. An unstyled page or a missing image means the header was missing on that request. Note which kind of request failed. To read the headers, use a debug build, which turns on WebView debugging: open `chrome://inspect` in Chrome on a computer, with your phone connected by USB debugging, and inspect the preview's WebView. A release build does not allow it. Note if you cannot. | [ ] pass [ ] fail |
 
 ### The test page
@@ -345,20 +397,35 @@ self.addEventListener('fetch', function () {});
 
 | ID | Do | You should see | Result |
 |---|---|---|---|
-| PV-5 | In a session, ask the agent to start the dev server: "run `npx vite` and leave it running". Watch the timeline and the clock. | A card "Preview: <command> on port <n>" with "Port <n> on your server" and "Open preview" appears within about 4 seconds of the server listening. Question: how long did it take on your phone? | [ ] pass [ ] fail |
-| PV-6 | Look at the notice line in the timeline. | "Preview ready: <label>. Tap to open it." | [ ] pass [ ] fail |
-| PV-7 | Tap "Open preview". | "Opening the preview", then the page loads in the in-app browser. The bar shows `box.example.ts.net:8443` and a lock. | [ ] pass [ ] fail |
+| PV-5 | In a session, ask the agent to start the dev server: "run `npx vite` and leave it running". Watch the session and the clock. | "Open ports" shows "node on port 5173" with Open, and the timeline gets a card "node on port 5173 is open" with Open, within about 10 seconds of the server listening. No preview card yet, and no slot is taken. Question: how long did it take on your phone? | [ ] pass [ ] fail |
+| PV-6 | Tap Open in "Open ports". | The preview browser opens on its own. In the timeline, a card "Preview: node on port 5173" with "Port 5173 on your server" and "Open preview", and the line "Preview ready: node on port 5173. Tap to open it." | [ ] pass [ ] fail |
+| PV-7 | Watch the preview browser from PV-6. Then tap Close, and tap "Open preview" on the card. | "Opening the preview", then the page loads in the in-app browser. The bar shows `box.example.ts.net:8443` and a lock. It opens again from the card. | [ ] pass [ ] fail |
 | PV-8 | Check the bridge log. | A `Preview:` line for the open and one for the ticket swap, with the device, session, preview, port and outcome. No ticket, no cookie, no URL. | [ ] pass [ ] fail |
 | PV-9 | Edit a source file of the dev server on your server. | The page updates within a second or two, without you reloading it (hot reload). | [ ] pass [ ] fail |
-| PV-10 | Open a second preview while the first is open, with a second dev server on another port. | A second card. It opens on the other slot. Both work. | [ ] pass [ ] fail |
-| PV-11 | Start a third dev server when both slots are taken. | No card for it. When you stop one of the first two, a card for the third appears. | [ ] pass [ ] fail |
+| PV-10 | Start a second dev server on another port, and tap its Open while the first preview is open. | It joins "Open ports" and gets its own card. It opens on another slot. Both work. | [ ] pass [ ] fail |
+| PV-11 | Open previews until every slot is taken (see SET-2). Start one more dev server and tap its Open. | "Close a preview?" and "Every preview slot is in use. <label> was used least recently. Close it to open port <n>?", with "Close and open" and "Keep it". Nothing has closed yet. | [ ] pass [ ] fail |
 | PV-12 | Stop the first dev server (Ctrl+C or ask the agent). | The card shows "This preview ended." within a few seconds. Opening the browser on it shows "This preview ended." | [ ] pass [ ] fail |
 | PV-13 | While a preview page is open on your phone, stop its dev server. | The page stops updating. Reloading it shows an error, or the card reports it ended. The app does not crash. | [ ] pass [ ] fail |
 | PV-14 | With the preview open, revoke the phone from your server (`rafiq-bridge revoke <id>`). | The preview closes, or its next request is refused (403). The app shows the pairing screen. | [ ] pass [ ] fail |
 | PV-15 | Pair the phone again and open a preview of a running dev server. | Previews work again after a revoke, with a fresh ticket. | [ ] pass [ ] fail |
 | PV-16 | Stop every dev server, then open a slot URL (`https://box.example.ts.net:8443/`) in your phone's own browser. | An empty 503. Your server holds every slot port from start-up, so an idle slot answers itself and nothing else can take the port. | [ ] pass [ ] fail |
 | PV-17 | Question: with a preview open, open the same slot URL in your phone's own browser. | 403: the browser has no cookie. Note what you see. | [ ] pass [ ] fail |
-| PV-18 | Start a dev server in Docker, or one that detaches from the session. | No card. | [ ] pass [ ] fail |
+| PV-18 | Start a dev server in Docker, or one that detaches from the session. | It is not in "Open ports" and no card shows. This is a known limit, in [setup.md](../setup.md#things-to-know). | [ ] pass [ ] fail |
+
+### Open ports and busy slots
+
+| ID | Do | You should see | Result |
+|---|---|---|---|
+| PV-36 | Continue from PV-11. Tap "Keep it". | Nothing closes and nothing opens. Every preview still works. | [ ] pass [ ] fail |
+| PV-37 | Reload every open preview but one, so that one is used least recently. Tap Open on the extra port again. | The prompt names the preview you did not reload. | [ ] pass [ ] fail |
+| PV-38 | Tap "Close and open". | The named preview's card shows "This preview ended." The new port's preview opens in the preview browser. | [ ] pass [ ] fail |
+| PV-39 | In "Open ports", look at a port with a preview. Tap its button. | It reads "Open again". It opens the same preview. No second preview card shows, and no other slot is taken. | [ ] pass [ ] fail |
+| PV-40 | Leave a preview open in the browser, put your phone down, and touch nothing for 16 minutes. | The preview has ended: its card shows "This preview ended." and its slot is free. Its port stays in "Open ports" with Open. | [ ] pass [ ] fail |
+| PV-41 | In the session's Terminal, run `echo http://localhost:5173/` with the dev server from PV-5 running. Tap the link. | "Open port 5173?" and "A preview of port 5173 on your server, if this session listens on it." Open opens its preview, as in PV-6. | [ ] pass [ ] fail |
+| PV-42 | In Chat of another session, have the agent print `http://localhost:5173/`, a port the first session listens on. Tap it, then Open. | The first session's port is not in this session's "Open ports". The link opens nothing, and the session says "That port is no longer open for this session." | [ ] pass [ ] fail |
+| PV-43 | In Chat, tap a link to your server's own port, `http://localhost:8740/`, then Open. | Nothing opens. "That port is no longer open for this session." | [ ] pass [ ] fail |
+| PV-44 | Stop a dev server, and tap Open on its card in the timeline right away. | "That port is no longer open for this session." Within a few seconds the port leaves "Open ports". | [ ] pass [ ] fail |
+| PV-45 | Half fold the phone with a session that has open ports. | "Open ports" sits in the bottom pane with the other controls, not above the timeline. On the cover screen it does not show. | [ ] pass [ ] fail |
 
 ### Leaving the preview
 
@@ -394,6 +461,7 @@ self.addEventListener('fetch', function () {});
 | Rows failed, with an issue for each | |
 | Rows answered as a question, with what you saw | |
 | The two CLIs from SET-6 | |
-| Rows SI-13 to SI-22 not runnable, because no ACP agent reports output while a command runs | |
+| Rows SI-13 to SI-22: run from an ACP card, or from a tapped link (SI-36 and SI-37) | |
+| Number of preview slots (SET-2) | |
 | Fold checklist done, and its sign-off | |
 | Ready to ship? | [ ] yes [ ] no |

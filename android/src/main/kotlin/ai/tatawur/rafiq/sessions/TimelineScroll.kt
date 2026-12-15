@@ -4,6 +4,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.mapSaver
@@ -28,9 +29,16 @@ internal class TimelineScroll(
     var rule by mutableStateOf(rule)
         private set
 
-    /** True while the list owes a scroll to its end. The timeline does it, then calls [scrolledToEnd]. */
-    var pendingScrollToEnd by mutableStateOf(false)
+    /**
+     * Counts the scrolls to the end asked for, and is 0 until the first. The timeline keys its scroll on it, so each
+     * new ask starts a scroll and a fresh settle. A flag would lose an ask made in the same frame that the last
+     * scroll finished in: the frame would read it as still set, and nothing would scroll again.
+     */
+    var endRequest by mutableIntStateOf(0)
         private set
+
+    // The last ask the timeline took, so Chat shown again does not redo an ask it already scrolled for.
+    private var endRequestTaken = 0
 
     fun listState(lastIndex: Int): LazyListState =
         list ?: LazyListState(firstVisibleItemIndex = lastIndex.coerceAtLeast(0)).also { list = it }
@@ -49,13 +57,12 @@ internal class TimelineScroll(
 
     fun resized(atBottom: Boolean) = apply(rule.resized(atBottom))
 
-    fun scrolledToEnd() {
-        pendingScrollToEnd = false
-    }
+    /** True once for each ask in [endRequest] since the last call. The timeline then scrolls to the end. */
+    fun takeEndRequest(): Boolean = (endRequest > endRequestTaken).also { endRequestTaken = endRequest }
 
     private fun apply(step: ChatFollow.Step) {
         rule = step.next
-        if (step.scrollToEnd) pendingScrollToEnd = true
+        if (step.scrollToEnd) endRequest++
     }
 
     companion object {

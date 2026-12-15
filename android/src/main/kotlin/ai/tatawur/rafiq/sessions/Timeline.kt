@@ -106,11 +106,9 @@ internal fun Timeline(
     LaunchedEffect(items.size, items.lastOrNull(), echoes, progress != null) {
         if (state.scrollToKey == null) scroll.contentChanged(echoes.lastOrNull()?.clientId ?: items.lastOrNull()?.key)
     }
-    LaunchedEffect(scroll.pendingScrollToEnd) {
-        if (scroll.pendingScrollToEnd) {
-            listState.settleAtEnd { lastIndex }
-            scroll.scrolledToEnd()
-        }
+    // A new ask while one is settling restarts it, so the list keeps up with catch-up that arrives late.
+    LaunchedEffect(scroll.endRequest) {
+        if (scroll.takeEndRequest()) listState.settleAtEnd { lastIndex }
     }
     ScrollToKey(state.scrollToKey, rows, listState, scroll, actions.onScrolledToKey)
 

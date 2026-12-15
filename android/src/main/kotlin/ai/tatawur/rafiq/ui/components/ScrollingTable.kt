@@ -109,7 +109,8 @@ private fun TableRow(
                     Modifier
                         .width(widths[column])
                         .padding(horizontal = spacing.small, vertical = spacing.xSmall)
-                        .copyLinkOnLongPress(LocalLinkLongPress.current) { laidOut.result },
+                        .copyLinkOnLongPress(LocalLinkLongPress.current, laidOut)
+                        .copyLinkActions(LocalLinkLongPress.current, text),
             )
         }
     }

@@ -1,6 +1,7 @@
 package ai.tatawur.rafiq.ui.components
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
@@ -22,6 +23,9 @@ import org.intellij.markdown.ast.findChildOfType
  * The renderer's paragraph and heading components, rendered the same way but with a long-press on a link
  * handed to [LocalLinkLongPress]. Every other block keeps the renderer's own component: lists and quotes
  * draw their text through these.
+ *
+ * These mirror `MarkdownParagraph` and `MarkdownHeader` of multiplatform-markdown-renderer 0.46.0. When the
+ * renderer is upgraded, compare them again, so a change in how it builds or draws text is not lost here.
  */
 internal object LinkedMarkdownComponents {
     val paragraph: MarkdownComponent = { LinkedMarkdownText(it.content, it.node, it.typography.paragraph) }
@@ -68,15 +72,15 @@ private fun LinkedMarkdownText(
             pop()
         }
     val laidOut = remember { LaidOut() }
+    val links = LocalLinkLongPress.current
+    // The renderer splits text around a large image into several pieces, each with its own layout, and the
+    // modifier then sits on the column around them. Only a layout of the whole text maps, and a streaming reply
+    // changes that text, so the holder learns it on every composition.
+    SideEffect { laidOut.whole = styled.text }
     MarkdownText(
         content = styled,
         node = node,
-        modifier =
-            modifier.copyLinkOnLongPress(LocalLinkLongPress.current) {
-                // The renderer splits text around a large image into several pieces, each with its own layout,
-                // and this modifier then sits on the column around them. Only a layout of the whole text maps.
-                laidOut.result?.takeIf { it.layoutInput.text.text == styled.text }
-            },
+        modifier = modifier.copyLinkOnLongPress(links, laidOut).copyLinkActions(links, styled),
         style = style,
         onTextLayout = { result, _ -> laidOut.result = result },
         sourceContent = content,
@@ -85,9 +89,22 @@ private fun LinkedMarkdownText(
 }
 
 /**
- * Holds a text's last layout for a gesture to read. A plain field: the layout changes on every measure, and
- * nothing redraws from it.
+ * Holds a text's last layout for a gesture to read. Plain fields: the layout changes on every measure, and
+ * nothing redraws from it. The gesture keeps this holder, not a value read once, so it always sees the newest.
  */
-internal class LaidOut {
+class LaidOut {
+    /** The last layout the text reported. */
     var result: TextLayoutResult? = null
+
+    /** The whole text this holder's gesture covers, when a layout may cover only a piece of it. */
+    var whole: String? = null
+
+    /** The last layout, or null when it covers a different text than [whole]. */
+    fun current(): TextLayoutResult? =
+        result?.takeIf { layout ->
+            whole.let {
+                it == null ||
+                    it == layout.layoutInput.text.text
+            }
+        }
 }

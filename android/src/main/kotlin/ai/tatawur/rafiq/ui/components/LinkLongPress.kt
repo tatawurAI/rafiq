@@ -9,15 +9,41 @@ import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.TextLayoutResult
 
 /**
- * What a long-press on a link in text does, given the link's URL. Null, the default, leaves a long-press to
- * the text as before. A session's content sets it to copy the link.
+ * What holding a link in text does. [onLongPress] gets the link's URL. [copyLabel] names the same action for
+ * TalkBack, given the link's text.
  */
-val LocalLinkLongPress = staticCompositionLocalOf<((url: String) -> Unit)?> { null }
+class LinkLongPress(
+    val copyLabel: (linkText: String) -> String,
+    val onLongPress: (url: String) -> Unit,
+)
+
+/**
+ * How text handles a held link. Null, the default, leaves a long-press to the text as before. A session's
+ * content sets it to copy the link.
+ */
+val LocalLinkLongPress = staticCompositionLocalOf<LinkLongPress?> { null }
+
+/** A link a long-press can copy: the [text] it shows and the [url] it opens. */
+internal data class HeldLink(
+    val text: String,
+    val url: String,
+)
+
+/** Every [LinkAnnotation.Url] link in this text, in reading order. */
+internal fun AnnotatedString.heldLinks(): List<HeldLink> =
+    getLinkAnnotations(0, length)
+        .sortedBy { it.start }
+        .mapNotNull { range ->
+            (range.item as? LinkAnnotation.Url)?.let { HeldLink(substring(range.start, range.end), it.url) }
+        }
 
 /**
  * The URL of the link that covers the character at [index], or null when no link covers it. Only
@@ -45,30 +71,54 @@ internal fun TextLayoutResult.characterAt(position: Offset): Int? {
 }
 
 /**
- * Calls [onLongPress] with the URL of a link held still under the finger for the long-press timeout, and
- * then keeps the rest of that press from reaching the text, so the link does not also open as a tap.
+ * Calls [links]' `onLongPress` with the URL of a link held still under the finger for the long-press timeout,
+ * and then keeps the rest of that press from reaching the text, so the link does not also open as a tap.
  *
  * It watches in the [PointerEventPass.Initial] pass, before the text's own link handling, and touches
  * nothing else: a press off a link, a tap, a press that moves past the touch slop and a second finger all
- * go on to the text and the list around it as before. [layout] gives the text's last layout, whose
- * coordinates must match this modifier's, so place it after any padding. A null [onLongPress] adds nothing.
+ * go on to the text and the list around it as before. [laidOut] holds the text's layout, whose coordinates
+ * must match this modifier's, so place it after any padding. The gesture reads the holder on every press, so
+ * a text that changes, such as a streaming reply, is always looked up in its newest layout. Null [links]
+ * adds nothing.
  */
 fun Modifier.copyLinkOnLongPress(
-    onLongPress: ((url: String) -> Unit)?,
-    layout: () -> TextLayoutResult?,
+    links: LinkLongPress?,
+    laidOut: LaidOut,
 ): Modifier {
-    if (onLongPress == null) return this
-    return pointerInput(onLongPress) {
+    if (links == null) return this
+    return pointerInput(links, laidOut) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            val text = layout() ?: return@awaitEachGesture
+            val layout = laidOut.current() ?: return@awaitEachGesture
             val url =
-                text.characterAt(down.position)?.let { text.layoutInput.text.urlAt(it) } ?: return@awaitEachGesture
+                layout.characterAt(down.position)?.let { layout.layoutInput.text.urlAt(it) }
+                    ?: return@awaitEachGesture
             val endedEarly = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { endsBeforeHeld(down) }
             if (endedEarly != null) return@awaitEachGesture
-            onLongPress(url)
+            links.onLongPress(url)
             consumeUntilUp()
         }
+    }
+}
+
+/**
+ * Offers TalkBack a "Copy link" action for each link in [text], which does what holding it does. TalkBack
+ * cannot hold a link, so without this a copy would need the prompt. Null [links] or no links adds nothing.
+ */
+fun Modifier.copyLinkActions(
+    links: LinkLongPress?,
+    text: AnnotatedString,
+): Modifier {
+    val held = text.heldLinks()
+    if (links == null || held.isEmpty()) return this
+    return semantics {
+        customActions =
+            held.map { link ->
+                CustomAccessibilityAction(links.copyLabel(link.text)) {
+                    links.onLongPress(link.url)
+                    true
+                }
+            }
     }
 }
 

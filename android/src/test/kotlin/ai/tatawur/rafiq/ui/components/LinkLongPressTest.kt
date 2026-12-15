@@ -41,6 +41,14 @@ class LinkLongPressTest {
     }
 
     @Test
+    fun talkback_offers_to_copy_each_web_link_by_its_text_in_reading_order() {
+        assertEquals(
+            listOf(HeldLink("docs", "https://example.com/a"), HeldLink("api", "https://example.com/b")),
+            text.heldLinks(),
+        )
+    }
+
+    @Test
     fun a_markdown_link_and_a_bare_url_are_links_a_long_press_finds() {
         val content = "Read [the docs](https://example.com/docs) or https://example.com/raw today"
         val settings =

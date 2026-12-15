@@ -12,6 +12,7 @@ import ai.tatawur.rafiq.protocol.ToolCallKind
 import ai.tatawur.rafiq.protocol.ToolCallStatus
 import ai.tatawur.rafiq.ui.components.LaidOut
 import ai.tatawur.rafiq.ui.components.LocalLinkLongPress
+import ai.tatawur.rafiq.ui.components.copyLinkActions
 import ai.tatawur.rafiq.ui.components.copyLinkOnLongPress
 import ai.tatawur.rafiq.ui.theme.RafiqTheme
 import ai.tatawur.rafiq.ui.theme.plexMono
@@ -200,7 +201,8 @@ private fun ToolOutput(output: String?) {
             modifier =
                 Modifier
                     .padding(horizontal = spacing.smallMedium, vertical = spacing.small)
-                    .copyLinkOnLongPress(LocalLinkLongPress.current) { laidOut.result },
+                    .copyLinkOnLongPress(LocalLinkLongPress.current, laidOut)
+                    .copyLinkActions(LocalLinkLongPress.current, linked),
             style = MaterialTheme.typography.bodySmall.copy(fontFamily = plexMono),
             color = colors.textSecondary,
             onTextLayout = { laidOut.result = it },

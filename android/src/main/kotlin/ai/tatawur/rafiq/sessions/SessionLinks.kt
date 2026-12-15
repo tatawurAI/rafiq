@@ -9,6 +9,7 @@ import ai.tatawur.rafiq.client.web.LinkRefusal
 import ai.tatawur.rafiq.client.web.LinkTarget
 import ai.tatawur.rafiq.client.web.holdsSignIn
 import ai.tatawur.rafiq.protocol.api.SignInRefusal
+import ai.tatawur.rafiq.ui.components.LinkLongPress
 import ai.tatawur.rafiq.ui.components.LocalLinkLongPress
 import ai.tatawur.rafiq.ui.theme.RafiqTheme
 import ai.tatawur.rafiq.ui.theme.plexMono
@@ -65,11 +66,12 @@ fun SessionContent(content: @Composable () -> Unit) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val label = stringResource(R.string.link_copy)
+    val namedLabel = stringResource(R.string.link_copy_named)
     val handler = remember(links) { SessionUriHandler(links?.let { it::onTap }) }
-    val onLongPress: ((String) -> Unit)? =
-        remember(links, context, haptics, label) {
+    val onLongPress: LinkLongPress? =
+        remember(links, context, haptics, label, namedLabel) {
             links?.let { opener ->
-                { url ->
+                LinkLongPress(copyLabel = { namedLabel.format(it) }) { url ->
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     val copy = opener.copyOf(url)
                     copyLink(context, label, copy.url, copy.sensitive)

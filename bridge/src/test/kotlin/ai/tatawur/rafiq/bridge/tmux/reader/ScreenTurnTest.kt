@@ -19,15 +19,16 @@ class ScreenTurnTest {
     }
 
     @Test
-    fun the_box_and_footer_with_neither_sign_read_as_no_turn_running() {
-        val idle =
+    fun the_box_and_footer_with_neither_sign_read_as_no_turn_running_and_count_background_work() {
+        val background =
             mapOf(
                 "a background shell" to ClaudeScreens.BACKGROUND_SHELL,
                 "shells and teammate rows" to ClaudeScreens.BACKGROUND_SHELLS_AND_TEAMMATES,
                 "an Esc during background work" to ClaudeScreens.INTERRUPTED_WITH_BACKGROUND_SHELL,
-                "no background work" to ClaudeScreens.IDLE,
+                "background tasks" to ClaudeScreens.BACKGROUND_TASKS,
             )
-        for ((name, screen) in idle) assertEquals(ScreenTurn.IDLE, turnOnScreen(screen), name)
+        for ((name, screen) in background) assertEquals(ScreenTurn.BACKGROUND_WORK, turnOnScreen(screen), name)
+        assertEquals(ScreenTurn.IDLE, turnOnScreen(ClaudeScreens.IDLE), "no background work")
     }
 
     @Test
@@ -40,6 +41,33 @@ class ScreenTurnTest {
                 "nothing" to "",
             )
         for ((name, screen) in unclear) assertEquals(ScreenTurn.UNCLEAR, turnOnScreen(screen), name)
+    }
+
+    @Test
+    fun a_reply_or_output_line_shaped_like_a_spinner_just_above_the_box_does_not_count() {
+        val lookalikes =
+            listOf(
+                "⏺ Waiting… (5s for the build)",
+                "⏺ Waiting… (5s",
+                "  ⎿  Retrying… (3s)",
+                "  - Polling… (10s)",
+                "· Waiting… (5s",
+                "· Waiting for the build (5s)",
+            )
+        for (line in lookalikes) {
+            assertEquals(ScreenTurn.IDLE, turnOnScreen(ClaudeScreens.idleBelow(line)), line)
+        }
+    }
+
+    @Test
+    fun a_sign_wrapped_in_a_narrow_pane_still_reads_as_a_turn_running() {
+        val wrapped =
+            mapOf(
+                "the hint" to ClaudeScreens.HINT_WRAPPED,
+                "the spinner" to ClaudeScreens.SPINNER_WRAPPED,
+                "a long task list under the spinner" to ClaudeScreens.RUNNING_WITH_LONG_TASKS,
+            )
+        for ((name, screen) in wrapped) assertEquals(ScreenTurn.RUNNING, turnOnScreen(screen), name)
     }
 
     @Test

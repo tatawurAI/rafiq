@@ -42,6 +42,13 @@ data class Refusal(
                 SendRefusal.QUEUE_EXPIRED,
                 "The message waited 10 minutes for Claude to be free, so it was not sent.",
             )
+
+        /** A turn started at the desk between the paste and Enter. The code stays [SendRefusal.STATE_UNKNOWN]. */
+        val TURN_STARTED =
+            Refusal(
+                SendRefusal.STATE_UNKNOWN,
+                "A turn started at the desk while the message was typed, so Enter was not pressed.",
+            )
         val NOT_CONFIRMED =
             Refusal(
                 SendRefusal.NOT_CONFIRMED,
@@ -356,6 +363,15 @@ internal class SendGuard(
         /** Whether [status] may let the agent take input, so the screen is worth reading. See [takesInput]. */
         fun mayTake(status: String?): Boolean =
             status == AgentStatus.IDLE || (status == AgentStatus.BUSY && !turnOpen())
+
+        /** Why the agent does not take input: a turn started, by its hook or its [screen], or the state is unclear. */
+        fun notTaking(
+            status: String?,
+            screen: String?,
+        ): Refusal {
+            val started = turnOpen() || screen?.let(::turnOnScreen) == ScreenTurn.RUNNING
+            return if (status == AgentStatus.BUSY && started) Refusal.TURN_STARTED else Refusal.UNKNOWN
+        }
     }
 
     /** The checks right before Enter. Null when Enter may be pressed. */
@@ -373,7 +389,7 @@ internal class SendGuard(
         return when {
             !stillRuns -> Refusal.NOT_RUNNING
             status == AgentStatus.WAITING || checks.approvalOpen() -> Refusal.WAITING
-            !takes -> Refusal.UNKNOWN
+            !takes -> checks.notTaking(status, screen)
             box == InputBox.ABSENT -> Refusal.WAITING
             box != InputBox.DRAFT || !boxShowsPaste(screen.orEmpty(), text, images) -> Refusal.UNKNOWN
             else -> null
@@ -398,7 +414,7 @@ internal class SendGuard(
      */
     private suspend fun backgroundReadiness(target: PaneTarget): Readiness {
         val screen = io.capture(target.paneId) ?: return Readiness.Busy
-        return if (turnOnScreen(screen) == ScreenTurn.IDLE) boxReadiness(screen) else Readiness.Busy
+        return if (turnOnScreen(screen).noTurn) boxReadiness(screen) else Readiness.Busy
     }
 
     private suspend fun statusOf(target: PaneTarget): AgentStatus? = statuses.statuses()?.get(target.agentPid)

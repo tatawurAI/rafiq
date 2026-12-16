@@ -54,7 +54,7 @@ internal class PaneConversation(
     /** The agent's own status from its session list, as last seen. */
     var status: AgentStatus? = null
 
-    /** How many status polls in a row found the agent `busy` in a turn while its screen showed none running. */
+    /** How many status polls in a row found the agent `busy` in a turn while its screen showed only background work. */
     var idleScreens = 0
 
     /** When the running turn started, or null between turns. The send guard reads it from another coroutine. */

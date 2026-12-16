@@ -885,8 +885,9 @@ internal class TmuxChatSession(
 
     /**
      * `busy` means a turn runs, or background work does after the turn ended (ADR 0018). While the hooks have a turn
-     * open, the turn is working, unless the screen showed no turn running on [IDLE_SCREENS_TO_END] polls in a row:
-     * an Esc at the desk while background work runs, which sends no `Stop`. With no turn open, a screen that shows
+     * open, the turn is working, unless the screen showed no turn running and counted background work on
+     * [IDLE_SCREENS_TO_END] polls in a row: an Esc at the desk while background work runs, which sends no `Stop`.
+     * Ending a turn needs that positive sign. An idle screen without it changes nothing. With no turn open, a screen that shows
      * a turn running starts one, for a turn the hooks did not report, such as one that started while the bridge was
      * down. `busy` alone starts nothing, and an unclear screen changes nothing.
      */
@@ -896,7 +897,7 @@ internal class TmuxChatSession(
         screen: ScreenTurn?,
         now: Long,
     ) {
-        val ended = pane.inTurn && !approvalOpen && screen == ScreenTurn.IDLE
+        val ended = pane.inTurn && !approvalOpen && screen == ScreenTurn.BACKGROUND_WORK
         pane.idleScreens = if (ended) pane.idleScreens + 1 else 0
         when {
             pane.inTurn && approvalOpen -> {

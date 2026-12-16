@@ -84,6 +84,28 @@ object ClaudeScreens {
             footer(" on · 1 shell · ↓ to manage"),
         )
 
+    /** As [BACKGROUND_SHELL], with the footer that counts background tasks. */
+    val BACKGROUND_TASKS = screen("⏺ The checks are running.\n", "❯ ", footer(" on · 2 background tasks · ↓ to manage"))
+
+    /** No sign of a turn, with [line] just above the box and no background work. */
+    fun idleBelow(line: String) = screen("⏺ Starting the build.\n$line", "❯ ", footer(" on (shift+tab to cycle)"))
+
+    /** A narrow pane wraps the footer hint onto two lines. */
+    val HINT_WRAPPED =
+        screen("⏺ Checking the forecast data.", "❯ ", footer(" · esc to") + "\n  interrupt · ↓ to manage")
+
+    /** A narrow pane wraps the spinner's duration onto the next line. */
+    val SPINNER_WRAPPED =
+        screen("⏺ Checking the forecast data.\n✻ Blanching…\n  (2m 2s · ↓ 226 tokens)", "❯ ", "  ? for shortcuts")
+
+    /** A spinner above a task list too long for a fixed window. */
+    val RUNNING_WITH_LONG_TASKS =
+        screen(
+            spinner("✽", "Building", "3m 4s") + "\n" + (1..12).joinToString("\n") { "     ◻ Step $it" },
+            "❯ ",
+            "  ? for shortcuts",
+        )
+
     /** No turn and no background work. */
     val IDLE = screen("⏺ All done.\n", SUGGESTION, footer(" on (shift+tab to cycle)"))
 

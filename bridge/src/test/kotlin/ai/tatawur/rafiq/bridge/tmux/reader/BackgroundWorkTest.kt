@@ -96,6 +96,7 @@ class BackgroundWorkTest {
             val refused = assertFailsWith<SessionException.Conflict> { reader.prompt(SESSION, "hello", "c-3") }
 
             assertEquals(SendRefusal.STATE_UNKNOWN, refused.code)
+            assertTrue(refused.message.orEmpty().contains("A turn started"), refused.message)
             assertTrue(io.enters.isEmpty(), "Enter is not pressed into a running turn")
         }
 
@@ -109,6 +110,7 @@ class BackgroundWorkTest {
             val refused = assertFailsWith<SessionException.Conflict> { reader.prompt(SESSION, "hello", "c-3") }
 
             assertEquals(SendRefusal.STATE_UNKNOWN, refused.code)
+            assertTrue(refused.message.orEmpty().contains("A turn started"), refused.message)
             assertTrue(io.enters.isEmpty(), "Enter is not pressed into a running turn")
         }
 
@@ -154,6 +156,8 @@ class BackgroundWorkTest {
                     ClaudeScreens.NO_FOOTER,
                     ClaudeScreens.ONE_RULE,
                     ClaudeScreens.DIALOG,
+                    // No sign of a turn, but no count of background work either: not enough to end a turn.
+                    ClaudeScreens.IDLE,
                 )
             for (screen in screens) {
                 val each = FakeReaderLog()

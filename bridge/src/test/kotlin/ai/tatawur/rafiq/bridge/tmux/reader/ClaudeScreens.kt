@@ -45,6 +45,10 @@ object ClaudeScreens {
             footer(" (shift+tab to cycle) · esc to interrupt"),
         )
 
+    /** A turn runs with [draft] in the box, as when a turn starts right after a paste. */
+    fun runningWithDraft(draft: String) =
+        screen(spinner("✢", "Starting", "0s"), "❯ $draft", footer(" (shift+tab to cycle) · esc to interrupt"))
+
     /** Only the spinner shows a turn: a footer without the hint. */
     val RUNNING_SPINNER_ONLY = screen(spinner("✶", "Pondering", "12s"), "❯ ", "  ? for shortcuts")
 

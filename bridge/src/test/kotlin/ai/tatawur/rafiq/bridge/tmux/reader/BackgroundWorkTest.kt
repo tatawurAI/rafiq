@@ -99,6 +99,19 @@ class BackgroundWorkTest {
             assertTrue(io.enters.isEmpty(), "Enter is not pressed into a running turn")
         }
 
+    @Test
+    fun a_turn_that_shows_on_screen_while_the_paste_settles_gets_no_enter() =
+        runTest {
+            val reader = turnEndedWithBackgroundWork()
+            // The turn's hook has not arrived yet, but the screen already shows it.
+            io.onPaste = { io.screen = ClaudeScreens.runningWithDraft("hello") }
+
+            val refused = assertFailsWith<SessionException.Conflict> { reader.prompt(SESSION, "hello", "c-3") }
+
+            assertEquals(SendRefusal.STATE_UNKNOWN, refused.code)
+            assertTrue(io.enters.isEmpty(), "Enter is not pressed into a running turn")
+        }
+
     /** A reader in a turn the hooks opened, while the status says `busy` and the pane shows [screen]. */
     private suspend fun TestScope.inTurn(
         screen: String,

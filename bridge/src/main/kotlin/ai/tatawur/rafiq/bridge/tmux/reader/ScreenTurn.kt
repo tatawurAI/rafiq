@@ -25,11 +25,12 @@ internal enum class ScreenTurn(
  * Claude Code draws two signs while a turn runs. Above the input box, below its last `⏺` message, sits a spinner
  * line such as `· Ruminating… (7s · ↓ 715 tokens)`: a spinner glyph, a word ending in `…`, then a duration in
  * brackets. Below the box the footer says `esc to interrupt`. The footer may hold teammate rows too, so the whole
- * region below the box is searched. Lines are joined before matching, so a sign wrapped in a narrow pane still counts.
+ * region below the box is searched. The hint counts above the box too, for a spinner such as
+ * `✻ Thinking… (esc to interrupt)` that shows no duration. Lines are joined before matching, so a sign wrapped in a narrow pane still counts.
  * Either sign means [ScreenTurn.RUNNING].
  *
- * Without either sign, the box must be drawn with its prompt mark and a footer below it. Then a footer that counts
- * background work is [ScreenTurn.BACKGROUND_WORK], and any other is [ScreenTurn.IDLE]. Anything else is
+ * Without either sign, the box must be drawn with its prompt mark and a footer below it. Then a footer whose first
+ * line counts background work is [ScreenTurn.BACKGROUND_WORK], and any other is [ScreenTurn.IDLE]. Anything else is
  * [ScreenTurn.UNCLEAR], so a half-drawn screen never reads as idle.
  */
 @Suppress("ReturnCount") // Each sign that the screen is not Claude Code's box answers UNCLEAR right away.
@@ -38,28 +39,38 @@ internal fun turnOnScreen(screen: String): ScreenTurn {
     val rules = lines.indices.filter { lines[it].trimStart().startsWith(RULE) }
     if (rules.size < 2) return ScreenTurn.UNCLEAR
     if (readInputBox(screen) == InputBox.ABSENT) return ScreenTurn.UNCLEAR
-    val footer = joined(lines.drop(rules.last() + 1))
+    val below = lines.drop(rules.last() + 1)
+    val footer = joined(below)
+    val span = afterLastMessage(lines.take(rules[rules.size - 2]))
+    // Teammate rows sit under the footer's first line, the one with the mode and the count of background work.
+    val statusLine = below.firstOrNull(String::isNotBlank).orEmpty()
     return when {
         footer.contains(INTERRUPT_HINT, ignoreCase = true) -> ScreenTurn.RUNNING
-        showsSpinner(lines.take(rules[rules.size - 2])) -> ScreenTurn.RUNNING
+        joined(span).contains(INTERRUPT_HINT, ignoreCase = true) -> ScreenTurn.RUNNING
+        showsSpinner(span) -> ScreenTurn.RUNNING
         footer.isEmpty() -> ScreenTurn.UNCLEAR
-        BACKGROUND_MARKER.containsMatchIn(footer) -> ScreenTurn.BACKGROUND_WORK
+        BACKGROUND_MARKER.containsMatchIn(statusLine) -> ScreenTurn.BACKGROUND_WORK
         else -> ScreenTurn.IDLE
     }
 }
 
 /**
- * Whether the lines [above] the box end with a spinner. Only the span after the last `⏺` message or rule is searched,
- * however long, since a task list can sit between the spinner and the box. A reply line starts with `⏺` and a
+ * The lines [above] the box after the last `⏺` message or rule, however many, since a task list can sit between the
+ * spinner and the box. What came before is history, not the turn's state.
+ */
+private fun afterLastMessage(above: List<String>): List<String> {
+    val anchor = above.indexOfLast { it.trimStart().startsWith(MESSAGE_MARK) || it.trimStart().startsWith(RULE) }
+    return above.drop(anchor + 1)
+}
+
+/**
+ * Whether [span], the lines between the last message and the box, holds a spinner. A reply line starts with `⏺` and a
  * step's output with `⎿`, and neither is a spinner glyph, so a reply that reads like one does not count.
  */
-private fun showsSpinner(above: List<String>): Boolean {
-    val anchor = above.indexOfLast { it.trimStart().startsWith(MESSAGE_MARK) || it.trimStart().startsWith(RULE) }
-    val span = above.drop(anchor + 1)
-    return span.indices.any { start ->
+private fun showsSpinner(span: List<String>): Boolean =
+    span.indices.any { start ->
         span[start].trimStart().firstOrNull() in SPINNER_GLYPHS && SPINNER.containsMatchIn(joined(span.drop(start)))
     }
-}
 
 /** The lines as one, with each run of whitespace made one space, so a line wrapped in a narrow pane matches whole. */
 private fun joined(lines: List<String>): String = lines.joinToString(" ").replace(WHITESPACE, " ").trim()

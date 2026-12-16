@@ -14,6 +14,7 @@ class ScreenTurnTest {
                 "spinner only" to ClaudeScreens.RUNNING_SPINNER_ONLY,
                 "hint only" to ClaudeScreens.RUNNING_HINT_ONLY,
                 "background tasks too" to ClaudeScreens.RUNNING_WITH_BACKGROUND_TASKS,
+                "the hint in the spinner, beside a background shell" to ClaudeScreens.HINT_IN_SPINNER,
             )
         for ((name, screen) in running) assertEquals(ScreenTurn.RUNNING, turnOnScreen(screen), name)
     }
@@ -29,6 +30,11 @@ class ScreenTurnTest {
             )
         for ((name, screen) in background) assertEquals(ScreenTurn.BACKGROUND_WORK, turnOnScreen(screen), name)
         assertEquals(ScreenTurn.IDLE, turnOnScreen(ClaudeScreens.IDLE), "no background work")
+        assertEquals(
+            ScreenTurn.IDLE,
+            turnOnScreen(ClaudeScreens.TEAMMATE_MENTIONS_SHELLS),
+            "a teammate row is not a count",
+        )
     }
 
     @Test

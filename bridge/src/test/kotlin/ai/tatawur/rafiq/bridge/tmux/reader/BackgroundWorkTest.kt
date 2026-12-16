@@ -156,6 +156,8 @@ class BackgroundWorkTest {
                     ClaudeScreens.NO_FOOTER,
                     ClaudeScreens.ONE_RULE,
                     ClaudeScreens.DIALOG,
+                    ClaudeScreens.HINT_IN_SPINNER,
+                    ClaudeScreens.TEAMMATE_MENTIONS_SHELLS,
                     // No sign of a turn, but no count of background work either: not enough to end a turn.
                     ClaudeScreens.IDLE,
                 )

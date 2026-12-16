@@ -87,6 +87,22 @@ object ClaudeScreens {
     /** As [BACKGROUND_SHELL], with the footer that counts background tasks. */
     val BACKGROUND_TASKS = screen("⏺ The checks are running.\n", "❯ ", footer(" on · 2 background tasks · ↓ to manage"))
 
+    /** A spinner with the hint in place of a duration, while the footer counts a background shell. */
+    val HINT_IN_SPINNER =
+        screen(
+            "⏺ Checking the forecast data.\n✻ Thinking… (esc to interrupt)",
+            "❯ ",
+            footer(" on · 1 shell · ↓ to manage"),
+        )
+
+    /** No sign of a turn and no background work, but a teammate row whose task mentions shells. */
+    val TEAMMATE_MENTIONS_SHELLS =
+        screen(
+            "⏺ All done.\n",
+            "❯ ",
+            footer(" on (shift+tab to cycle)") + "\n  ⏺ main\n  ◯ helper  Close the 2 shells\n",
+        )
+
     /** No sign of a turn, with [line] just above the box and no background work. */
     fun idleBelow(line: String) = screen("⏺ Starting the build.\n$line", "❯ ", footer(" on (shift+tab to cycle)"))
 

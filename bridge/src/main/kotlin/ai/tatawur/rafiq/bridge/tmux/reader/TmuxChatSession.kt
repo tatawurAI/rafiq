@@ -982,8 +982,8 @@ internal class TmuxChatSession(
      * puts up a card. A screen read for a command that has since finished is ignored.
      *
      * This is one of the reader's uses of pane text, next to the send check and the turn read of [poll]. The text
-     * is matched in memory and dropped: only the matched URL and code leave [DeviceCodeDetector.detectInPane], and the text itself is never
-     * logged, stored or sent.
+     * is matched in memory and dropped: only the matched URL and code leave [DeviceCodeDetector.detectInPane], and
+     * the text itself is never logged, stored or sent.
      */
     private suspend fun watchScreens(screens: List<CommandScreen>) {
         for (screen in screens) {

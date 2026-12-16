@@ -352,7 +352,11 @@ internal class SendGuard(
     private class Checks(
         val approvalOpen: () -> Boolean,
         val turnOpen: () -> Boolean,
-    )
+    ) {
+        /** Whether [status] may let the agent take input, so the screen is worth reading. See [takesInput]. */
+        fun mayTake(status: String?): Boolean =
+            status == AgentStatus.IDLE || (status == AgentStatus.BUSY && !turnOpen())
+    }
 
     /** The checks right before Enter. Null when Enter may be pressed. */
     private suspend fun beforeEnterCheck(
@@ -363,8 +367,7 @@ internal class SendGuard(
     ): Refusal? {
         val stillRuns = io.runsAgent(target.paneId, target.agentPid)
         val status = if (stillRuns) statusOf(target)?.status else null
-        val mayTake = status == AgentStatus.IDLE || (status == AgentStatus.BUSY && !checks.turnOpen())
-        val screen = if (mayTake) io.capture(target.paneId) else null
+        val screen = if (checks.mayTake(status)) io.capture(target.paneId) else null
         val takes = status != null && screen != null && takesInput(status, screen)
         val box = screen?.let(::readInputBox)
         return when {

@@ -4,7 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /** What the reader makes of Claude Code's screen while the status says `busy` (ADR 0018). */
-class PaneScreenTest {
+class ScreenTurnTest {
     @Test
     fun a_spinner_or_the_interrupt_hint_reads_as_a_turn_running() {
         val running =

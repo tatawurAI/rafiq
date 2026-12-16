@@ -173,6 +173,7 @@ class AgentMessagesTest {
             val wrapped = "<teammate-message teammate_id=\"team-lead\">Rebase now.</teammate-message>"
             val idle = "<teammate-message teammate_id=\"qa\">{\"type\":\"idle_notification\"}</teammate-message>"
             for ((n, text) in listOf(wrapped, idle).withIndex()) {
+                turnStarts(reader)
                 statuses.status = AgentStatus.BUSY
                 reader.prompt(SESSION, text, "c-$n")
                 statuses.status = AgentStatus.IDLE

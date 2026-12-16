@@ -224,6 +224,7 @@ class ReviewFixesTest {
         runTest {
             val registry = InMemoryConnectionRegistry(backgroundScope)
             val reader = attached(registry)
+            turnStarts(reader)
             statuses.status = AgentStatus.BUSY
             reader.prompt(SESSION, "later", "c-1", deviceId = "phone-1")
 
@@ -242,6 +243,7 @@ class ReviewFixesTest {
     fun a_prompt_that_waits_ten_minutes_is_not_delivered() =
         runTest {
             val reader = attached()
+            turnStarts(reader)
             statuses.status = AgentStatus.BUSY
             reader.prompt(SESSION, "later", "c-1")
 
@@ -258,6 +260,7 @@ class ReviewFixesTest {
     fun a_new_prompt_queues_behind_an_older_queued_one() =
         runTest {
             val reader = attached()
+            turnStarts(reader)
             statuses.status = AgentStatus.BUSY
             reader.prompt(SESSION, "first", "c-1")
             statuses.status = AgentStatus.IDLE

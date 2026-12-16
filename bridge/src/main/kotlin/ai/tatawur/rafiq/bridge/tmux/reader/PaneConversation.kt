@@ -54,8 +54,8 @@ internal class PaneConversation(
     /** The agent's own status from its session list, as last seen. */
     var status: AgentStatus? = null
 
-    /** When the running turn started, or null between turns. */
-    var turnStartedAtMs: Long? = null
+    /** When the running turn started, or null between turns. The send guard reads it from another coroutine. */
+    @Volatile var turnStartedAtMs: Long? = null
         private set
 
     val inTurn: Boolean get() = turnStartedAtMs != null

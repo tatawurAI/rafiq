@@ -8,6 +8,7 @@ import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.Session
 import ai.tatawur.rafiq.protocol.ThreadKind
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -264,3 +265,12 @@ fun permission(
     tool: String,
     input: JsonObject,
 ) = event("PermissionRequest", "tool_name" to tool, "tool_input" to input)
+
+/**
+ * Opens a turn through the hooks, as a background task's notice does, so `busy` means a turn runs. Chat hides the
+ * notice, so it adds no message of yours.
+ */
+suspend fun TestScope.turnStarts(reader: ClaudeReader) {
+    reader.onEvent(hook(event("UserPromptSubmit", "prompt" to "<task-notification>\n<status>completed</status>")))
+    runCurrent()
+}

@@ -244,6 +244,9 @@ internal class TmuxChatSession(
 
     @Volatile private var mainTarget: PaneTarget? = null
 
+    /** The main pane, so the send guard can see whether the hooks have a turn open in it. */
+    @Volatile private var mainPane: PaneConversation? = null
+
     /** The main pane's permission mode, as its hooks last reported it. */
     @Volatile var permissionMode: String? = null
         private set
@@ -335,7 +338,7 @@ internal class TmuxChatSession(
         val target = mainTarget ?: return Refusal.NOT_RUNNING
         val project = log.session(sessionId)?.projectPath
         val hooksMissing = project != null && !hooksPresent(project)
-        val ready = if (hooksMissing) null else guard.readiness(target, approvals.hasPendingFor(target.paneId))
+        val ready = if (hooksMissing) null else readiness(target)
         return when (ready) {
             null -> {
                 Refusal.NO_HOOKS
@@ -364,6 +367,12 @@ internal class TmuxChatSession(
             }
         }
     }
+
+    private suspend fun readiness(target: PaneTarget): Readiness =
+        guard.readiness(target, approvals.hasPendingFor(target.paneId), turnOpen(target.paneId))
+
+    /** Whether the hooks opened a turn in [paneId] that has not ended. Only a turn ends a `busy` wait (ADR 0018). */
+    private fun turnOpen(paneId: String): Boolean = mainPane?.takeIf { it.paneId == paneId }?.inTurn == true
 
     /** A project the installer cannot read, for example one that is not a folder, has no hooks either. */
     private suspend fun hooksPresent(project: String): Boolean =
@@ -825,7 +834,8 @@ internal class TmuxChatSession(
 
     /**
      * What the agent's own status says that hooks do not: an Esc at the desk ends a turn with no `Stop`, a
-     * dialog with no phone approval waits on you, and a process that died ends its turn.
+     * dialog with no phone approval waits on you, and a process that died ends its turn. `busy` alone never starts
+     * a turn (ADR 0018): between turns it means background work, and the agent waits for you then.
      */
     @Suppress("CyclomaticComplexMethod") // One rule per status, each guarded by the same quiet check.
     private suspend fun onStatuses(found: Map<Long, AgentStatus>?) {
@@ -860,11 +870,6 @@ internal class TmuxChatSession(
                 }
 
                 pane.inTurn && status.status == AgentStatus.BUSY && !approvalOpen -> {
-                    pane.state(AgentState.WORKING, WORKING_DETAIL)
-                }
-
-                !pane.inTurn && pane.stopCheck == null && status.status == AgentStatus.BUSY -> {
-                    pane.startTurn(now)
                     pane.state(AgentState.WORKING, WORKING_DETAIL)
                 }
             }
@@ -976,6 +981,7 @@ internal class TmuxChatSession(
     private fun updateMainTarget() {
         val main = panes.values.firstOrNull { it.threadId == MAIN_THREAD }
         mainTarget = main?.agentPid?.let { PaneTarget(main.paneId, it) }
+        mainPane = main
     }
 
     private suspend fun paneFor(paneId: String): PaneConversation {
@@ -1118,7 +1124,7 @@ internal class TmuxChatSession(
         delivery(queued.clientId, DeliveryState.NOT_DELIVERED, refusal)
     }
 
-    /** Types the waiting prompts, oldest first, once the agent is idle. Runs on its own, one drain at a time. */
+    /** Types the waiting prompts, oldest first, once the agent takes input. Runs on its own, one drain at a time. */
     private fun drainQueue() {
         if (draining || queue.isEmpty()) return
         draining = true
@@ -1144,7 +1150,7 @@ internal class TmuxChatSession(
             when {
                 expired -> Readiness.Refused(Refusal.EXPIRED)
                 target == null -> Readiness.Refused(Refusal.NOT_RUNNING)
-                else -> guard.readiness(target, approvals.hasPendingFor(target.paneId))
+                else -> readiness(target)
             }
         return when {
             ready == Readiness.Busy -> {
@@ -1193,6 +1199,7 @@ internal class TmuxChatSession(
                 target,
                 expectation.text,
                 { approvals.hasPendingFor(target.paneId) },
+                { turnOpen(target.paneId) },
                 expectation.images.map { it.image.path.toString() },
             ) {
                 expected.set(expectation)

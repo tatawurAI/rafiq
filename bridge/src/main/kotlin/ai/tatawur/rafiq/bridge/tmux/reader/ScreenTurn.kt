@@ -26,8 +26,8 @@ internal enum class ScreenTurn(
  * line such as `· Ruminating… (7s · ↓ 715 tokens)`: a spinner glyph, a word ending in `…`, then a duration in
  * brackets. Below the box the footer says `esc to interrupt`. The footer may hold teammate rows too, so the whole
  * region below the box is searched. The hint counts above the box too, for a spinner such as
- * `✻ Thinking… (esc to interrupt)` that shows no duration. Lines are joined before matching, so a sign wrapped in a narrow pane still counts.
- * Either sign means [ScreenTurn.RUNNING].
+ * `✻ Thinking… (esc to interrupt)` that shows no duration. Lines are joined before matching, so a sign wrapped in a
+ * narrow pane still counts. Either sign means [ScreenTurn.RUNNING].
  *
  * Without either sign, the box must be drawn with its prompt mark and a footer below it. Then a footer whose first
  * line counts background work is [ScreenTurn.BACKGROUND_WORK], and any other is [ScreenTurn.IDLE]. Anything else is

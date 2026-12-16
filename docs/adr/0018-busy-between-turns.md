@@ -22,8 +22,8 @@ The hooks mark every turn. Each starts with `UserPromptSubmit`, including the tu
 
 While the status is `busy`, the reader looks at Claude Code's screen to tell a running turn from background work. It reads the screen as one of three answers:
 
-- **Running**: a spinner line between Claude Code's last `⏺` message and the input box, or `esc to interrupt` anywhere in the footer below the box. The spinner line starts with one of the spinner's glyphs (such as `·`, `✢`, `✳`, `✶`, `✻`, `✽` or `*`), never `⏺` or `⎿`. Then come a word ending in `…`, ` (`, a duration such as `7s` or `1m 36s`, and the closing `)`. So a reply or output line that reads like a spinner does not count. Lines are joined before matching, so a sign wrapped in a narrow pane still counts.
-- **Background work**: neither sign is there, the input box is drawn with its prompt mark, and the footer counts background work, such as `1 shell` or `2 background tasks`.
+- **Running**: a spinner line between Claude Code's last `⏺` message and the input box, or `esc to interrupt` anywhere in the footer below the box or in that span above it, which covers a spinner such as `✻ Thinking… (esc to interrupt)` with no duration. The spinner line starts with one of the spinner's glyphs (such as `·`, `✢`, `✳`, `✶`, `✻`, `✽` or `*`), never `⏺` or `⎿`. Then come a word ending in `…`, ` (`, a duration such as `7s` or `1m 36s`, and the closing `)`. So a reply or output line that reads like a spinner does not count. Lines are joined before matching, so a sign wrapped in a narrow pane still counts.
+- **Background work**: neither sign is there, the input box is drawn with its prompt mark, and the footer's first line, the one with the mode, counts background work, such as `1 shell` or `2 background tasks`. Teammate rows below it do not count.
 - **Idle**: as background work, but the footer has no such count.
 - **Unclear**: anything else, such as a half-drawn screen or a dialog. An unclear screen changes nothing.
 

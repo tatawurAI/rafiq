@@ -22,15 +22,16 @@ The hooks mark every turn. Each starts with `UserPromptSubmit`, including the tu
 
 While the status is `busy`, the reader looks at Claude Code's screen to tell a running turn from background work. It reads the screen as one of three answers:
 
-- **Running**: a spinner line in the few lines above the input box (a glyph, a word ending in `…`, then ` (` and a duration), or `esc to interrupt` anywhere in the footer below the box.
-- **Idle**: the input box is drawn with its prompt mark, a footer is drawn below it, and neither sign is there.
+- **Running**: a spinner line between Claude Code's last `⏺` message and the input box, or `esc to interrupt` anywhere in the footer below the box. The spinner line starts with one of the spinner's glyphs (such as `·`, `✢`, `✳`, `✶`, `✻`, `✽` or `*`), never `⏺` or `⎿`. Then come a word ending in `…`, ` (`, a duration such as `7s` or `1m 36s`, and the closing `)`. So a reply or output line that reads like a spinner does not count. Lines are joined before matching, so a sign wrapped in a narrow pane still counts.
+- **Background work**: neither sign is there, the input box is drawn with its prompt mark, and the footer counts background work, such as `1 shell` or `2 background tasks`.
+- **Idle**: as background work, but the footer has no such count.
 - **Unclear**: anything else, such as a half-drawn screen or a dialog. An unclear screen changes nothing.
 
 Three rules use it:
 
-1. **Typing.** `busy` with no turn open by the hooks and an idle screen counts as ready, at both checks: the one before the paste and the one right before Enter. A running or unclear screen holds the prompt in the bridge, as a running turn does. `busy` with a turn open by the hooks holds it until that turn ends. Every other check stays: no approval or dialog open, the input box empty before the paste, the agent still in the pane and the box holding the paste right before Enter. If a turn opens while the paste settles, Enter is not pressed.
+1. **Typing.** `busy` with no turn open by the hooks and an idle or background-work screen counts as ready, at both checks: the one before the paste and the one right before Enter. A running or unclear screen holds the prompt in the bridge, as a running turn does. `busy` with a turn open by the hooks holds it until that turn ends. Every other check stays: no approval or dialog open, the input box empty before the paste, the agent still in the pane and the box holding the paste right before Enter. If a turn opens while the paste settles, Enter is not pressed.
 2. **A turn the hooks missed.** `busy` with no turn open, no hook for 2 seconds and a running screen starts the turn. `busy` alone never starts one, so background work shows as your turn.
-3. **An Esc during background work.** `busy` with a turn open, no hook for 2 seconds and no phone approval open ends the turn as stopped once two status polls in a row read an idle screen. One poll could catch a frame drawn halfway.
+3. **An Esc during background work.** `busy` with a turn open, no hook for 2 seconds and no phone approval open ends the turn as stopped once two status polls in a row read a background-work screen. Ending a turn is the riskiest of the three, so it needs that positive sign: with a turn open and the status `busy`, background work is the only reason the screen should show no turn. An idle screen without the count changes nothing. Two polls, because one could catch a frame drawn halfway.
 
 **The new use of pane text.** The reader reads the same capture the send guard takes, the visible pane, and looks only at the input box, the lines just above it and the footer below it. For rules 2 and 3 it reads a pane at most once per status poll, and only while one of them could apply: the status is `busy`, the last hook is older than 2 seconds, and either no turn is open or a turn is open with no phone approval. It reads only while the session is on the allow-list, like the device-code read of [ADR 0015](0015-sign-in-relay-and-live-previews.md), and both share one read when both apply. The text is matched in memory and dropped. Only the answer leaves the match. The text is never logged, stored or sent. Output that keeps changing is still not read as progress.
 
@@ -38,5 +39,5 @@ Three rules use it:
 
 - A prompt from your phone goes out while background work runs, as it would from the desk. Chat shows your turn, not "Working", while only background work runs. An Esc at the desk during background work ends the turn in Chat.
 - A turn the hooks missed shows as working and holds prompts back, as before.
-- The screen signs are Claude Code's own drawing and can change in a release. The match is strict, so most changes make the screen unclear or running: prompts wait and turns stay open, as before this decision. A release that keeps the box and footer but drops both signs would read as idle. Then the hooks still hold prompts during a turn they opened, and the check before Enter still guards typing.
-- A line of output in the spinner's shape just above the box reads as a running turn, which is the safe side.
+- The screen signs are Claude Code's own drawing and can change in a release. The match is strict, so most changes make the screen unclear or running: prompts wait and turns stay open, as before this decision. A release that keeps the box and footer but drops both signs would read as idle. Then the hooks still hold prompts during a turn they opened, the check before Enter still guards typing, and a turn ends only beside a count of background work.
+- When a turn starts between the paste and Enter, by its hook or on the screen, Enter is not pressed and the refusal says a turn started. Its code stays `state_unknown`, so the app needs no change.

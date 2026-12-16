@@ -45,6 +45,14 @@ object ClaudeScreens {
             footer(" (shift+tab to cycle) · esc to interrupt"),
         )
 
+    /** A turn runs while background work does too: the footer counts the tasks and still has the hint. */
+    val RUNNING_WITH_BACKGROUND_TASKS =
+        screen(
+            spinner("✳", "Checking", "42s"),
+            "❯ ",
+            footer(" on · 2 background tasks · esc to interrupt · ↓ to manage"),
+        )
+
     /** A turn runs with [draft] in the box, as when a turn starts right after a paste. */
     fun runningWithDraft(draft: String) =
         screen(spinner("✢", "Starting", "0s"), "❯ $draft", footer(" (shift+tab to cycle) · esc to interrupt"))

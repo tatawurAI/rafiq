@@ -13,6 +13,7 @@ class ScreenTurnTest {
                 "a task list under the spinner" to ClaudeScreens.RUNNING_WITH_TASKS,
                 "spinner only" to ClaudeScreens.RUNNING_SPINNER_ONLY,
                 "hint only" to ClaudeScreens.RUNNING_HINT_ONLY,
+                "background tasks too" to ClaudeScreens.RUNNING_WITH_BACKGROUND_TASKS,
             )
         for ((name, screen) in running) assertEquals(ScreenTurn.RUNNING, turnOnScreen(screen), name)
     }

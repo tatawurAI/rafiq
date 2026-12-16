@@ -98,4 +98,89 @@ class BackgroundWorkTest {
             assertEquals(SendRefusal.STATE_UNKNOWN, refused.code)
             assertTrue(io.enters.isEmpty(), "Enter is not pressed into a running turn")
         }
+
+    /** A reader in a turn the hooks opened, while the status says `busy` and the pane shows [screen]. */
+    private suspend fun TestScope.inTurn(
+        screen: String,
+        log: FakeReaderLog = this@BackgroundWorkTest.log,
+    ): ClaudeReader {
+        val reader = reader(log, io = io, statuses = statuses)
+        reader.onEvent(hook(event("SessionStart", "source" to "startup")))
+        settle(10)
+        turnStarts(reader)
+        statuses.status = AgentStatus.BUSY
+        io.screen = screen
+        return reader
+    }
+
+    private fun FakeReaderLog.lastState() = all<EventPayload.StatusChanged>().last()
+
+    private val stopped = EventPayload.StatusChanged("main", AgentState.WAITING_ON_YOU, "Stopped.")
+
+    @Test
+    fun an_esc_at_the_desk_during_background_work_ends_the_turn() =
+        runTest {
+            inTurn(ClaudeScreens.RUNNING)
+            settle(10_000)
+            assertEquals(AgentState.WORKING, log.lastState().state, "a turn that runs stays open")
+
+            io.screen = ClaudeScreens.INTERRUPTED_WITH_BACKGROUND_SHELL
+            settle(10_000)
+
+            assertEquals(stopped, log.lastState())
+        }
+
+    @Test
+    fun a_screen_that_shows_a_turn_running_or_is_unclear_never_ends_the_turn() =
+        runTest {
+            val screens =
+                listOf(
+                    ClaudeScreens.RUNNING,
+                    ClaudeScreens.RUNNING_SPINNER_ONLY,
+                    ClaudeScreens.RUNNING_HINT_ONLY,
+                    ClaudeScreens.NO_FOOTER,
+                    ClaudeScreens.ONE_RULE,
+                    ClaudeScreens.DIALOG,
+                )
+            for (screen in screens) {
+                val each = FakeReaderLog()
+                inTurn(screen, each)
+                settle(60_000)
+                assertEquals(AgentState.WORKING, each.lastState().state, screen)
+            }
+        }
+
+    @Test
+    fun one_frame_without_a_turn_between_frames_with_one_does_not_end_the_turn() =
+        runTest {
+            inTurn(ClaudeScreens.RUNNING)
+            // Each status poll reads the pane once. Every other read catches a frame with no sign of the turn.
+            statuses.onCall = { poll ->
+                io.screen = if (poll % 2 == 0) ClaudeScreens.BACKGROUND_SHELL else ClaudeScreens.RUNNING
+            }
+            settle(60_000)
+
+            assertEquals(AgentState.WORKING, log.lastState().state)
+        }
+
+    @Test
+    fun a_turn_the_hooks_missed_holds_a_prompt_back_and_shows_working() =
+        runTest {
+            // The turn started while the bridge was down, so no hook opened it.
+            val reader = reader(log, io = io, statuses = statuses)
+            reader.onEvent(hook(event("SessionStart", "source" to "startup")))
+            settle(10)
+            statuses.status = AgentStatus.BUSY
+            io.screen = ClaudeScreens.RUNNING
+
+            reader.prompt(SESSION, "and then deploy", "c-1")
+            settle(5_000)
+            assertTrue(io.pasted.isEmpty(), "nothing is typed into a running turn")
+            assertEquals(EventPayload.StatusChanged("main", AgentState.WORKING, "Working"), log.lastState())
+
+            io.screen = ClaudeScreens.BACKGROUND_SHELL
+            reader.onEvent(hook(event("Stop")))
+            settle(500)
+            assertEquals(listOf("and then deploy"), io.pasted)
+        }
 }

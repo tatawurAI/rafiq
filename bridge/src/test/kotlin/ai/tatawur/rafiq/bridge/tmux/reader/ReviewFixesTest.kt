@@ -245,6 +245,7 @@ class ReviewFixesTest {
             val reader = attached()
             turnStarts(reader)
             statuses.status = AgentStatus.BUSY
+            io.screen = ClaudeScreens.RUNNING
             reader.prompt(SESSION, "later", "c-1")
 
             settle(9 * 60_000)

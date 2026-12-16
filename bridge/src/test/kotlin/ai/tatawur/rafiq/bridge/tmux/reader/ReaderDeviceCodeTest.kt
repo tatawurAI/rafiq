@@ -108,7 +108,7 @@ class ReaderDeviceCodeTest {
             io.fake.screen = SIGNING_IN
             settle()
 
-            assertEquals(0, io.captures)
+            // The pane is still read for its turn (ADR 0018), but what a step that is not a shell prints is no card.
             assertTrue(log.all<EventPayload.AuthRequired>().isEmpty())
         }
 

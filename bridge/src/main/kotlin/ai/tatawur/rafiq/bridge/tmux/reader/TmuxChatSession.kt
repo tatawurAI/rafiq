@@ -167,6 +167,8 @@ internal class TmuxChatSession(
         class Statuses(
             val statuses: Map<Long, AgentStatus>?,
             val screens: List<CommandScreen> = emptyList(),
+            /** What the screen of each pane read for its turn showed, by pane id. The text itself is dropped. */
+            val turns: Map<String, ScreenTurn> = emptyMap(),
         ) : Input
 
         class Found(
@@ -422,7 +424,7 @@ internal class TmuxChatSession(
 
             is Input.Statuses -> {
                 watchScreens(input.screens)
-                onStatuses(input.statuses)
+                onStatuses(input.statuses, input.turns)
             }
 
             is Input.Found -> {
@@ -834,11 +836,13 @@ internal class TmuxChatSession(
 
     /**
      * What the agent's own status says that hooks do not: an Esc at the desk ends a turn with no `Stop`, a
-     * dialog with no phone approval waits on you, and a process that died ends its turn. `busy` alone never starts
-     * a turn (ADR 0018): between turns it means background work, and the agent waits for you then.
+     * dialog with no phone approval waits on you, and a process that died ends its turn. For `busy`, see [onBusy].
      */
     @Suppress("CyclomaticComplexMethod") // One rule per status, each guarded by the same quiet check.
-    private suspend fun onStatuses(found: Map<Long, AgentStatus>?) {
+    private suspend fun onStatuses(
+        found: Map<Long, AgentStatus>?,
+        turns: Map<String, ScreenTurn>,
+    ) {
         polling = false
         if (found == null) return
         val now = nowMs()
@@ -848,6 +852,7 @@ internal class TmuxChatSession(
             pane.status = status
             val quiet = now - pane.lastHookAtMs > timing.quiet.inWholeMilliseconds
             val approvalOpen = approvals.hasPendingFor(pane.paneId)
+            if (!quiet || status?.status != AgentStatus.BUSY) pane.idleScreens = 0
             when {
                 !quiet -> {
                     Unit
@@ -869,8 +874,8 @@ internal class TmuxChatSession(
                     pane.state(AgentState.WAITING_ON_YOU, deskWaiting(status))
                 }
 
-                pane.inTurn && status.status == AgentStatus.BUSY && !approvalOpen -> {
-                    pane.state(AgentState.WORKING, WORKING_DETAIL)
+                status.status == AgentStatus.BUSY -> {
+                    onBusy(pane, approvalOpen, turns[pane.paneId], now)
                 }
             }
             pane.progress(approvals.hasPendingFor(pane.paneId), now)
@@ -878,24 +883,97 @@ internal class TmuxChatSession(
         drainQueue()
     }
 
+    /**
+     * `busy` means a turn runs, or background work does after the turn ended (ADR 0018). While the hooks have a turn
+     * open, the turn is working, unless the screen showed no turn running on [IDLE_SCREENS_TO_END] polls in a row:
+     * an Esc at the desk while background work runs, which sends no `Stop`. With no turn open, a screen that shows
+     * a turn running starts one, for a turn the hooks did not report, such as one that started while the bridge was
+     * down. `busy` alone starts nothing, and an unclear screen changes nothing.
+     */
+    private suspend fun onBusy(
+        pane: PaneConversation,
+        approvalOpen: Boolean,
+        screen: ScreenTurn?,
+        now: Long,
+    ) {
+        val ended = pane.inTurn && !approvalOpen && screen == ScreenTurn.IDLE
+        pane.idleScreens = if (ended) pane.idleScreens + 1 else 0
+        when {
+            pane.inTurn && approvalOpen -> {
+                Unit
+            }
+
+            pane.idleScreens >= IDLE_SCREENS_TO_END -> {
+                pane.idleScreens = 0
+                endTurn(pane, AgentState.WAITING_ON_YOU, "Stopped.")
+            }
+
+            pane.inTurn -> {
+                pane.state(AgentState.WORKING, WORKING_DETAIL)
+            }
+
+            pane.stopCheck == null && screen == ScreenTurn.RUNNING -> {
+                pane.startTurn(now)
+                pane.state(AgentState.WORKING, WORKING_DETAIL)
+            }
+        }
+    }
+
     private fun onTick() {
         tickScheduled = false
         if (polling || !needsPoll()) return
         polling = true
-        // Only while the session is on the allow-list, only for a shell step still open, one read per pane per poll.
+        // A pane is read only while the session is on the allow-list.
+        val allowed = allows(sessionId.removePrefix(TMUX_SESSION_PREFIX))
+        // For a device code, only while a shell step is open.
         val commands =
-            if (allows(sessionId.removePrefix(TMUX_SESSION_PREFIX))) {
-                panes.values.mapNotNull { pane -> pane.runningCommand()?.let { pane.paneId to it } }
+            if (allowed) {
+                panes.values.mapNotNull { pane -> pane.runningCommand()?.let { pane.paneId to it } }.toMap()
             } else {
-                emptyList()
+                emptyMap()
             }
-        scope.launch {
-            val screens =
-                commands.mapNotNull { (paneId, toolUseId) ->
-                    readPane(paneId)?.let { CommandScreen(paneId, toolUseId, it) }
-                }
-            inbox.send(Input.Statuses(statuses.statuses(), screens))
+        val now = nowMs()
+        val turnReads =
+            if (allowed) {
+                panes.values
+                    .filter { screenMaySettle(it, now) }
+                    .mapNotNull { pane -> pane.agentPid?.let { pane.paneId to it } }
+                    .toMap()
+            } else {
+                emptyMap()
+            }
+        scope.launch { inbox.send(poll(commands, turnReads)) }
+    }
+
+    /**
+     * One read of the statuses, and at most one read of each pane's text per poll. A pane is read for a shell step
+     * in [commands], or for its turn when it is in [turnReads] and the status says `busy`. The turn is matched in
+     * memory and only what it showed is kept. See [onBusy].
+     */
+    private suspend fun poll(
+        commands: Map<String, String>,
+        turnReads: Map<String, Long>,
+    ): Input.Statuses {
+        val found = statuses.statuses()
+        val busy = turnReads.filterValues { found?.get(it)?.status == AgentStatus.BUSY }.keys
+        val screens = mutableListOf<CommandScreen>()
+        val turns = HashMap<String, ScreenTurn>()
+        for (paneId in commands.keys + busy) {
+            val text = readPane(paneId) ?: continue
+            commands[paneId]?.let { screens += CommandScreen(paneId, it, text) }
+            if (paneId in busy) turns[paneId] = turnOnScreen(text)
         }
+        return Input.Statuses(found, screens, turns)
+    }
+
+    /** Whether a `busy` status may let the screen end or start the pane's turn. See [onBusy]. */
+    private fun screenMaySettle(
+        pane: PaneConversation,
+        now: Long,
+    ): Boolean {
+        val quiet = now - pane.lastHookAtMs > timing.quiet.inWholeMilliseconds
+        val settles = if (pane.inTurn) !approvals.hasPendingFor(pane.paneId) else pane.stopCheck == null
+        return quiet && settles
     }
 
     /**
@@ -903,8 +981,8 @@ internal class TmuxChatSession(
      * while a command runs, the pane is read with each status poll, and a sign-in printed below the command's step
      * puts up a card. A screen read for a command that has since finished is ignored.
      *
-     * This is the reader's second use of pane text, next to the send check. The text is matched in memory and
-     * dropped: only the matched URL and code leave [DeviceCodeDetector.detectInPane], and the text itself is never
+     * This is one of the reader's uses of pane text, next to the send check and the turn read of [poll]. The text
+     * is matched in memory and dropped: only the matched URL and code leave [DeviceCodeDetector.detectInPane], and the text itself is never
      * logged, stored or sent.
      */
     private suspend fun watchScreens(screens: List<CommandScreen>) {
@@ -1278,6 +1356,9 @@ internal class TmuxChatSession(
     companion object {
         const val MAIN_THREAD = "main"
         const val MAX_QUEUED = 3
+
+        /** How many polls in a row must show no turn running before a `busy` turn ends. One frame may be half drawn. */
+        private const val IDLE_SCREENS_TO_END = 2
         private const val QUEUED_KIND = "queued-prompt"
 
         private const val MAX_RECENT = 5

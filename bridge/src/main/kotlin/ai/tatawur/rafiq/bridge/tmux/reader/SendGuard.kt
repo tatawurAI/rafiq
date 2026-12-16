@@ -92,7 +92,7 @@ internal fun readInputBox(screen: String): InputBox {
 }
 
 /** The lines between the last two rules of the screen that hold something, or null when there is no box. */
-private fun boxLines(screen: String): List<String>? {
+internal fun boxLines(screen: String): List<String>? {
     val lines = screen.lines()
     val rules = lines.indices.filter { stripEscapes(lines[it]).trimStart().startsWith(RULE) }
     if (rules.size < 2) return null
@@ -159,7 +159,7 @@ private const val PASTE_PREFIX_CHARS = 20
 
 private val ESCAPE = Regex("\u001b\\[[0-9;?]*[ -/]*[@-~]")
 
-private fun stripEscapes(line: String): String = ESCAPE.replace(line, "")
+internal fun stripEscapes(line: String): String = ESCAPE.replace(line, "")
 
 /**
  * True when [line] shows a character that is not dim. Each line starts not dim, as tmux writes the escapes again
@@ -245,7 +245,7 @@ private val BASIC_COLOURS = (30..37) + (39..47) + 49 + (90..97) + (100..107)
 
 private const val PROMPT_MARK = "❯"
 private const val SHELL_MARK = "!"
-private val RULE = "─".repeat(20)
+internal val RULE = "─".repeat(20)
 
 /** The pane a prompt goes to and the agent process that must still run in it. */
 data class PaneTarget(
@@ -279,7 +279,8 @@ internal class SendGuard(
 ) {
     /**
      * The checks before typing: the agent takes input, no dialog is open, the input box is empty. Anything unclear
-     * is a refusal. [turnOpen] is whether the hooks opened a turn in the pane that has not ended. See [takesInput].
+     * is a refusal. [turnOpen] is whether the hooks opened a turn in the pane that has not ended. See
+     * [backgroundReadiness].
      */
     suspend fun readiness(
         target: PaneTarget,
@@ -291,7 +292,8 @@ internal class SendGuard(
             approvalOpen -> Readiness.Refused(Refusal.WAITING)
             status == null -> Readiness.Refused(missingStatus(target))
             status.status == AgentStatus.WAITING -> Readiness.Refused(Refusal.WAITING)
-            takesInput(status.status, turnOpen) -> boxReadiness(target)
+            status.status == AgentStatus.IDLE -> boxReadiness(io.capture(target.paneId))
+            status.status == AgentStatus.BUSY && !turnOpen -> backgroundReadiness(target)
             status.status == AgentStatus.BUSY -> Readiness.Busy
             else -> Readiness.Refused(Refusal.UNKNOWN)
         }
@@ -361,8 +363,9 @@ internal class SendGuard(
     ): Refusal? {
         val stillRuns = io.runsAgent(target.paneId, target.agentPid)
         val status = if (stillRuns) statusOf(target)?.status else null
-        val takes = status != null && takesInput(status, checks.turnOpen())
-        val screen = if (takes) io.capture(target.paneId) else null
+        val mayTake = status == AgentStatus.IDLE || (status == AgentStatus.BUSY && !checks.turnOpen())
+        val screen = if (mayTake) io.capture(target.paneId) else null
+        val takes = status != null && screen != null && takesInput(status, screen)
         val box = screen?.let(::readInputBox)
         return when {
             !stillRuns -> Refusal.NOT_RUNNING
@@ -386,24 +389,17 @@ internal class SendGuard(
     suspend fun boxIsEmpty(paneId: String): Boolean = io.capture(paneId)?.let(::readInputBox) == InputBox.EMPTY
 
     /**
-     * Whether the agent takes typed input now (ADR 0018). `idle` does. So does `busy` when the hooks have no turn
-     * open: Claude Code reports `busy` while a background command, monitor or subagent runs after its turn ended
-     * with `Stop`, and its input box waits for you then.
+     * `busy` with no turn open by the hooks: background work, or a turn the hooks did not report, such as one that
+     * started while the bridge was down. One capture answers both questions: the screen must show no turn running,
+     * and the box must be empty. A running turn or an unclear screen waits.
      */
-    private fun takesInput(
-        status: String,
-        turnOpen: Boolean,
-    ): Boolean = status == AgentStatus.IDLE || (status == AgentStatus.BUSY && !turnOpen)
+    private suspend fun backgroundReadiness(target: PaneTarget): Readiness {
+        val screen = io.capture(target.paneId) ?: return Readiness.Busy
+        return if (turnOnScreen(screen) == ScreenTurn.IDLE) boxReadiness(screen) else Readiness.Busy
+    }
 
     private suspend fun statusOf(target: PaneTarget): AgentStatus? = statuses.statuses()?.get(target.agentPid)
 
     private suspend fun missingStatus(target: PaneTarget): Refusal =
         if (io.runsAgent(target.paneId, target.agentPid)) Refusal.UNKNOWN else Refusal.NOT_RUNNING
-
-    private suspend fun boxReadiness(target: PaneTarget): Readiness =
-        when (io.capture(target.paneId)?.let(::readInputBox)) {
-            InputBox.EMPTY -> Readiness.Ready
-            InputBox.DRAFT -> Readiness.Refused(Refusal.NOT_EMPTY)
-            InputBox.ABSENT, null -> Readiness.Refused(Refusal.UNKNOWN)
-        }
 }

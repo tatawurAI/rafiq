@@ -36,3 +36,4 @@ Each file here records one decision that shapes Rafiq: what prompted it, what we
 | [0015](0015-sign-in-relay-and-live-previews.md) | Sign-in relay and live previews | Proposed |
 | [0016](0016-a-wildcard-for-tmux-sessions.md) | A wildcard for tmux sessions | Proposed |
 | [0017](0017-open-what-a-session-shows.md) | Open what a session shows | Accepted |
+| [0018](0018-busy-between-turns.md) | Busy between turns | Accepted |

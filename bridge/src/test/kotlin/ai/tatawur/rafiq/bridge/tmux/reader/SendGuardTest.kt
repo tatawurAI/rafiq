@@ -45,6 +45,7 @@ class SendGuardTest {
     fun a_prompt_while_claude_is_busy_is_held_and_typed_once_the_turn_ends() =
         runTest {
             val reader = attached()
+            turnStarts(reader)
             statuses.status = AgentStatus.BUSY
 
             reader.prompt(SESSION, "and then add tests", "c-1")
@@ -75,6 +76,7 @@ class SendGuardTest {
     fun a_fourth_message_while_claude_is_busy_is_refused_as_queue_full() =
         runTest {
             val reader = attached()
+            turnStarts(reader)
             statuses.status = AgentStatus.BUSY
             repeat(TmuxChatSession.MAX_QUEUED) { reader.prompt(SESSION, "message $it", "c-$it") }
 

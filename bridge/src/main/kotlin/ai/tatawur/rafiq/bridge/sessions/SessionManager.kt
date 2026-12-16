@@ -292,7 +292,7 @@ class SessionManager(
      * each as its thumbnail. With images, [text] may be empty.
      *
      * A prompt to a tmux session goes to [tmuxChat] instead. It returns once the text is typed into the pane or
-     * held until the agent is idle, and [clientId] tags the delivery events that follow.
+     * held until the turn ends, and [clientId] tags the delivery events that follow.
      *
      * @throws SessionException.NotFound when the session, thread or an image does not exist.
      * @throws SessionException.Invalid when the thread is not the main thread, or there are too many images.

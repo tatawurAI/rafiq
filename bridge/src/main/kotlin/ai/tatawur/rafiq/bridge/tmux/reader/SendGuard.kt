@@ -42,6 +42,13 @@ data class Refusal(
                 SendRefusal.QUEUE_EXPIRED,
                 "The message waited 10 minutes for Claude to be free, so it was not sent.",
             )
+
+        /** A turn started at the desk between the paste and Enter. The code stays [SendRefusal.STATE_UNKNOWN]. */
+        val TURN_STARTED =
+            Refusal(
+                SendRefusal.STATE_UNKNOWN,
+                "A turn started at the desk while the message was typed, so Enter was not pressed.",
+            )
         val NOT_CONFIRMED =
             Refusal(
                 SendRefusal.NOT_CONFIRMED,
@@ -92,7 +99,7 @@ internal fun readInputBox(screen: String): InputBox {
 }
 
 /** The lines between the last two rules of the screen that hold something, or null when there is no box. */
-private fun boxLines(screen: String): List<String>? {
+internal fun boxLines(screen: String): List<String>? {
     val lines = screen.lines()
     val rules = lines.indices.filter { stripEscapes(lines[it]).trimStart().startsWith(RULE) }
     if (rules.size < 2) return null
@@ -159,7 +166,7 @@ private const val PASTE_PREFIX_CHARS = 20
 
 private val ESCAPE = Regex("\u001b\\[[0-9;?]*[ -/]*[@-~]")
 
-private fun stripEscapes(line: String): String = ESCAPE.replace(line, "")
+internal fun stripEscapes(line: String): String = ESCAPE.replace(line, "")
 
 /**
  * True when [line] shows a character that is not dim. Each line starts not dim, as tmux writes the escapes again
@@ -245,7 +252,7 @@ private val BASIC_COLOURS = (30..37) + (39..47) + 49 + (90..97) + (100..107)
 
 private const val PROMPT_MARK = "❯"
 private const val SHELL_MARK = "!"
-private val RULE = "─".repeat(20)
+internal val RULE = "─".repeat(20)
 
 /** The pane a prompt goes to and the agent process that must still run in it. */
 data class PaneTarget(
@@ -257,7 +264,7 @@ data class PaneTarget(
 internal sealed interface Readiness {
     data object Ready : Readiness
 
-    /** A turn is running. The prompt waits in the bridge until the agent is idle. */
+    /** A turn is running. The prompt waits in the bridge until the turn ends. */
     data object Busy : Readiness
 
     data class Refused(
@@ -277,33 +284,41 @@ internal class SendGuard(
     private val statuses: AgentStatusSource,
     private val settle: Duration = 150.milliseconds,
 ) {
-    /** The checks before typing: idle, no dialog open, input box empty. Anything unclear is a refusal. */
+    /**
+     * The checks before typing: the agent takes input, no dialog is open, the input box is empty. Anything unclear
+     * is a refusal. [turnOpen] is whether the hooks opened a turn in the pane that has not ended. See
+     * [backgroundReadiness].
+     */
     suspend fun readiness(
         target: PaneTarget,
         approvalOpen: Boolean,
+        turnOpen: Boolean,
     ): Readiness {
         val status = if (approvalOpen) null else statusOf(target)
         return when {
             approvalOpen -> Readiness.Refused(Refusal.WAITING)
             status == null -> Readiness.Refused(missingStatus(target))
             status.status == AgentStatus.WAITING -> Readiness.Refused(Refusal.WAITING)
+            status.status == AgentStatus.IDLE -> boxReadiness(io.capture(target.paneId))
+            status.status == AgentStatus.BUSY && !turnOpen -> backgroundReadiness(target)
             status.status == AgentStatus.BUSY -> Readiness.Busy
-            status.status == AgentStatus.IDLE -> boxReadiness(target)
             else -> Readiness.Refused(Refusal.UNKNOWN)
         }
     }
 
     /**
      * Types [text] and presses Enter once, in its own key event. The agent must run in the pane right before the
-     * paste. Right before Enter the bridge checks again: the agent is idle and still runs in the pane (if it had
-     * exited, Enter would run the text in a shell), no phone approval for the pane is open ([approvalOpen]), and
-     * the input box holds the pasted text (a dialog that opened meanwhile would take Enter as its answer). Null
-     * when Enter was pressed.
+     * paste. Right before Enter the bridge checks again: the agent takes input (see [takesInput], with
+     * [turnOpen] read again) and still runs in the pane (if it had exited, Enter would run the text in a shell), no
+     * phone approval for the pane is open ([approvalOpen]), and the input box holds the pasted text (a dialog that
+     * opened meanwhile would take Enter as its answer). Null when Enter was pressed.
      */
+    @Suppress("LongParameterList") // The pane, the text and the checks read again right before Enter.
     suspend fun type(
         target: PaneTarget,
         text: String,
         approvalOpen: () -> Boolean = { false },
+        turnOpen: () -> Boolean = { false },
         images: List<String> = emptyList(),
         beforeEnter: suspend () -> Unit = {},
     ): Refusal? {
@@ -315,7 +330,8 @@ internal class SendGuard(
             }
         if (notTyped != null) return notTyped
         delay(settle)
-        val refusal = beforeEnterCheck(target, text, images, approvalOpen) ?: enter(target, beforeEnter)
+        val checks = Checks(approvalOpen, turnOpen)
+        val refusal = beforeEnterCheck(target, text, images, checks) ?: enter(target, beforeEnter)
         return refusal?.let(Refusal::leftInBox)
     }
 
@@ -339,21 +355,41 @@ internal class SendGuard(
         }
     }
 
+    /** What the reader knows and the guard reads again right before Enter. */
+    private class Checks(
+        val approvalOpen: () -> Boolean,
+        val turnOpen: () -> Boolean,
+    ) {
+        /** Whether [status] may let the agent take input, so the screen is worth reading. See [takesInput]. */
+        fun mayTake(status: String?): Boolean =
+            status == AgentStatus.IDLE || (status == AgentStatus.BUSY && !turnOpen())
+
+        /** Why the agent does not take input: a turn started, by its hook or its [screen], or the state is unclear. */
+        fun notTaking(
+            status: String?,
+            screen: String?,
+        ): Refusal {
+            val started = turnOpen() || screen?.let(::turnOnScreen) == ScreenTurn.RUNNING
+            return if (status == AgentStatus.BUSY && started) Refusal.TURN_STARTED else Refusal.UNKNOWN
+        }
+    }
+
     /** The checks right before Enter. Null when Enter may be pressed. */
     private suspend fun beforeEnterCheck(
         target: PaneTarget,
         text: String,
         images: List<String>,
-        approvalOpen: () -> Boolean,
+        checks: Checks,
     ): Refusal? {
         val stillRuns = io.runsAgent(target.paneId, target.agentPid)
         val status = if (stillRuns) statusOf(target)?.status else null
-        val screen = if (status == AgentStatus.IDLE) io.capture(target.paneId) else null
+        val screen = if (checks.mayTake(status)) io.capture(target.paneId) else null
+        val takes = status != null && screen != null && takesInput(status, screen)
         val box = screen?.let(::readInputBox)
         return when {
             !stillRuns -> Refusal.NOT_RUNNING
-            status == AgentStatus.WAITING || approvalOpen() -> Refusal.WAITING
-            status != AgentStatus.IDLE -> Refusal.UNKNOWN
+            status == AgentStatus.WAITING || checks.approvalOpen() -> Refusal.WAITING
+            !takes -> checks.notTaking(status, screen)
             box == InputBox.ABSENT -> Refusal.WAITING
             box != InputBox.DRAFT || !boxShowsPaste(screen.orEmpty(), text, images) -> Refusal.UNKNOWN
             else -> null
@@ -371,15 +407,18 @@ internal class SendGuard(
     /** Whether the input box is empty now, for the confirmation of a prompt that starts no turn. */
     suspend fun boxIsEmpty(paneId: String): Boolean = io.capture(paneId)?.let(::readInputBox) == InputBox.EMPTY
 
+    /**
+     * `busy` with no turn open by the hooks: background work, or a turn the hooks did not report, such as one that
+     * started while the bridge was down. One capture answers both questions: the screen must show no turn running,
+     * and the box must be empty. A running turn or an unclear screen waits.
+     */
+    private suspend fun backgroundReadiness(target: PaneTarget): Readiness {
+        val screen = io.capture(target.paneId) ?: return Readiness.Busy
+        return if (turnOnScreen(screen).noTurn) boxReadiness(screen) else Readiness.Busy
+    }
+
     private suspend fun statusOf(target: PaneTarget): AgentStatus? = statuses.statuses()?.get(target.agentPid)
 
     private suspend fun missingStatus(target: PaneTarget): Refusal =
         if (io.runsAgent(target.paneId, target.agentPid)) Refusal.UNKNOWN else Refusal.NOT_RUNNING
-
-    private suspend fun boxReadiness(target: PaneTarget): Readiness =
-        when (io.capture(target.paneId)?.let(::readInputBox)) {
-            InputBox.EMPTY -> Readiness.Ready
-            InputBox.DRAFT -> Readiness.Refused(Refusal.NOT_EMPTY)
-            InputBox.ABSENT, null -> Readiness.Refused(Refusal.UNKNOWN)
-        }
 }

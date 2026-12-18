@@ -49,6 +49,10 @@ abstract class CacheDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun putEvent(row: EventRow)
 
+    // One transaction for a session's whole history, which can be thousands of rows.
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun putEvents(rows: List<EventRow>)
+
     @Query("SELECT * FROM summaries")
     abstract suspend fun summaries(): List<SummaryRow>
 

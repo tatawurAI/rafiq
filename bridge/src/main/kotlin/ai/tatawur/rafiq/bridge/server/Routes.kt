@@ -15,6 +15,7 @@ import ai.tatawur.rafiq.protocol.api.ApprovalAnswer
 import ai.tatawur.rafiq.protocol.api.CreateSessionRequest
 import ai.tatawur.rafiq.protocol.api.HookSetupRequest
 import ai.tatawur.rafiq.protocol.api.PromptRequest
+import ai.tatawur.rafiq.protocol.api.SessionBacklog
 import ai.tatawur.rafiq.protocol.api.SetModeRequest
 import ai.tatawur.rafiq.protocol.protocolJson
 import io.ktor.http.ContentType
@@ -26,6 +27,8 @@ import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.plugins.CannotTransformContentToTypeException
 import io.ktor.server.plugins.PayloadTooLargeException
 import io.ktor.server.plugins.UnsupportedMediaTypeException
+import io.ktor.server.plugins.compression.Compression
+import io.ktor.server.plugins.compression.gzip
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
@@ -34,6 +37,7 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
+import io.ktor.server.routing.route
 import io.ktor.server.websocket.webSocket
 import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
@@ -228,6 +232,34 @@ internal fun Route.hookRoutes(
         val change = hooks.remove(projectOf(call), request)
         audit.hooksRemoved(deviceOf(call), change.preview.projectPath, change.writtenSha256)
         call.respond(change.preview)
+    }
+}
+
+/**
+ * `GET /sessions/{id}/events?after=<seq>`: the session's stored events after `seq` in one [SessionBacklog], so the
+ * app can draw a session's history at once before it opens `WS /events` for what comes next (ADR 0020). The same
+ * session checks as the socket apply: an unknown or hidden session is 404. The body is compressed when the client
+ * accepts gzip, since event JSON shrinks several times over.
+ */
+internal fun Route.backlogRoute(
+    log: EventLog,
+    isVisible: (sessionId: String) -> Boolean = { true },
+    reader: BacklogReader = BacklogReader(log),
+) {
+    route("/sessions/{id}/events") {
+        install(Compression) { gzip() }
+        get {
+            val sessionId = call.parameters.getOrFail("id")
+            val raw = call.request.queryParameters["after"]
+            val after = if (raw == null) 0L else raw.toLongOrNull()?.takeIf { it >= 0 }
+            if (after == null) {
+                throw SessionException.Invalid("invalid_after", "after must be a non-negative integer.")
+            }
+            if (log.session(sessionId) == null || !isVisible(sessionId)) {
+                throw SessionException.NotFound("session_not_found", "No session '$sessionId'.")
+            }
+            call.respond(reader.read(sessionId, after))
+        }
     }
 }
 

@@ -37,9 +37,9 @@ interface SessionRepository {
     fun session(sessionId: String): Flow<SessionScreenState>
 
     /**
-     * One session for its view: [session], held back as [SessionLoad.Loading] while the socket replays what the
-     * cache is missing, then [SessionLoad.Ready] once with the caught-up state and live after that. A
-     * repository with nothing to catch up on reports every state as ready.
+     * One session for its view: [SessionLoad.Loading] while the history the cache is missing loads, then
+     * [SessionLoad.Ready] once with the loaded state, and live after that. A repository with nothing to load
+     * reports every state of [session] as ready.
      */
     fun openSession(sessionId: String): Flow<SessionLoad> = session(sessionId).map { SessionLoad.Ready(it) }
 

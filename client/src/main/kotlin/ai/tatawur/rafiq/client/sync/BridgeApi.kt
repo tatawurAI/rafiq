@@ -27,6 +27,7 @@ import ai.tatawur.rafiq.protocol.api.ProjectFolderListing
 import ai.tatawur.rafiq.protocol.api.ProjectsOverview
 import ai.tatawur.rafiq.protocol.api.PromptRequest
 import ai.tatawur.rafiq.protocol.api.PushRegistration
+import ai.tatawur.rafiq.protocol.api.SessionBacklog
 import ai.tatawur.rafiq.protocol.api.SessionSummary
 import ai.tatawur.rafiq.protocol.api.SetModeRequest
 import ai.tatawur.rafiq.protocol.api.SignInRefusedError
@@ -54,6 +55,21 @@ class BridgeApi(
     /** `GET /sessions/summaries`. */
     suspend fun summaries(): CommandResult<List<SessionSummary>> =
         call(HttpMethod.GET, "/sessions/summaries", null, ListSerializer(SessionSummary.serializer()))
+
+    /**
+     * `GET /sessions/{id}/events`: the session's stored events after [afterSeq], in one answer. A bridge from before
+     * this route answers [CommandResult.NotFound].
+     */
+    suspend fun backlog(
+        sessionId: String,
+        afterSeq: Long,
+    ): CommandResult<SessionBacklog> =
+        call(
+            HttpMethod.GET,
+            "/sessions/${segment(sessionId)}/events?after=$afterSeq",
+            null,
+            SessionBacklog.serializer(),
+        )
 
     /** `GET /agents`, as the agent ids. */
     suspend fun agents(): CommandResult<List<String>> =

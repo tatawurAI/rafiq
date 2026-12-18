@@ -51,11 +51,6 @@
   <string name="back">Back</string>
   <string name="session_subtitle">%1$s · %2$s</string>
   <string name="session_loading">Loading session</string>
-  <!-- Shown in place of the chat when catching up with your server is slow. Counts are updates, by seq. -->
-  <plurals name="session_catching_up">
-    <item quantity="one">Loading %1$,d of %2$,d update</item>
-    <item quantity="other">Loading %1$,d of %2$,d updates</item>
-  </plurals>
   <plurals name="thread_needs_you">
     <item quantity="one">%1$d approval waiting on you</item>
     <item quantity="other">%1$d approvals waiting on you</item>

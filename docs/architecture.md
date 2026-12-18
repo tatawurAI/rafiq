@@ -111,6 +111,7 @@ The health, session, summary, agent, thread, prompt, cancel, approval, event, fi
 | `GET /dev` | A plain test page. Exists only when `RAFIQ_DEV_PAGE=1`. Needs no token, because the page asks for it. |
 | `GET /dev/agents` | The configured agent ids, for the test page. Exists only when `RAFIQ_DEV_PAGE=1`. |
 | `WS /events?session=&after=` | Stream a session's events, replaying from sequence `after` |
+| `GET /sessions/{id}/events?after=` | A session's stored events after sequence `after`, in one gzip-compressed body, for the app to load a session before it opens the socket. At most 20,000 events or 8 MiB a body, with `more: true` when there is more. See [ADR 0020](adr/0020-load-a-session-in-one-request.md). |
 | `WS /terminal?session=` | Mirror a tmux session's pane and take your keys. Exists only when Terminal is on. See [Terminal](#terminal). |
 | `GET /terminal/history?session=&window=&lines=` | Read-only scrollback of a pane of an allowed tmux session. Exists only when Terminal is on. See [Terminal](#terminal). |
 | `POST /sessions` | Start a session (agent, project, and optionally `mode_id`, one of the permission modes the agent advertises). Without `mode_id` the session starts in the agent's entry of `RAFIQ_DEFAULT_MODES`. A mode the agent does not offer is 400 `unknown_mode`. A configured default it does not offer is 409 `default_mode_unavailable`, and the session is not started. |

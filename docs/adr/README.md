@@ -38,3 +38,4 @@ Each file here records one decision that shapes Rafiq: what prompted it, what we
 | [0017](0017-open-what-a-session-shows.md) | Open what a session shows | Accepted |
 | [0018](0018-busy-between-turns.md) | Busy between turns | Accepted |
 | [0019](0019-preview-paths-and-folder-labels.md) | Preview paths and folder labels | Proposed |
+| [0020](0020-load-a-session-in-one-request.md) | Load a session in one request | Proposed |

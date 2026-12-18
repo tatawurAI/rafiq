@@ -32,6 +32,9 @@ interface EventStore {
     /** Caches [event]. Storing the same `(session, seq)` again replaces it, so a replay is harmless. */
     suspend fun append(event: Event)
 
+    /** Caches [events] as [append] would, in one write where the store can. */
+    suspend fun appendAll(events: List<Event>) = events.forEach { append(it) }
+
     /** The session list as last fetched. */
     suspend fun summaries(): List<SessionSummary>
 

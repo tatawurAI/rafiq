@@ -218,7 +218,7 @@ internal fun ColumnScope.TimelinePane(
         val threadId = state.selectedThread?.id
         if (!state.isLoaded) {
             LaunchedEffect(Unit) { onPinnedCardOnScreen(false) }
-            SessionLoadingNote(state.catchUp)
+            CenteredNote(stringResource(R.string.session_loading))
         } else if (state.timeline.isEmpty() && state.echoes.isEmpty() && state.progress == null) {
             LaunchedEffect(Unit) { onPinnedCardOnScreen(false) }
             CenteredNote(stringResource(R.string.thread_empty))

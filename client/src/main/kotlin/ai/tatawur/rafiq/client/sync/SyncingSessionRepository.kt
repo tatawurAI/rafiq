@@ -54,8 +54,8 @@ import kotlin.time.Duration.Companion.seconds
  * - [session] folds the cached events, then holds a socket open while the app is in the foreground. Each
  *   event is cached before it is applied, and every reconnect resumes after the newest applied `seq`
  *   (ADR 0005). A gap in `seq` reconnects at once and replays what was missed.
- * - [openSession] is [session] for the session's view: it shows a loading state until the replay has caught
- *   up, then the chat in one state.
+ * - [openSession] is [session] for the session's view: it shows a loading state, loads the history in one
+ *   request, shows it in one state, and then opens the socket.
  * - [sessions] shows the cached list, then polls `GET /sessions/summaries` while the app is in the
  *   foreground.
  *
@@ -108,38 +108,34 @@ class SyncingSessionRepository(
             var state = SessionReducer.fold(sessionId, store.events(sessionId))
             send(state)
             whileAllowed { paired ->
-                streamCounted(paired, { state }, SocketWatch.None) { next ->
-                    state = next
-                    send(next)
+                counted {
+                    stream(paired, { state }, SocketWatch.None) { next ->
+                        state = next
+                        send(next)
+                    }
                 }
             }
         }
 
     /**
-     * [session] behind a [CatchUpHold]. The target is the `seq` in the cached summary from the list poll. Events
-     * are cached and folded as they arrive, as in [session], but the view sees one state when the fold reaches
-     * the target, the socket has been open and quiet for [QUIET_SOCKET], or the link goes down. After
-     * [SLOW_CATCH_UP] the loading state counts the updates out instead of staying silent.
+     * [session] behind a [CatchUpHold], for the session's view (ADR 0020). It loads the history after the cached
+     * `seq` with `GET /sessions/{id}/events`, caches and folds it, shows it once, and only then opens the socket
+     * for what comes next. Without the history in hand, because the bridge predates the route or could not be
+     * reached, the socket replays it instead and the view still sees one state: when the socket has been quiet
+     * for [QUIET_SOCKET], or when the link goes down and the cache is all there is.
      */
     override fun openSession(sessionId: String): Flow<SessionLoad> =
         channelFlow {
             var state = SessionReducer.fold(sessionId, store.events(sessionId))
-            val target =
-                if (credentials.value == null) 0L else store.summaries().find { it.session.id == sessionId }?.lastSeq
-            val hold = CatchUpHold(state, target ?: 0L)
-            // The socket loop, the quiet timer and the slow timer all report to the hold.
+            val hold = CatchUpHold(state)
+            // The socket loop and the quiet timer both report to the hold.
             val lock = Mutex()
 
             suspend fun show(next: SessionLoad?) {
                 if (next != null) send(next)
             }
             show(hold.first())
-            if (hold.holding) {
-                launch {
-                    delay(SLOW_CATCH_UP)
-                    lock.withLock { show(hold.slow()) }
-                }
-            }
+            if (credentials.value == null) show(hold.release())
             var quiet: Job? = null
             val watch =
                 object : SocketWatch {
@@ -149,7 +145,7 @@ class SyncingSessionRepository(
                         quiet =
                             launch {
                                 delay(QUIET_SOCKET)
-                                lock.withLock { show(hold.nothingMoreComing()) }
+                                lock.withLock { show(hold.release()) }
                             }
                     }
 
@@ -158,16 +154,81 @@ class SyncingSessionRepository(
                     }
 
                     override suspend fun down() {
-                        lock.withLock { show(hold.nothingMoreComing()) }
+                        lock.withLock { show(hold.release()) }
                     }
                 }
             whileAllowed { paired ->
-                streamCounted(paired, { state }, watch) { next ->
-                    state = next
-                    lock.withLock { show(hold.applied(next)) }
+                counted {
+                    val commit: suspend (SessionScreenState) -> Unit = { next ->
+                        state = next
+                        lock.withLock { show(hold.applied(next)) }
+                    }
+                    if (hold.holding) {
+                        link.value = ConnectionState.Connecting
+                        if (loadBacklog(state, commit)) lock.withLock { show(hold.release()) }
+                    }
+                    stream(paired, { state }, watch, commit)
                 }
             }
         }
+
+    /**
+     * Loads the history after [start] in as few requests as the bridge allows. Each answer is cached in one write,
+     * then each event is passed to [commit] as the socket would pass it, so nothing reaches the view before it is
+     * cached (ADR 0005). Returns true when that is the whole history the bridge had, and false when the bridge has
+     * no such route, could not be reached, or sent something the fold cannot continue from. The socket's replay
+     * then picks up from the last committed state.
+     */
+    private suspend fun loadBacklog(
+        start: SessionScreenState,
+        commit: suspend (SessionScreenState) -> Unit,
+    ): Boolean {
+        var state = start
+        var complete = false
+        var more = true
+        while (more) {
+            val page = (api.backlog(start.sessionId, state.lastSeq).noting() as? CommandResult.Ok)?.value ?: break
+            val folded = foldPage(state, page.events)
+            folded.states.forEach { commit(it) }
+            state = folded.states.lastOrNull() ?: state
+            complete = !page.more && !folded.gap
+            // An answer that moved nothing would ask the same question forever.
+            more = page.more && !folded.gap && folded.states.isNotEmpty()
+        }
+        return complete
+    }
+
+    /** Folds one answer of [loadBacklog] into [start] up to any gap, and caches what it folded in one write. */
+    private suspend fun foldPage(
+        start: SessionScreenState,
+        events: List<Event>,
+    ): PageFold {
+        var state = start
+        val applied = mutableListOf<Event>()
+        val states = mutableListOf<SessionScreenState>()
+        var gap = false
+        for (event in events) {
+            when (val reduction = SessionReducer.reduce(state, event)) {
+                is Reduction.Applied -> {
+                    applied += event
+                    state = reduction.state
+                    states += state
+                }
+
+                is Reduction.Ignored -> {
+                    Unit
+                }
+
+                is Reduction.Gap -> {
+                    gap = true
+                    break
+                }
+            }
+        }
+        store.appendAll(applied)
+        applied.forEach(onApplied)
+        return PageFold(states, gap)
+    }
 
     override suspend fun agents(): CommandResult<List<String>> = api.agents().noting()
 
@@ -288,15 +349,11 @@ class SyncingSessionRepository(
         return result.value.toListItems()
     }
 
-    private suspend fun streamCounted(
-        paired: BridgeCredentials,
-        current: () -> SessionScreenState,
-        watch: SocketWatch,
-        commit: suspend (SessionScreenState) -> Unit,
-    ) {
+    /** Runs [block] as one of [openSockets], so the list poll leaves the link state to it. */
+    private suspend fun counted(block: suspend () -> Unit) {
         openSockets.incrementAndGet()
         try {
-            stream(paired, current, watch, commit)
+            block()
         } finally {
             openSockets.decrementAndGet()
         }
@@ -523,6 +580,12 @@ class SyncingSessionRepository(
         val held: Boolean,
     )
 
+    /** One answer folded: the state after each event that applied, and whether it stopped at a gap. */
+    private data class PageFold(
+        val states: List<SessionScreenState>,
+        val gap: Boolean,
+    )
+
     private class StreamBroken(
         val end: StreamEnd,
     ) : Exception()
@@ -539,12 +602,8 @@ class SyncingSessionRepository(
         const val LONGEST_BACKOFF = Int.MAX_VALUE / 2
 
         // Your server replays straight from its log, with no gaps between frames. Half a second of silence on an
-        // open socket means the replay is over, even when the summary's target was ahead of the log.
+        // open socket means the replay is over.
         val QUIET_SOCKET = 500.milliseconds
-
-        // A plain loading state reads as working for a few seconds; around ten, people start to wonder whether
-        // it is stuck. From then on the loading state counts the updates, so you can see it is moving.
-        val SLOW_CATCH_UP = 10.seconds
     }
 }
 

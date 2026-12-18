@@ -1,5 +1,6 @@
 package ai.tatawur.rafiq.protocol.api
 
+import ai.tatawur.rafiq.protocol.Event
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.Session
 import kotlinx.serialization.SerialName
@@ -184,6 +185,23 @@ data class Accepted(
 data class Health(
     @SerialName("status") val status: String,
     @SerialName("version") val version: String,
+)
+
+/**
+ * The answer to `GET /sessions/{id}/events?after=<seq>`: a session's stored events after a `seq`, in one body.
+ * The app loads a session's history this way when you open it, then opens `WS /events` after [lastSeq] for
+ * what happens next. See ADR 0020.
+ *
+ * @property events the events after the requested `seq`, oldest first, with no gaps.
+ * @property lastSeq the `seq` of the last event in [events], or the requested `after` when [events] is empty.
+ *   The next request, or the socket, continues after it.
+ * @property more true when the bridge stopped at its size cap and more events follow. Ask again after [lastSeq].
+ */
+@Serializable
+data class SessionBacklog(
+    @SerialName("events") val events: List<Event> = emptyList(),
+    @SerialName("last_seq") val lastSeq: Long = 0,
+    @SerialName("more") val more: Boolean = false,
 )
 
 /**

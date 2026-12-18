@@ -20,6 +20,7 @@ import ai.tatawur.rafiq.bridge.server.EventStreamer
 import ai.tatawur.rafiq.bridge.server.InMemoryConnectionRegistry
 import ai.tatawur.rafiq.bridge.server.LoggingAuditLog
 import ai.tatawur.rafiq.bridge.server.PerDeviceRateLimit
+import ai.tatawur.rafiq.bridge.server.backlogRoute
 import ai.tatawur.rafiq.bridge.server.devRoutes
 import ai.tatawur.rafiq.bridge.server.deviceRoutes
 import ai.tatawur.rafiq.bridge.server.eventsRoute
@@ -119,6 +120,7 @@ fun Application.bridgeModule(
     routing {
         sessionRoutes(sessions, audit, deviceOf)
         eventsRoute(log, EventStreamer(log), sessions::isVisible, connections, deviceOf)
+        backlogRoute(log, sessions::isVisible)
         terminal?.routes(this, connections, deviceOf, audit)
         devices?.let { deviceRoutes(it) }
         hooks?.let { hookRoutes(it, sessions, deviceOf, audit) }

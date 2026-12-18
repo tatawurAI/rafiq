@@ -72,7 +72,8 @@ object PreviewErrorCodes {
  * opens it like any preview, through `POST /previews/{id}/open`.
  *
  * @property url the preview's public origin on your server. It carries no ticket and is not opened directly.
- * @property label what is listening, as `<command name> on port <n>`. Untrusted text, shown as plain text.
+ * @property label what is listening, as in [ai.tatawur.rafiq.protocol.OpenPort.label]. Untrusted text, shown as
+ *   plain text.
  * @property port the port the dev server listens on, on your server.
  */
 @Serializable
@@ -86,7 +87,8 @@ data class PortPreviewResponse(
 /**
  * A preview that holds a slot, in a [SlotsBusyError]. The app offers to close the one used least recently.
  *
- * @property label what is listening, as `<command name> on port <n>`. Untrusted text, shown as plain text.
+ * @property label what is listening, as in [ai.tatawur.rafiq.protocol.OpenPort.label]. Untrusted text, shown as
+ *   plain text.
  * @property lastUsedAtMs when a request last went through the preview, or when it opened if none has, in
  *   milliseconds since the Unix epoch.
  */

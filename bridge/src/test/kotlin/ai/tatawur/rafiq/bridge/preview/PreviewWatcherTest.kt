@@ -4,6 +4,7 @@ import ai.tatawur.rafiq.bridge.net.FakeSessionPorts
 import ai.tatawur.rafiq.bridge.net.SessionRoots
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.OpenPort
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -76,7 +77,7 @@ class PreviewWatcherTest {
             assertEquals("ses_a", session)
             assertEquals(preview.id, event.id)
             assertEquals("https://server.example.ts.net:8443/", event.url)
-            assertEquals("node on port 5173", event.label)
+            assertEquals("node - 5173", event.label)
             assertEquals(5173, event.port)
             assertEquals(listOf(slotA), listeners.opened.map { it.slot })
         }
@@ -301,7 +302,7 @@ class PreviewWatcherTest {
             started()
             ports.listen("ses_a", 5173, command = "node")
             runCurrent()
-            assertEquals(listOf(listOf(OpenPort(5173, "node on port 5173"))), portLists())
+            assertEquals(listOf(listOf(OpenPort(5173, "node - 5173"))), portLists())
 
             // The agent's own listener and Rafiq's own ports are never in the list, so nothing changes.
             ports.listen("ses_a", 58130, command = "claude")
@@ -315,9 +316,9 @@ class PreviewWatcherTest {
             afterWindow()
             assertEquals(
                 listOf(
-                    listOf(OpenPort(5173, "node on port 5173")),
-                    listOf(OpenPort(5173, "node on port 5173"), OpenPort(8000, "python3 on port 8000")),
-                    listOf(OpenPort(8000, "python3 on port 8000")),
+                    listOf(OpenPort(5173, "node - 5173")),
+                    listOf(OpenPort(5173, "node - 5173"), OpenPort(8000, "python3 - 8000")),
+                    listOf(OpenPort(8000, "python3 - 8000")),
                 ),
                 portLists(),
             )
@@ -339,7 +340,7 @@ class PreviewWatcherTest {
 
             val windows = (60_000 / PreviewWatcher.PUBLISH_EVERY.inWholeMilliseconds).toInt() + 2
             assertTrue(portLists().size <= windows, "${portLists().size} lists for 30 changes")
-            assertEquals(listOf(OpenPort(8000, "python3 on port 8000")), portLists().last())
+            assertEquals(listOf(OpenPort(8000, "python3 - 8000")), portLists().last())
         }
 
     @Test
@@ -361,14 +362,14 @@ class PreviewWatcherTest {
             runCurrent()
             val preview = watcher.opened("ses_a", 5173)
             afterWindow()
-            assertEquals(listOf(OpenPort(5173, "node on port 5173", preview.id)), portLists().last())
+            assertEquals(listOf(OpenPort(5173, "node - 5173", preview.id)), portLists().last())
             // The preview event comes first, so the app knows the id the list names.
             val kinds = events.map { it.second::class.simpleName }
             assertTrue(kinds.indexOf("PreviewAvailable") < kinds.lastIndexOf("SessionPortsChanged"), kinds.toString())
 
             watcher.close(preview.id)
             afterWindow()
-            assertEquals(listOf(OpenPort(5173, "node on port 5173")), portLists().last())
+            assertEquals(listOf(OpenPort(5173, "node - 5173")), portLists().last())
             assertEquals(3, portLists().size)
         }
 
@@ -398,12 +399,69 @@ class PreviewWatcherTest {
     @Test
     fun a_hostile_process_name_becomes_a_short_printable_label() {
         val bidi = "‮gnp.exe"
-        val label = PreviewWatcher.label("evil\u0000\u001b[31m$bidi" + "x".repeat(10_240), 5173)
+        val label = PreviewWatcher.label("evil\u0000\u001b[31m$bidi" + "x".repeat(10_240), null, 5173)
         assertTrue(label.length <= PreviewWatcher.MAX_LABEL, label)
         assertTrue(label.all { it in ' '..'~' }, label)
-        assertTrue(label.endsWith(" on port 5173"), label)
-        assertEquals("process on port 80", PreviewWatcher.label("\u0007‏", 80))
+        assertTrue(label.endsWith(" - 5173"), label)
+        assertEquals("process - 80", PreviewWatcher.label("\u0007‏", null, 80))
     }
+
+    @Test
+    fun a_label_names_the_folder_so_two_servers_of_one_command_differ() {
+        assertEquals("node - weather-app - 5173", PreviewWatcher.label("node", "weather-app", 5173))
+        assertEquals("node - docs-site - 3000", PreviewWatcher.label("node", "docs-site", 3000))
+        assertEquals("python3 - 8000", PreviewWatcher.label("python3", null, 8000))
+        // A folder that cleans to nothing is left out, not shown empty.
+        assertEquals("python3 - 8000", PreviewWatcher.label("python3", "\u202e\u0007", 8000))
+    }
+
+    @Test
+    fun a_long_or_hostile_folder_is_cut_and_marked_and_the_port_stays_whole() {
+        val label = PreviewWatcher.label("x".repeat(200), "\u001b[31m‮" + "f".repeat(10_240), 65535)
+
+        assertTrue(label.length <= PreviewWatcher.MAX_LABEL, label)
+        assertTrue(label.all { it in ' '..'~' }, label)
+        assertTrue(label.endsWith(".. - 65535"), label)
+        assertTrue(label.startsWith("x".repeat(PreviewWatcher.MAX_COMMAND_WITH_FOLDER) + " - [31m"), label)
+    }
+
+    @Test
+    fun the_folder_is_looked_up_once_per_new_port_and_named_in_the_list_and_the_preview() =
+        runTest {
+            val asked = mutableListOf<Set<Long>>()
+            val folders =
+                PortFolders(
+                    { pids ->
+                        asked += pids
+                        pids.associateWith { "/srv/projects/weather-app" }
+                    },
+                    home = "/home/someone",
+                    io = Dispatchers.Unconfined,
+                )
+            val watcher =
+                PreviewWatcher(
+                    ports,
+                    PreviewRegistry(listOf(slotA), "server.example.ts.net"),
+                    PreviewTickets(),
+                    listeners,
+                    { session, payload -> events += session to payload },
+                    log = {},
+                    folders = folders,
+                )
+            watcher.start(backgroundScope, sessions)
+            ports.listen("ses_a", 5173, pid = 4242)
+            runCurrent()
+            ports.listen("ses_a", 8000, pid = 4343, command = "python3")
+            runCurrent()
+            watcher.opened("ses_a", 5173)
+
+            assertEquals(listOf(setOf(4242L), setOf(4343L)), asked)
+            assertEquals("node - weather-app - 5173", available().single().second.label)
+            assertEquals(
+                listOf(OpenPort(5173, "node - weather-app - 5173", available().single().second.id)),
+                portLists().last().filter { it.port == 5173 },
+            )
+        }
 
     @Test
     fun a_watch_that_ends_for_a_live_session_starts_again_after_ten_seconds() =

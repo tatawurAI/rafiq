@@ -1,5 +1,6 @@
 package ai.tatawur.rafiq.bridge.auth
 
+import ai.tatawur.rafiq.bridge.server.receiveCapped
 import ai.tatawur.rafiq.bridge.sessions.SessionException
 import ai.tatawur.rafiq.protocol.api.ApiError
 import ai.tatawur.rafiq.protocol.api.ApiErrorDetail
@@ -11,16 +12,11 @@ import ai.tatawur.rafiq.protocol.api.SignInStartResponse
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
-import io.ktor.server.plugins.PayloadTooLargeException
-import io.ktor.server.request.contentLength
 import io.ktor.server.request.receive
-import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.post
-import io.ktor.utils.io.readBuffer
-import kotlinx.io.readByteArray
 
 /**
  * `POST /auth/{id}/callback`: your phone hands over the localhost redirect its sign-in browser caught, and the
@@ -97,24 +93,6 @@ fun Route.signInStartRoutes(
             }
         }
     }
-}
-
-/** Reads the body, or throws [PayloadTooLargeException] after [onTooLarge] once it is longer than [limit] bytes. */
-private suspend fun ApplicationCall.receiveCapped(
-    limit: Int,
-    onTooLarge: () -> Unit,
-): ByteArray {
-    val declared = request.contentLength()
-    if (declared != null && declared > limit) {
-        onTooLarge()
-        throw PayloadTooLargeException(limit.toLong())
-    }
-    val bytes = receiveChannel().readBuffer(limit + 1L).readByteArray()
-    if (bytes.size > limit) {
-        onTooLarge()
-        throw PayloadTooLargeException(limit.toLong())
-    }
-    return bytes
 }
 
 private suspend fun ApplicationCall.respondOutcome(outcome: AuthCallbacks.Outcome) {

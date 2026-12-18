@@ -44,6 +44,7 @@ sealed interface OpenResult {
  * @param append writes an event to a session's log.
  * @param deviceActive true when the device exists and is not revoked, from the device store, never cached.
  * @param isSignInPort true when a port is the callback port of an open sign-in flow of the session.
+ * @param folders the folder each port's process runs in, for its label. None by default.
  */
 @Suppress("LongParameterList") // The collaborators the parts need, each from a different part of start-up.
 class Previews(
@@ -57,6 +58,7 @@ class Previews(
     scope: CoroutineScope,
     isSignInPort: suspend (sessionId: String, port: Int) -> Boolean = { _, _ -> false },
     limits: ProxyLimits = ProxyLimits(),
+    folders: PortFolders = PortFolders.NONE,
     private val now: () -> Long = System::currentTimeMillis,
     log: (String) -> Unit = { logger.info(it) },
     warn: (String) -> Unit = { logger.warn(it) },
@@ -92,7 +94,7 @@ class Previews(
     val registry = PreviewRegistry(slots, host)
 
     /** Follows ports as they come and go, opens previews when asked, and ends them. */
-    val watcher: PreviewWatcher = PreviewWatcher(ports, registry, tickets, proxy, append, isSignInPort, log)
+    val watcher: PreviewWatcher = PreviewWatcher(ports, registry, tickets, proxy, append, isSignInPort, log, folders)
 
     /** Ends previews with no request for 15 minutes. */
     val idleEnd = PreviewIdleEnd(registry::all, proxy::lastUsedAt, { watcher.close(it) }, now)
@@ -125,10 +127,14 @@ class Previews(
         proxy.closeAll()
     }
 
-    /** A fresh ticket for [deviceId] into [previewId], as the URL the app loads. */
+    /**
+     * A fresh ticket for [deviceId] into [previewId], as the URL the app loads. The ticket lands on [path], which the
+     * caller has already passed through [PreviewPath.accept].
+     */
     fun open(
         previewId: String,
         deviceId: String,
+        path: String = PreviewPath.ROOT,
     ): OpenResult =
         when (val found = registry.lookup(previewId)) {
             PreviewLookup.Unknown -> {
@@ -140,7 +146,7 @@ class Previews(
             }
 
             is PreviewLookup.Open -> {
-                val ticket = tickets.issue(found.preview.id, deviceId)
+                val ticket = tickets.issue(found.preview.id, deviceId, path)
                 val url = "${found.preview.origin}${PreviewProxy.ENTER_PATH}?ticket=${ticket.value}"
                 OpenResult.Opened(found.preview, PreviewOpenResponse(url, ticket.expiresAtMs))
             }

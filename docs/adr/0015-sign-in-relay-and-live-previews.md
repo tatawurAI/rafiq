@@ -4,6 +4,8 @@
 
 Proposed, 2026-12-06. Builds on [ADR 0012](0012-https-through-tailscale-serve.md) and [ADR 0013](0013-agents-in-tmux.md). It supersedes nothing. It settles the two features that ADR 0013 left to this milestone: the sign-in relay and live previews, for ACP sessions and for tmux sessions. It amends one statement of ADR 0013, that pane text is read only to check the input box (see "Device-code detection in tmux sessions").
 
+Amended by [ADR 0019](0019-preview-paths-and-folder-labels.md): a port's label names its folder, and `/__rafiq/enter` redirects to the path the open request asked for.
+
 ## Context
 
 Two features in milestone 5 let your phone reach into your server in a new way.

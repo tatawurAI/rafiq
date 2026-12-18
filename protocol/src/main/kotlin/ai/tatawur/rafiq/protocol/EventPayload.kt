@@ -187,8 +187,9 @@ sealed interface EventPayload {
      * @property url the preview's public origin on your server. It carries no ticket and must not be opened
      *   directly: the proxy refuses it without a cookie. The app calls `POST /previews/{id}/open` and loads the
      *   URL that answer returns.
-     * @property label what is listening, as `<command name> on port <n>`. It comes from the process name, so it is
-     *   untrusted text and the app shows it as plain text.
+     * @property label what is listening, as `<command> - <folder> - <port>`, or `<command> - <port>` when the
+     *   folder is not known. It comes from the process and its folder, so it is untrusted text and the app shows it as
+     *   plain text. An older bridge sends `<command> on port <port>`.
      * @property port the port the dev server listens on, on your server.
      */
     @Serializable

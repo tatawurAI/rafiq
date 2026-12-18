@@ -40,6 +40,8 @@ import kotlin.time.Duration.Companion.seconds
  * @param proxies starts and stops the listener of a slot.
  * @param isSignInPort true when the port is the callback port of an open sign-in flow of the session. Such a port
  *   is never a preview, because a login tool's one-shot listener is not a web page.
+ * @param folders the folder each port's process runs in, for its label. Looked up once per new port, outside the
+ *   lock, so a slow tool never holds up the rest.
  * @param log where operational lines go. Never a ticket or cookie: this class never sees one.
  * @param restartAfter how long a session waits before its ended watch starts again, so a failing tool is not run in
  *   a tight loop.
@@ -53,6 +55,7 @@ class PreviewWatcher(
     private val append: suspend (sessionId: String, payload: EventPayload) -> Unit,
     private val isSignInPort: suspend (sessionId: String, port: Int) -> Boolean = { _, _ -> false },
     private val log: (String) -> Unit = { logger.info(it) },
+    private val folders: PortFolders = PortFolders.NONE,
     private val restartAfter: Duration = WATCH_RESTART,
     private val confirmWithin: Duration = CONFIRM_WITHIN,
     private val publishEvery: Duration = PUBLISH_EVERY,
@@ -133,10 +136,13 @@ class PreviewWatcher(
     internal suspend fun update(
         sessionId: String,
         list: List<SessionPort>,
-    ) = lock.withLock {
-        current[sessionId] = list
-        reconcile()
-        publish(sessionId, paced = true)
+    ) {
+        folders.learn(list)
+        lock.withLock {
+            current[sessionId] = list
+            reconcile()
+            publish(sessionId, paced = true)
+        }
     }
 
     /** The session ended or is no longer watched: its previews end. */
@@ -181,6 +187,7 @@ class PreviewWatcher(
     ): PortRequest {
         val check = ports.check(sessionId, port)
         if (check !is PortCheck.Eligible || isAgentItself(check.port)) return PortRequest.NotEligible
+        folders.learn(listOf(check.port))
         return lock.withLock {
             val existing = registry.all().firstOrNull { it.port == port }
             when {
@@ -215,7 +222,7 @@ class PreviewWatcher(
         port: SessionPort,
     ): PortRequest {
         val preview =
-            registry.claim(sessionId, port.port, label(port.command, port.port), proxies::open)
+            registry.claim(sessionId, port.port, label(port), proxies::open)
                 ?: return PortRequest.SlotsBusy(registry.all())
         if (current[sessionId]?.none { it.port == port.port } != false) {
             unconfirmed += preview.id
@@ -261,6 +268,9 @@ class PreviewWatcher(
         }
     }
 
+    /** [port]'s label, with the folder [folders] already found for it. */
+    private fun label(port: SessionPort): String = label(port.command, folders.folder(port), port.port)
+
     private suspend fun endPreview(preview: Preview) {
         registry.end(preview.id) ?: return
         unconfirmed -= preview.id
@@ -282,7 +292,7 @@ class PreviewWatcher(
             current[sessionId]
                 .orEmpty()
                 .filter { !isAgentItself(it) && !isSignInPort(sessionId, it.port) }
-                .map { OpenPort(it.port, label(it.command, it.port), previews[it.port]?.id) }
+                .map { OpenPort(it.port, label(it), previews[it.port]?.id) }
         val unlisted =
             previews.values
                 .filter { p ->
@@ -357,25 +367,42 @@ class PreviewWatcher(
         /** The longest label, in characters. */
         const val MAX_LABEL = 60
 
+        /** The longest command name in a label that also names a folder, so the folder keeps room. */
+        const val MAX_COMMAND_WITH_FOLDER = 24
+
+        /** Between the parts of a label. Plain ASCII, like the rest of it. */
+        const val SEPARATOR = " - "
+
+        /** Ends a folder name cut short to fit. */
+        private const val CUT = ".."
+
         /**
-         * `<command> on port <n>`, from an untrusted process name: printable ASCII only, so no control characters,
-         * bidi marks or look-alike letters, and at most [MAX_LABEL] characters in all.
+         * `<command> - <folder> - <port>`, or `<command> - <port>` when [folder] is null or cleans to nothing, from an
+         * untrusted process name and folder name. Each is printable ASCII only, so no control characters, bidi marks
+         * or look-alike letters, and the label is at most [MAX_LABEL] characters. The port is always whole: a long
+         * folder is cut and ends in `..`, and a command name is cut to [MAX_COMMAND_WITH_FOLDER] when a folder
+         * follows it.
          */
         fun label(
             command: String,
+            folder: String?,
             port: Int,
         ): String {
-            val suffix = " on port $port"
-            val name =
-                command
-                    .take(MAX_SCANNED)
-                    .filter { it in ' '..'~' }
-                    .trim()
-                    .take(MAX_LABEL - suffix.length)
-                    .trim()
-                    .ifEmpty { "process" }
-            return name + suffix
+            val suffix = "$SEPARATOR$port"
+            val dir = folder?.let(::printable)?.ifEmpty { null }
+            val room = if (dir == null) MAX_LABEL - suffix.length else MAX_COMMAND_WITH_FOLDER
+            val name = printable(command).take(room).trim().ifEmpty { "process" }
+            if (dir == null) return name + suffix
+            val left = MAX_LABEL - name.length - SEPARATOR.length - suffix.length
+            val shown = if (dir.length <= left) dir else dir.take(left - CUT.length).trim() + CUT
+            return name + SEPARATOR + shown + suffix
         }
+
+        private fun printable(text: String): String =
+            text
+                .take(MAX_SCANNED)
+                .filter { it in ' '..'~' }
+                .trim()
 
         // A name longer than this cannot change the label, so the rest is never looked at.
         private const val MAX_SCANNED = 4096

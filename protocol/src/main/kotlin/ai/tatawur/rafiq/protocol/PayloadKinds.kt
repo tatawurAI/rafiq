@@ -256,8 +256,9 @@ const val QUESTION_ANSWERS_OPTION: String = "answers"
  * One port of an [EventPayload.SessionPortsChanged].
  *
  * @property port the port on your server that a process of the session listens on.
- * @property label what is listening, as `<command name> on port <n>`. It comes from the process name, so it is
- *   untrusted text and the app shows it as plain text.
+ * @property label what is listening, as `<command> - <folder> - <port>`, or `<command> - <port>` when the folder
+ *   is not known. It comes from the process and its folder, so it is untrusted text and the app shows it as plain
+ *   text. An older bridge sends `<command> on port <port>`.
  * @property previewId the [EventPayload.PreviewAvailable.id] of the preview open on this port, so the app offers
  *   "Open again" instead of claiming a new slot. Null when no preview is open on it.
  */

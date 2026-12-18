@@ -7,6 +7,7 @@ import ai.tatawur.rafiq.bridge.server.ConnectionRegistry
 import ai.tatawur.rafiq.bridge.server.TailscaleIdentityCheck
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
+import ai.tatawur.rafiq.protocol.api.PreviewPath
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job

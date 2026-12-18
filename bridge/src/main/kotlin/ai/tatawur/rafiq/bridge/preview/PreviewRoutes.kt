@@ -10,6 +10,7 @@ import ai.tatawur.rafiq.protocol.api.BusyPreview
 import ai.tatawur.rafiq.protocol.api.PortPreviewResponse
 import ai.tatawur.rafiq.protocol.api.PreviewErrorCodes
 import ai.tatawur.rafiq.protocol.api.PreviewOpenRequest
+import ai.tatawur.rafiq.protocol.api.PreviewPath
 import ai.tatawur.rafiq.protocol.api.SlotsBusyError
 import ai.tatawur.rafiq.protocol.protocolJson
 import io.ktor.http.HttpHeaders

@@ -1,8 +1,10 @@
-package ai.tatawur.rafiq.bridge.preview
+package ai.tatawur.rafiq.protocol.api
 
 /**
- * The path a preview opens at, from `POST /previews/{id}/open` (ADR 0019). The proxy sends it as the `Location` of
- * the `303` that follows the ticket swap, so it must stay on the preview's own origin and never name another one.
+ * The one check of the path a preview opens at, the [PreviewOpenRequest.path] of `POST /previews/{id}/open` (ADR
+ * 0019). Your server runs it before it issues a ticket, and the app runs it on what you type in the address bar, so
+ * both always agree. The preview's proxy sends the path as the `Location` of the `303` that follows the ticket swap,
+ * so it must stay on the preview's own origin and never name another one.
  *
  * Accepted only when all of these hold:
  *
@@ -12,11 +14,11 @@ package ai.tatawur.rafiq.bridge.preview
  *   ASCII, so the `Location` header cannot be split or misread. Anything else is percent-encoded by the app;
  * - it has no `#` fragment, which the browser keeps to itself anyway;
  * - it has no `.` or `..` segment, also percent-encoded, which a browser would resolve to another path first;
- * - it does not start with the proxy's own [PreviewProxy.RESERVED_PREFIX];
+ * - it does not start with the proxy's own [RESERVED_PREFIX];
  * - it is at most [MAX_CHARS] characters.
  *
  * A path that starts with one `/` and is not `/\` holds no scheme and no host, so the redirect can only land on the
- * preview's origin. The path itself is never logged: its query can carry a token.
+ * preview's origin. Never log the path: its query can carry a token.
  */
 object PreviewPath {
     /** The longest path accepted, in characters, query included. */
@@ -24,6 +26,9 @@ object PreviewPath {
 
     /** Where a preview opens when the request names no path. */
     const val ROOT = "/"
+
+    /** The paths the preview's proxy answers itself and never forwards, such as the ticket swap. */
+    const val RESERVED_PREFIX = "/__rafiq/"
 
     /** The path to land on: [ROOT] for null, [path] when it is accepted, and null when it is refused. */
     fun accept(path: String?): String? =
@@ -33,7 +38,7 @@ object PreviewPath {
             path.startsWith("//") || '\\' in path || '#' in path -> null
             path.any { it !in '!'..'~' } -> null
             hasDotSegment(path.substringBefore('?')) -> null
-            path.startsWith(PreviewProxy.RESERVED_PREFIX) -> null
+            path.startsWith(RESERVED_PREFIX) -> null
             else -> path
         }
 

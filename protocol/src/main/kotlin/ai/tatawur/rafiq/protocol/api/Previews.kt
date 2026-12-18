@@ -9,9 +9,9 @@ import kotlinx.serialization.Serializable
  * that sends no body keeps working.
  *
  * @property path the path on the preview's own origin, with an optional `?query`, for example `/api/health?full=1`.
- *   Null or absent means `/`. Your server accepts only a same-origin path: it starts with one `/`, has no backslash,
- *   no `#` fragment, no control or non-ASCII characters (percent-encode them), is at most 2048 characters, and does
- *   not start with `/__rafiq/`. Anything else is a 400 with [PreviewErrorCodes.INVALID_PREVIEW_PATH].
+ *   Null or absent means `/`. Your server accepts only a path that [PreviewPath.accept] accepts, a path on the
+ *   preview's own origin. Anything else is a 400 with [PreviewErrorCodes.INVALID_PREVIEW_PATH]. The app runs the
+ *   same check before it sends one.
  */
 @Serializable
 data class PreviewOpenRequest(

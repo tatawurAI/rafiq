@@ -6,6 +6,7 @@ import ai.tatawur.rafiq.bridge.net.SessionPorts
 import ai.tatawur.rafiq.bridge.server.AuditLog
 import ai.tatawur.rafiq.bridge.server.ConnectionRegistry
 import ai.tatawur.rafiq.bridge.server.TailscaleIdentityCheck
+import ai.tatawur.rafiq.protocol.api.PreviewPath
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -383,7 +384,7 @@ class PreviewProxy(
             return Decision.Refuse(FORBIDDEN, "origin")
         }
         if (head.path == ENTER_PATH) return Decision.Enter
-        if (head.path.startsWith(RESERVED_PREFIX)) return Decision.Refuse(NOT_FOUND, "reserved path")
+        if (head.path.startsWith(PreviewPath.RESERVED_PREFIX)) return Decision.Refuse(NOT_FOUND, "reserved path")
         val device =
             cookies(head, slot.cookieName).firstNotNullOfOrNull { tickets.deviceFor(it, slot.preview.id) }
                 ?: return Decision.Refuse(FORBIDDEN, "no valid cookie")
@@ -779,10 +780,7 @@ class PreviewProxy(
         const val COOKIE_PREFIX = "__Host-rafiq_pv_"
 
         /** Where a ticket is exchanged for the cookie. */
-        const val ENTER_PATH = "/__rafiq/enter"
-
-        /** The paths the proxy answers itself and never forwards. A preview never opens at one. */
-        const val RESERVED_PREFIX = "/__rafiq/"
+        const val ENTER_PATH = "${PreviewPath.RESERVED_PREFIX}enter"
 
         /** The kind a forwarded connection is registered as in the connection registry. */
         const val CONNECTION_KIND = "preview"

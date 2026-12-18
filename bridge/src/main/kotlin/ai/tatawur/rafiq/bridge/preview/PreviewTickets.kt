@@ -1,5 +1,6 @@
 package ai.tatawur.rafiq.bridge.preview
 
+import ai.tatawur.rafiq.protocol.api.PreviewPath
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64

@@ -1,5 +1,6 @@
-package ai.tatawur.rafiq.bridge.preview
+package ai.tatawur.rafiq.protocol
 
+import ai.tatawur.rafiq.protocol.api.PreviewPath
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull

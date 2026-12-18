@@ -23,15 +23,20 @@ class RoomEventStore(
         }
 
     override suspend fun append(event: Event) {
-        dao.putEvent(
-            EventRow(
-                sessionId = event.sessionId,
-                seq = event.seq,
-                timestampMs = event.timestampMs,
-                payloadJson = protocolJson.encodeToString(EventPayload.serializer(), event.payload),
-            ),
-        )
+        dao.putEvent(event.toRow())
     }
+
+    override suspend fun appendAll(events: List<Event>) {
+        if (events.isNotEmpty()) dao.putEvents(events.map { it.toRow() })
+    }
+
+    private fun Event.toRow() =
+        EventRow(
+            sessionId = sessionId,
+            seq = seq,
+            timestampMs = timestampMs,
+            payloadJson = protocolJson.encodeToString(EventPayload.serializer(), payload),
+        )
 
     override suspend fun summaries(): List<SessionSummary> =
         dao.summaries().mapNotNull { row ->

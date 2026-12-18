@@ -14,6 +14,7 @@ import ai.tatawur.rafiq.protocol.api.TerminalHistory
 import ai.tatawur.rafiq.protocol.api.UploadedImage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 
 /**
  * What the screens use to read and steer sessions. The app's data layer implements it over Room,
@@ -34,6 +35,13 @@ interface SessionRepository {
      * it after the cached `lastSeq` on every reconnect, and caches each event before applying it.
      */
     fun session(sessionId: String): Flow<SessionScreenState>
+
+    /**
+     * One session for its view: [SessionLoad.Loading] while the history the cache is missing loads, then
+     * [SessionLoad.Ready] once with the loaded state, and live after that. A repository with nothing to load
+     * reports every state of [session] as ready.
+     */
+    fun openSession(sessionId: String): Flow<SessionLoad> = session(sessionId).map { SessionLoad.Ready(it) }
 
     /** The agents the bridge can start, for "New session". */
     suspend fun agents(): CommandResult<List<String>>

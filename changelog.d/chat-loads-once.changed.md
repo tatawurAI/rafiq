@@ -1,0 +1,1 @@
+Opening a session now shows "Loading session" while its history loads in one request, then draws the chat once, instead of streaming in every missed update. With your server out of reach, the chat you already have shows, with the connection banner. A bridge from before this release still works: the chat loads over the socket and is drawn once.

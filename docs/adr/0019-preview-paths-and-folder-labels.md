@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed, 2026-12-17. Amends two parts of [ADR 0015](0015-sign-in-relay-and-live-previews.md): the label of a port, and the redirect after the ticket swap at `/__rafiq/enter`. Builds on [ADR 0017](0017-open-what-a-session-shows.md). Every other rule of ADR 0015 and ADR 0017 stays as written.
+Accepted, 2026-12-18, by the maintainer. Proposed 2026-12-17. Amends two parts of [ADR 0015](0015-sign-in-relay-and-live-previews.md): the label of a port, and the redirect after the ticket swap at `/__rafiq/enter`. Builds on [ADR 0017](0017-open-what-a-session-shows.md). Every other rule of ADR 0015 and ADR 0017 stays as written.
 
 ## Context
 

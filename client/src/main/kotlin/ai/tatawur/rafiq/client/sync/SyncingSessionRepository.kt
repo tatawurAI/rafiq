@@ -5,6 +5,7 @@ import ai.tatawur.rafiq.client.ConnectionState
 import ai.tatawur.rafiq.client.PortOpen
 import ai.tatawur.rafiq.client.Reduction
 import ai.tatawur.rafiq.client.SessionListItem
+import ai.tatawur.rafiq.client.SessionLoad
 import ai.tatawur.rafiq.client.SessionReducer
 import ai.tatawur.rafiq.client.SessionRepository
 import ai.tatawur.rafiq.client.SessionScreenState
@@ -23,6 +24,7 @@ import ai.tatawur.rafiq.protocol.api.UploadedImage
 import ai.tatawur.rafiq.protocol.protocolJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -36,10 +38,13 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -49,6 +54,8 @@ import kotlin.time.Duration.Companion.seconds
  * - [session] folds the cached events, then holds a socket open while the app is in the foreground. Each
  *   event is cached before it is applied, and every reconnect resumes after the newest applied `seq`
  *   (ADR 0005). A gap in `seq` reconnects at once and replays what was missed.
+ * - [openSession] is [session] for the session's view: it shows a loading state, loads the history in one
+ *   request, shows it in one state, and then opens the socket.
  * - [sessions] shows the cached list, then polls `GET /sessions/summaries` while the app is in the
  *   foreground.
  *
@@ -101,17 +108,97 @@ class SyncingSessionRepository(
             var state = SessionReducer.fold(sessionId, store.events(sessionId))
             send(state)
             whileAllowed { paired ->
-                openSockets.incrementAndGet()
-                try {
-                    stream(paired, { state }) { next ->
+                counted {
+                    stream(paired, { state }, SocketWatch.None) { next ->
                         state = next
                         send(next)
                     }
-                } finally {
-                    openSockets.decrementAndGet()
                 }
             }
         }
+
+    /**
+     * [session] behind a [CatchUpHold], for the session's view (ADR 0020). It loads the history after the cached
+     * `seq` with `GET /sessions/{id}/events`, caches and folds it, shows it once, and only then opens the socket
+     * for what comes next. Without the history in hand, because the bridge predates the route or could not be
+     * reached, the socket replays it instead and the view still sees one state: when the socket has been quiet
+     * for [QUIET_SOCKET], or when the link goes down and the cache is all there is.
+     */
+    override fun openSession(sessionId: String): Flow<SessionLoad> =
+        channelFlow {
+            var state = SessionReducer.fold(sessionId, store.events(sessionId))
+            val hold = CatchUpHold(state)
+            // The socket loop and the quiet timer both report to the hold.
+            val lock = Mutex()
+
+            suspend fun show(next: SessionLoad?) {
+                if (next != null) send(next)
+            }
+            show(hold.first())
+            if (credentials.value == null) show(hold.release())
+            var quiet: Job? = null
+            val watch =
+                object : SocketWatch {
+                    override fun heard() {
+                        quiet?.cancel()
+                        if (!hold.holding) return
+                        quiet =
+                            launch {
+                                delay(QUIET_SOCKET)
+                                lock.withLock { show(hold.release()) }
+                            }
+                    }
+
+                    override fun closed() {
+                        quiet?.cancel()
+                    }
+
+                    override suspend fun down() {
+                        lock.withLock { show(hold.release()) }
+                    }
+                }
+            whileAllowed { paired ->
+                counted {
+                    val commit: suspend (SessionScreenState) -> Unit = { next ->
+                        state = next
+                        lock.withLock { show(hold.applied(next)) }
+                    }
+                    if (hold.holding) {
+                        link.value = ConnectionState.Connecting
+                        if (loadBacklog(state, commit)) lock.withLock { show(hold.release()) }
+                    }
+                    stream(paired, { state }, watch, commit)
+                }
+            }
+        }
+
+    /**
+     * Loads the history after [start] in as few requests as the bridge allows. Each answer is folded, cached in one
+     * write, and passed to [commit] as one state, so nothing reaches the view before it is cached (ADR 0005) and
+     * the phone never holds more than one state per answer. Returns true when that is the whole history the bridge
+     * had, and false when the bridge has no such route, could not be reached, or sent something the fold cannot
+     * continue from. The socket's replay then picks up from the last committed state.
+     */
+    private suspend fun loadBacklog(
+        start: SessionScreenState,
+        commit: suspend (SessionScreenState) -> Unit,
+    ): Boolean {
+        var state = start
+        var complete = false
+        var more = true
+        while (more) {
+            val page = (api.backlog(start.sessionId, state.lastSeq).noting() as? CommandResult.Ok)?.value ?: break
+            val folded = foldAnswer(state, page.events)
+            store.appendAll(folded.applied)
+            folded.applied.forEach(onApplied)
+            if (folded.applied.isNotEmpty()) commit(folded.state)
+            state = folded.state
+            complete = !page.more && !folded.gap
+            // An answer that moved nothing would ask the same question forever.
+            more = page.more && !folded.gap && folded.applied.isNotEmpty()
+        }
+        return complete
+    }
 
     override suspend fun agents(): CommandResult<List<String>> = api.agents().noting()
 
@@ -232,27 +319,40 @@ class SyncingSessionRepository(
         return result.value.toListItems()
     }
 
+    /** Runs [block] as one of [openSockets], so the list poll leaves the link state to it. */
+    private suspend fun counted(block: suspend () -> Unit) {
+        openSockets.incrementAndGet()
+        try {
+            block()
+        } finally {
+            openSockets.decrementAndGet()
+        }
+    }
+
     /** Keeps one session's socket going until cancelled or the token is refused. */
     private suspend fun stream(
         paired: BridgeCredentials,
         current: () -> SessionScreenState,
+        watch: SocketWatch,
         commit: suspend (SessionScreenState) -> Unit,
     ) {
         var attempt = 0
         var quietRetry = false
         while (true) {
             if (!quietRetry) link.value = ConnectionState.Connecting
-            val result = connectOnce(paired, current, commit)
+            val result = connectOnce(paired, current, watch, commit)
             quietRetry = false
             if (result.progressed) attempt = 0
             if (result.end == StreamEnd.REFUSED) {
                 link.value = ConnectionState.Unauthorized
+                watch.down()
                 return
             }
             when {
                 // A change on your tailnet fixes it, not a new pairing: say so, keep the token, retry slowly.
                 result.end == StreamEnd.IDENTITY -> {
                     link.value = ConnectionState.IdentityRefused
+                    watch.down()
                     waitLongest()
                 }
 
@@ -272,7 +372,7 @@ class SyncingSessionRepository(
                     // A refused host or origin (421, 403) needs a change on your server, so asking again soon
                     // is pointless. Wait the longest backoff straight away.
                     if (result.end == StreamEnd.REJECTED) attempt = LONGEST_BACKOFF
-                    waitToRetry(backoff.delayFor(attempt))
+                    waitToRetry(backoff.delayFor(attempt), watch)
                     attempt++
                 }
             }
@@ -283,6 +383,7 @@ class SyncingSessionRepository(
     private suspend fun connectOnce(
         paired: BridgeCredentials,
         current: () -> SessionScreenState,
+        watch: SocketWatch,
         commit: suspend (SessionScreenState) -> Unit,
     ): ConnectResult {
         var progressed = false
@@ -310,6 +411,7 @@ class SyncingSessionRepository(
                                 if (applyFrame(frame.text, current(), commit)) progressed = true
                             }
                         }
+                        watch.heard()
                     }
                     networkGone.cancel()
                 }
@@ -326,6 +428,8 @@ class SyncingSessionRepository(
                 }
             } catch (_: Exception) {
                 StreamEnd.DROPPED
+            } finally {
+                watch.closed()
             }
         val held = progressed || openedAtMs?.let { nowMs() - it >= HELD_MS } == true
         return ConnectResult(end, progressed, held)
@@ -386,15 +490,20 @@ class SyncingSessionRepository(
         }
     }
 
-    /** Waits out [wait], or until the network comes back, whichever is first. */
-    private suspend fun waitToRetry(wait: Duration) {
+    /** Says the link is down, then waits out [wait], or until the network comes back, whichever is first. */
+    private suspend fun waitToRetry(
+        wait: Duration,
+        watch: SocketWatch,
+    ) {
         val network = conditions.networkAvailable
         if (!network.value) {
             link.value = ConnectionState.Offline(retryAtMs = null)
+            watch.down()
             network.first { it }
             return
         }
         link.value = ConnectionState.Offline(nowMs() + wait.inWholeMilliseconds)
+        watch.down()
         withTimeoutOrNull(wait) {
             network.first { !it }
             network.first { it }
@@ -416,6 +525,20 @@ class SyncingSessionRepository(
         }
 
     private enum class StreamEnd { DROPPED, GAP, REFUSED, REJECTED, IDENTITY }
+
+    /** What one session's socket loop tells a [CatchUpHold], beside the states it commits. */
+    private interface SocketWatch {
+        /** The socket opened or delivered a frame. */
+        fun heard() = Unit
+
+        /** The socket ended, for any reason. */
+        fun closed() = Unit
+
+        /** The link is down, and the screen now says so. */
+        suspend fun down() = Unit
+
+        object None : SocketWatch
+    }
 
     /**
      * @property progressed the socket applied at least one event.
@@ -441,6 +564,11 @@ class SyncingSessionRepository(
 
         // Backoff caps the attempt itself, so any attempt this high waits the longest.
         const val LONGEST_BACKOFF = Int.MAX_VALUE / 2
+
+        // Only for a bridge without GET /sessions/{id}/events. It replays straight from its log, so a second and a
+        // half of silence on an open socket most likely means the replay is over. Best effort: a slow link can
+        // pause longer, and the rest then arrives live.
+        val QUIET_SOCKET = 1_500.milliseconds
     }
 }
 

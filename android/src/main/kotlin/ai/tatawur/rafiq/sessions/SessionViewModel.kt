@@ -7,6 +7,7 @@ import ai.tatawur.rafiq.client.EchoState
 import ai.tatawur.rafiq.client.PortOpen
 import ai.tatawur.rafiq.client.PromptEcho
 import ai.tatawur.rafiq.client.SentPrompt
+import ai.tatawur.rafiq.client.SessionLoad
 import ai.tatawur.rafiq.client.SessionRepository
 import ai.tatawur.rafiq.client.SessionScreenState
 import ai.tatawur.rafiq.client.ThreadTab
@@ -44,6 +45,9 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * Everything the session view shows.
  *
+ * @property isLoaded false while the session's history loads after you open it. The view then shows a loading
+ *   state, and draws the timeline once it is true. It stays true for the life of the view model, also when the
+ *   session reloads after the app was in the background.
  * @property selectedThread the open tab: the one you picked while it exists, otherwise the main thread.
  * @property tabs the thread tabs the row shows, by [threadTabRow]: active, open or recent threads.
  * @property earlierTabs how many threads wait behind the "earlier" tab, or zero for no such tab.
@@ -187,8 +191,14 @@ class SessionViewModel(
      */
     val links = LinkOpener(repository, sessionId, bridgeHost, viewModelScope, ::openPort)
 
+    // The last chat this view drew. Coming back from the background restarts the session's flow, which starts
+    // loading again: the view keeps showing this until the new load is ready, never the loading state.
+    private var lastReady: SessionScreenState? = null
+
     val state: StateFlow<SessionUiState> =
-        combine(repository.session(sessionId), local, repository.connection) { screen, local, connection ->
+        combine(repository.openSession(sessionId), local, repository.connection) { load, local, connection ->
+            val ready = (load as? SessionLoad.Ready)?.state?.also { lastReady = it } ?: lastReady
+            val screen = ready ?: SessionScreenState(sessionId, session = (load as? SessionLoad.Loading)?.session)
             val selected =
                 screen.threads.firstOrNull { it.id == local.selectedThreadId }
                     ?: screen.mainThread
@@ -204,7 +214,7 @@ class SessionViewModel(
                 )
             SessionUiState(
                 screen = screen,
-                isLoaded = true,
+                isLoaded = ready != null,
                 selectedThread = selected,
                 tabs = tabRow.shown,
                 earlierTabs = tabRow.earlier,

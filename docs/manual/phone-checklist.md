@@ -397,12 +397,12 @@ self.addEventListener('fetch', function () {});
 
 | ID | Do | You should see | Result |
 |---|---|---|---|
-| PV-5 | In a session, ask the agent to start the dev server: "run `npx vite` and leave it running". Watch the session and the clock. | "Open ports" shows "node on port 5173" with Open, and the timeline gets a card "node on port 5173 is open" with Open, within about 10 seconds of the server listening. No preview card yet, and no slot is taken. Question: how long did it take on your phone? | [ ] pass [ ] fail |
-| PV-6 | Tap Open in "Open ports". | The preview browser opens on its own. In the timeline, a card "Preview: node on port 5173" with "Port 5173 on your server" and "Open preview", and the line "Preview ready: node on port 5173. Tap to open it." | [ ] pass [ ] fail |
+| PV-5 | In a session, ask the agent to start the dev server: "run `npx vite` and leave it running". Watch the session and the clock. | The session menu offers "Previews (1)", and the timeline gets a card "node on port 5173 is open" with Open, within about 10 seconds of the server listening. No preview card yet, and no slot is taken. Question: how long did it take on your phone? | [ ] pass [ ] fail |
+| PV-6 | In the session menu, tap "Previews (1)", then Open on "node on port 5173". | The sheet closes and the preview browser opens on its own. In the timeline, a card "Preview: node on port 5173" with "Port 5173 on your server" and "Open preview", and the line "Preview ready: node on port 5173. Tap to open it." | [ ] pass [ ] fail |
 | PV-7 | Watch the preview browser from PV-6. Then tap Close, and tap "Open preview" on the card. | "Opening the preview", then the page loads in the in-app browser. The bar shows `box.example.ts.net:8443` and a lock. It opens again from the card. | [ ] pass [ ] fail |
 | PV-8 | Check the bridge log. | A `Preview:` line for the open and one for the ticket swap, with the device, session, preview, port and outcome. No ticket, no cookie, no URL. | [ ] pass [ ] fail |
 | PV-9 | Edit a source file of the dev server on your server. | The page updates within a second or two, without you reloading it (hot reload). | [ ] pass [ ] fail |
-| PV-10 | Start a second dev server on another port, and tap its Open while the first preview is open. | It joins "Open ports" and gets its own card. It opens on another slot. Both work. | [ ] pass [ ] fail |
+| PV-10 | Start a second dev server on another port, and tap its Open while the first preview is open. | The menu reads "Previews (2)", the port is in the sheet, and it gets its own card. It opens on another slot. Both work. | [ ] pass [ ] fail |
 | PV-11 | Open previews until every slot is taken (see SET-2). Start one more dev server and tap its Open. | "Close a preview?" and "Every preview slot is in use. <label> was used least recently. Close it to open port <n>?", with "Close and open" and "Keep it". Nothing has closed yet. | [ ] pass [ ] fail |
 | PV-12 | Stop the first dev server (Ctrl+C or ask the agent). | The card shows "This preview ended." within a few seconds. Opening the browser on it shows "This preview ended." | [ ] pass [ ] fail |
 | PV-13 | While a preview page is open on your phone, stop its dev server. | The page stops updating. Reloading it shows an error, or the card reports it ended. The app does not crash. | [ ] pass [ ] fail |
@@ -410,22 +410,28 @@ self.addEventListener('fetch', function () {});
 | PV-15 | Pair the phone again and open a preview of a running dev server. | Previews work again after a revoke, with a fresh ticket. | [ ] pass [ ] fail |
 | PV-16 | Stop every dev server, then open a slot URL (`https://box.example.ts.net:8443/`) in your phone's own browser. | An empty 503. Your server holds every slot port from start-up, so an idle slot answers itself and nothing else can take the port. | [ ] pass [ ] fail |
 | PV-17 | Question: with a preview open, open the same slot URL in your phone's own browser. | 403: the browser has no cookie. Note what you see. | [ ] pass [ ] fail |
-| PV-18 | Start a dev server in Docker, or one that detaches from the session. | It is not in "Open ports" and no card shows. This is a known limit, in [setup.md](../setup.md#things-to-know). | [ ] pass [ ] fail |
+| PV-18 | Start a dev server in Docker, or one that detaches from the session. | It is not in the Previews sheet and no card shows. This is a known limit, in [setup.md](../setup.md#things-to-know). | [ ] pass [ ] fail |
 
-### Open ports and busy slots
+### Previews sheet and busy slots
 
 | ID | Do | You should see | Result |
 |---|---|---|---|
 | PV-36 | Continue from PV-11. Tap "Keep it". | Nothing closes and nothing opens. Every preview still works. | [ ] pass [ ] fail |
 | PV-37 | Reload every open preview but one, so that one is used least recently. Tap Open on the extra port again. | The prompt names the preview you did not reload. | [ ] pass [ ] fail |
 | PV-38 | Tap "Close and open". | The named preview's card shows "This preview ended." The new port's preview opens in the preview browser. | [ ] pass [ ] fail |
-| PV-39 | In "Open ports", look at a port with a preview. Tap its button. | It reads "Open again". It opens the same preview. No second preview card shows, and no other slot is taken. | [ ] pass [ ] fail |
-| PV-40 | Leave a preview open in the browser, put your phone down, and touch nothing for 16 minutes. | The preview has ended: its card shows "This preview ended." and its slot is free. Its port stays in "Open ports" with Open. | [ ] pass [ ] fail |
+| PV-39 | In the Previews sheet, look at a port with a preview. Tap its button. | It reads "Open again". It opens the same preview. No second preview card shows, and no other slot is taken. | [ ] pass [ ] fail |
+| PV-40 | Leave a preview open in the browser, put your phone down, and touch nothing for 16 minutes. | The preview has ended: its card shows "This preview ended." and its slot is free. Its port stays in the Previews sheet with Open. | [ ] pass [ ] fail |
 | PV-41 | In the session's Terminal, run `echo http://localhost:5173/` with the dev server from PV-5 running. Tap the link. | "Open port 5173?" and "A preview of port 5173 on your server, if this session listens on it." Open opens its preview, as in PV-6. | [ ] pass [ ] fail |
-| PV-42 | In Chat of another session, have the agent print `http://localhost:5173/`, a port the first session listens on. Tap it, then Open. | The first session's port is not in this session's "Open ports". The link opens nothing, and the session says "That port is no longer open for this session." | [ ] pass [ ] fail |
+| PV-42 | In Chat of another session, have the agent print `http://localhost:5173/`, a port the first session listens on. Tap it, then Open. | The first session's port is not in this session's Previews sheet. The link opens nothing, and the session says "That port is no longer open for this session." | [ ] pass [ ] fail |
 | PV-43 | In Chat, tap a link to your server's own port, `http://localhost:8740/`, then Open. | Nothing opens. "That port is no longer open for this session." | [ ] pass [ ] fail |
-| PV-44 | Stop a dev server, and tap Open on its card in the timeline right away. | "That port is no longer open for this session." Within a few seconds the port leaves "Open ports". | [ ] pass [ ] fail |
-| PV-45 | Half fold the phone with a session that has open ports. | "Open ports" sits in the bottom pane with the other controls, not above the timeline. On the cover screen it does not show. | [ ] pass [ ] fail |
+| PV-44 | Stop a dev server, and tap Open on its card in the timeline right away. | "That port is no longer open for this session." Within a few seconds the port leaves the Previews sheet. | [ ] pass [ ] fail |
+| PV-45 | Half fold the phone with a session that has open ports, then close it. | No list of ports shows in either pane: they are in the session menu under Previews. On the cover screen the menu has no Previews. | [ ] pass [ ] fail |
+| PV-46 | With the dev server from PV-5 running, open Previews, type `5173/about` in the address field and tap Go. | The sheet closes and the preview opens at `/about`, not at `/`. | [ ] pass [ ] fail |
+| PV-47 | Open Previews, type `localhost:3000/settings` for a port nothing in the session listens on, and press Go on the keyboard. | "Nothing in this session listens on port 3000." under the field. Nothing opens and the sheet stays. Typing again clears the line. | [ ] pass [ ] fail |
+| PV-48 | Type `5173/__rafiq/enter`, then `nas.local:5000`, and tap Go after each. | "Your server does not open a preview at this path.", then the reason a link to a host on your network is refused. Nothing opens. | [ ] pass [ ] fail |
+| PV-49 | Type `example.com` and tap Go. | The sheet closes and "Open this link?" shows `https://example.com`, as for a link tapped in Chat. | [ ] pass [ ] fail |
+| PV-50 | In Terminal, run `echo http://localhost:5173/about?x=1` and tap the link. | "Open port 5173?" names the path `/about?x=1`. Open lands the preview there. | [ ] pass [ ] fail |
+| PV-51 | Start a new dev server, and at once type its port in the Previews address field and tap Go. | Until the session's port list catches up, which takes up to about 10 seconds, it may say "Nothing in this session listens on port N.". Tap Go again once the port shows in the sheet, and it opens. | [ ] pass [ ] fail |
 
 ### Leaving the preview
 

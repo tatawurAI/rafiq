@@ -26,7 +26,7 @@ class SessionLinksTest {
     @Test
     fun a_link_in_a_message_reaches_the_classifier_not_the_system() =
         runTest {
-            val links = LinkOpener(untouched, "s-1", "studio.example.com", backgroundScope, {})
+            val links = LinkOpener(untouched, "s-1", "studio.example.com", backgroundScope, { _, _ -> })
             val handler = SessionUriHandler(links::onTap)
 
             handler.openUri("https://nas.local/admin")
@@ -42,7 +42,7 @@ class SessionLinksTest {
     @Test
     fun outside_a_session_a_link_opens_nothing() =
         runTest {
-            val links = LinkOpener(untouched, "s-1", null, backgroundScope, {})
+            val links = LinkOpener(untouched, "s-1", null, backgroundScope, { _, _ -> })
 
             SessionUriHandler(null).openUri("https://example.com/")
 

@@ -178,6 +178,9 @@ class HookSetupModelTest {
             url: String,
         ): CommandResult<SignInStart> = CommandResult.NotFound
 
-        override suspend fun openPreview(previewId: String): CommandResult<PreviewOpenResponse> = CommandResult.NotFound
+        override suspend fun openPreview(
+            previewId: String,
+            path: String,
+        ): CommandResult<PreviewOpenResponse> = CommandResult.NotFound
     }
 }

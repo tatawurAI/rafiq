@@ -49,9 +49,12 @@ class LinkOpenerTest {
         scope: TestScope,
     ) {
         val repository = FakeLinks()
-        val ports = mutableListOf<Int>()
+        val ports = mutableListOf<Pair<Int, String>>()
         val opens = mutableListOf<LinkOpen>()
-        val opener = LinkOpener(repository, "s-1", "studio.example.com", scope.backgroundScope, { ports += it })
+        val opener =
+            LinkOpener(repository, "s-1", "studio.example.com", scope.backgroundScope, { port, path ->
+                ports += port to path
+            })
         private val background = scope.backgroundScope
         private var screen: Job? = null
 
@@ -101,9 +104,21 @@ class LinkOpenerTest {
             h.opener.confirm()
             testScheduler.runCurrent()
 
-            assertEquals(listOf(5173), h.ports)
+            assertEquals(listOf(5173 to "/"), h.ports)
             assertEquals(emptyList(), h.opens)
             assertNull(h.opener.prompt.value)
+        }
+
+    @Test
+    fun a_localhost_link_opens_its_preview_at_the_links_own_path() =
+        runTest {
+            val h = Harness(this)
+
+            h.opener.onTap("http://localhost:5173/settings?tab=2#top")
+            h.opener.confirm()
+            testScheduler.runCurrent()
+
+            assertEquals(listOf(5173 to "/settings?tab=2"), h.ports)
         }
 
     @Test
@@ -352,7 +367,7 @@ class LinkOpenerTest {
 
     @Test
     fun a_long_press_copies_a_sign_in_as_sensitive_and_a_page_as_plain() {
-        val opener = LinkOpener(FakeLinks(), "s-1", "studio.example.com", CoroutineScope(Job()), {})
+        val opener = LinkOpener(FakeLinks(), "s-1", "studio.example.com", CoroutineScope(Job()), { _, _ -> })
         val ambiguous =
             "https://login.example.com/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A8085%2Fcb&state=a&state=b"
 
@@ -464,6 +479,9 @@ class LinkOpenerTest {
             url: String,
         ): CommandResult<AuthCallbackResponse> = CommandResult.NotFound
 
-        override suspend fun openPreview(previewId: String): CommandResult<PreviewOpenResponse> = CommandResult.NotFound
+        override suspend fun openPreview(
+            previewId: String,
+            path: String,
+        ): CommandResult<PreviewOpenResponse> = CommandResult.NotFound
     }
 }

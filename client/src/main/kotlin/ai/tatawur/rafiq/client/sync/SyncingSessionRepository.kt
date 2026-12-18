@@ -181,8 +181,10 @@ class SyncingSessionRepository(
         url: String,
     ): CommandResult<AuthCallbackResponse> = api.postAuthCallback(authId, url).noting()
 
-    override suspend fun openPreview(previewId: String): CommandResult<PreviewOpenResponse> =
-        api.openPreview(previewId).noting()
+    override suspend fun openPreview(
+        previewId: String,
+        path: String,
+    ): CommandResult<PreviewOpenResponse> = api.openPreview(previewId, path).noting()
 
     override suspend fun openPort(
         sessionId: String,

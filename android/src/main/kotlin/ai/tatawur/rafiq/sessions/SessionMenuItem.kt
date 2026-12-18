@@ -25,6 +25,9 @@ internal enum class SessionMenuItem(
 ) {
     STOP_THREAD(R.string.cancel_turn),
     FILES(R.string.files_open),
+
+    /** The Previews sheet. Its label carries the number of open ports. */
+    PREVIEWS(R.string.session_menu_previews),
     HOOKS(R.string.session_menu_hooks),
 }
 
@@ -35,23 +38,32 @@ internal enum class SessionMenuItem(
  * @param canStopThread the selected thread is working and Chat is shown.
  * @param hasFiles the session has a project to browse.
  * @param hasHooks the session runs in tmux, so its Chat hooks can be set up or removed.
+ * @param openPorts how many ports the session listens on. Previews shows only when there is one. Pass zero on the
+ *   cover screen, which has no room for a preview.
  */
 internal fun sessionMenuItems(
     canStopThread: Boolean,
     hasFiles: Boolean,
     hasHooks: Boolean,
+    openPorts: Int = 0,
 ): List<SessionMenuItem> =
     buildList {
         if (canStopThread) add(SessionMenuItem.STOP_THREAD)
         if (hasFiles) add(SessionMenuItem.FILES)
+        if (openPorts > 0) add(SessionMenuItem.PREVIEWS)
         if (hasHooks) add(SessionMenuItem.HOOKS)
     }
 
-/** The header's menu. Shows nothing when [items] is empty. */
+/**
+ * The header's menu. Shows nothing when [items] is empty.
+ *
+ * @param openPorts the count [SessionMenuItem.PREVIEWS] shows in its label.
+ */
 @Composable
 internal fun SessionMenu(
     items: List<SessionMenuItem>,
     onSelect: (SessionMenuItem) -> Unit,
+    openPorts: Int = 0,
 ) {
     if (items.isEmpty()) return
     var open by remember { mutableStateOf(false) }
@@ -67,7 +79,15 @@ internal fun SessionMenu(
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             items.forEach { item ->
                 DropdownMenuItem(
-                    text = { Text(stringResource(item.label)) },
+                    text = {
+                        val label =
+                            if (item == SessionMenuItem.PREVIEWS) {
+                                stringResource(item.label, openPorts)
+                            } else {
+                                stringResource(item.label)
+                            }
+                        Text(label)
+                    },
                     onClick = {
                         open = false
                         onSelect(item)

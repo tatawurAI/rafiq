@@ -16,6 +16,9 @@ import ai.tatawur.rafiq.client.serverNowMs
 import ai.tatawur.rafiq.client.terminal.Scrollback
 import ai.tatawur.rafiq.client.threadTabRow
 import ai.tatawur.rafiq.client.web.LinkOpener
+import ai.tatawur.rafiq.client.web.PreviewAddress
+import ai.tatawur.rafiq.client.web.ROOT_PATH
+import ai.tatawur.rafiq.client.web.parsePreviewAddress
 import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
@@ -59,6 +62,7 @@ import kotlin.time.Duration.Companion.seconds
  * @property previewToOpen a preview the screen should open once in the preview browser, after you tapped Open on a
  *   port, and then report with [SessionViewModel.previewOpened].
  * @property closePrompt every preview slot is in use, and the screen asks whether to close one to open a port.
+ * @property previews the Previews sheet while it shows, or null when it does not.
  */
 data class SessionUiState(
     val screen: SessionScreenState,
@@ -80,8 +84,9 @@ data class SessionUiState(
     val draftVersion: Int = 0,
     val attachment: PreparedImage? = null,
     val preparingImage: Boolean = false,
-    val previewToOpen: String? = null,
+    val previewToOpen: PreviewToOpen? = null,
     val closePrompt: ClosePreviewPrompt? = null,
+    val previews: PreviewsSheetState? = null,
 ) {
     /** The selected thread's running turn, for the progress line, or null when none runs. */
     val progress: EventPayload.TurnProgress?
@@ -151,7 +156,7 @@ class SessionViewModel(
     private val newClientId: () -> String = { UUID.randomUUID().toString() },
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val images: ImagePreparer = ImagePreparer { null },
-    bridgeHost: String? = null,
+    private val bridgeHost: String? = null,
 ) : ViewModel() {
     private data class Local(
         val selectedThreadId: String? = null,
@@ -169,13 +174,17 @@ class SessionViewModel(
         val presumedLost: Set<String> = emptySet(),
         val attachment: PreparedImage? = null,
         val preparingImage: Boolean = false,
-        val previewToOpen: String? = null,
+        val previewToOpen: PreviewToOpen? = null,
         val closePrompt: ClosePreviewPrompt? = null,
+        val previews: PreviewsSheetState? = null,
     )
 
     private val local = MutableStateFlow(Local())
 
-    /** Links you tap in Terminal and Chat. A `localhost` link opens through [openPort], as a port card does. */
+    /**
+     * Links you tap in Terminal and Chat. A `localhost` link opens through [openPort] at its own path, as a port
+     * card does at `/`.
+     */
     val links = LinkOpener(repository, sessionId, bridgeHost, viewModelScope, ::openPort)
 
     val state: StateFlow<SessionUiState> =
@@ -215,6 +224,7 @@ class SessionViewModel(
                 preparingImage = local.preparingImage,
                 previewToOpen = local.previewToOpen,
                 closePrompt = local.closePrompt,
+                previews = local.previews,
             )
         }.stateIn(
             viewModelScope,
@@ -422,13 +432,21 @@ class SessionViewModel(
     private var waiting: Job? = null
 
     /**
-     * Opens a preview of [port] in the preview browser. A port whose preview is still open opens that one, with no
-     * new claim on a slot. Otherwise, including when that preview has ended, your server is asked for one. When
-     * every slot is in use, the screen asks whether to close the preview used least recently, and nothing closes
-     * until you say yes. A tap while an earlier one is on its way to your server does nothing.
+     * Opens a preview of [port] in the preview browser, at [path] (see
+     * [ai.tatawur.rafiq.client.web.previewPath]). A port whose preview is still open opens that one, with no new
+     * claim on a slot. Otherwise, including when that preview has ended, your server is asked for one. When every
+     * slot is in use, the screen asks whether to close the preview used least recently, and nothing closes until
+     * you say yes. A tap while an earlier one is on its way to your server does nothing.
+     *
+     * The Previews sheet closes first, so what follows, a busy-slot question or a note that nothing opened, shows
+     * on the session and not behind the sheet.
      */
-    fun openPort(port: Int) {
+    fun openPort(
+        port: Int,
+        path: String = ROOT_PATH,
+    ) {
         if (claiming) return
+        local.update { it.copy(previews = null) }
         waiting?.cancel()
         val screen = state.value.screen
         val previewId =
@@ -437,10 +455,61 @@ class SessionViewModel(
                 ?.previewId
                 ?.takeIf { screen.hasOpenPreview(it) }
         if (previewId != null) {
-            local.update { it.copy(previewToOpen = previewId) }
+            local.update { it.copy(previewToOpen = PreviewToOpen(previewId, path)) }
         } else {
-            whileClaiming { claim(port, afterClosing = false) }
+            whileClaiming { claim(port, path, afterClosing = false) }
         }
+    }
+
+    /** Shows the Previews sheet, with an empty address field. */
+    fun showPreviews() {
+        local.update { it.copy(previews = PreviewsSheetState()) }
+    }
+
+    /** Closes the Previews sheet. Nothing opens. */
+    fun hidePreviews() {
+        local.update { it.copy(previews = null) }
+    }
+
+    /** You typed in the sheet's address field. What the last Go said no longer applies. */
+    fun editAddress(address: String) {
+        local.update { it.copy(previews = it.previews?.copy(address = address, problem = null)) }
+    }
+
+    /**
+     * Go on the sheet's address field, read by [parsePreviewAddress]. A port of this session opens at its path as
+     * Open does. A public page or a sign-in opens as the same link tapped in the session would, through [links].
+     * A port the session does not listen on, or an address that is refused, opens nothing and says why under the
+     * field. Your server is not asked about a port the session does not list.
+     */
+    fun goToAddress() {
+        val sheet = local.value.previews ?: return
+        if (sheet.address.isBlank()) return
+        when (val address = parsePreviewAddress(sheet.address, bridgeHost)) {
+            is PreviewAddress.Port -> {
+                val listening =
+                    state.value.screen.openPorts
+                        .map { it.port }
+                if (address.port in listening) {
+                    openPort(address.port, address.path)
+                } else {
+                    showProblem(AddressProblem.NotListening(address.port))
+                }
+            }
+
+            is PreviewAddress.Link -> {
+                hidePreviews()
+                links.onTap(address.url)
+            }
+
+            is PreviewAddress.Refused -> {
+                showProblem(AddressProblem.Refused(address.reason))
+            }
+        }
+    }
+
+    private fun showProblem(problem: AddressProblem) {
+        local.update { it.copy(previews = it.previews?.copy(problem = problem)) }
     }
 
     /** You said yes on [SessionUiState.closePrompt]: its preview closes, then the port is asked for once more. */
@@ -453,7 +522,7 @@ class SessionViewModel(
             val closed = repository.closePreview(prompt.preview.id)
             // Unknown to your server means it ended already, so its slot is free all the same.
             if (closed is CommandResult.Ok || closed == CommandResult.NotFound) {
-                claim(prompt.port, afterClosing = true)
+                claim(prompt.port, prompt.path, afterClosing = true)
             } else {
                 local.update { it.copy(feedback = closed.feedback()) }
             }
@@ -483,12 +552,13 @@ class SessionViewModel(
      */
     private suspend fun claim(
         port: Int,
+        path: String,
         afterClosing: Boolean,
     ) {
         val result = repository.openPort(sessionId, port)
         when (val answer = (result as? CommandResult.Ok)?.value) {
             is PortOpen.Opened -> {
-                waiting = viewModelScope.launch { showWhenReady(answer.preview.id) }
+                waiting = viewModelScope.launch { showWhenReady(PreviewToOpen(answer.preview.id, path)) }
             }
 
             is PortOpen.SlotsBusy -> {
@@ -497,7 +567,7 @@ class SessionViewModel(
                     if (afterClosing || oldest == null) {
                         it.copy(feedback = SlotsBusyFeedback)
                     } else {
-                        it.copy(closePrompt = ClosePreviewPrompt(port, oldest))
+                        it.copy(closePrompt = ClosePreviewPrompt(port, oldest, path))
                     }
                 }
             }
@@ -509,17 +579,17 @@ class SessionViewModel(
     }
 
     /**
-     * Has the screen open [previewId] once its card is in the session, since the preview browser reads the
+     * Has the screen open [preview] once its card is in the session, since the preview browser reads the
      * preview's address from there. The wait is bounded: a preview whose event never comes says so instead of
      * opening by surprise later.
      */
-    private suspend fun showWhenReady(previewId: String) {
+    private suspend fun showWhenReady(preview: PreviewToOpen) {
         val ready =
             withTimeoutOrNull(PREVIEW_WAIT) {
-                repository.session(sessionId).first { it.hasOpenPreview(previewId) }
+                repository.session(sessionId).first { it.hasOpenPreview(preview.previewId) }
             }
         local.update {
-            if (ready == null) it.copy(feedback = PreviewNotOpenedFeedback) else it.copy(previewToOpen = previewId)
+            if (ready == null) it.copy(feedback = PreviewNotOpenedFeedback) else it.copy(previewToOpen = preview)
         }
     }
 

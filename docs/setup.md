@@ -385,7 +385,7 @@ The images are files on your server for a day. Anything running as your user can
 
 ## Live previews
 
-When a session on your server serves a web page on a local port, such as a dev server, your phone can open it. The bridge lists the session's open ports, and a preview opens when you tap Open. The bridge publishes it through a small proxy that only your paired phone can get through. See [Previews](architecture.md#previews) for how it works.
+When a session on your server serves a web page on a local port, such as a dev server, your phone can open it. The bridge lists the session's open ports under Previews in the session menu, and a preview opens when you tap Open. Type a path there, such as `5173/settings`, to open the page you want. The bridge publishes it through a small proxy that only your paired phone can get through. See [Previews](architecture.md#previews) for how it works.
 
 Previews are off until you set slots. A slot is a port `tailscale serve` publishes over HTTPS on your tailnet name, and the loopback port the bridge's proxy for that slot listens on. Each open preview takes one slot, so four slots means four previews at once. When `rafiq-bridge setup` adds slots, it also sets `RAFIQ_PREVIEW_HOST` to this machine's name.
 

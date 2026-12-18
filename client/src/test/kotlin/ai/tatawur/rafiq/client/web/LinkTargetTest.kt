@@ -5,6 +5,7 @@ import ai.tatawur.rafiq.client.web.LinkRefusal.BRIDGE
 import ai.tatawur.rafiq.client.web.LinkRefusal.CLEARTEXT
 import ai.tatawur.rafiq.client.web.LinkRefusal.LOOPBACK
 import ai.tatawur.rafiq.client.web.LinkRefusal.MALFORMED
+import ai.tatawur.rafiq.client.web.LinkRefusal.PREVIEW_PATH
 import ai.tatawur.rafiq.client.web.LinkRefusal.PRIVATE_NETWORK
 import ai.tatawur.rafiq.client.web.LinkRefusal.SCHEME
 import ai.tatawur.rafiq.client.web.LinkRefusal.TOO_LONG
@@ -101,6 +102,9 @@ class LinkTargetTest {
                 LinkPrompt.NotOpened(url, LinkProblem.NoCard),
                 LinkPrompt.CouldNotOpen(url),
                 LinkOpen.OutsideBrowser(url),
+                LinkTarget.LoopbackPort(5173, "/login.example.com?state=secret-state"),
+                LinkPrompt.Confirm(url, LinkTarget.LoopbackPort(5173, "/x?state=secret-state")),
+                LinkPrompt.Opening(url, LinkTarget.LoopbackPort(5173, "/x?state=secret-state")),
             )
         for (value in held) {
             val text = value.toString()
@@ -114,7 +118,10 @@ class LinkTargetTest {
 
         private fun page(url: String) = LinkTarget.PublicPage(url)
 
-        private fun port(port: Int) = LinkTarget.LoopbackPort(port)
+        private fun port(
+            port: Int,
+            path: String = "/",
+        ) = LinkTarget.LoopbackPort(port, path)
 
         private fun refused(reason: LinkRefusal) = LinkTarget.Refused(reason)
 
@@ -167,7 +174,12 @@ class LinkTargetTest {
         private fun loopbackPorts() =
             listOf(
                 row("http://localhost:5173", port(5173)),
-                row("http://localhost:5173/app?x=1#y", port(5173)),
+                // The preview opens where the link points, less the fragment, which never reaches a server.
+                row("http://localhost:5173/app?x=1#y", port(5173, "/app?x=1")),
+                row("http://localhost:5173/a%20b?q=%2F", port(5173, "/a%20b?q=%2F")),
+                row("http://localhost:3000/caf\u00e9", port(3000, "/caf%C3%A9")),
+                row("http://localhost:5173?", port(5173)),
+                row("http://localhost:5173/__rafiq", port(5173, "/__rafiq")),
                 row("http://127.0.0.1:8000/", port(8000)),
                 row("http://[::1]:3000/", port(3000)),
                 row("HTTP://LOCALHOST:5173/", port(5173)),
@@ -234,6 +246,12 @@ class LinkTargetTest {
                 row("http://017700000001:5173/", refused(LOOPBACK)),
                 row("http://0.0.0.0.:8000/", refused(LOOPBACK)),
                 row("http://0.0.0.0/", refused(LOOPBACK)),
+                // A port on your server, but a path the preview would refuse: its own routes, another origin, or
+                // more than your server reads.
+                row("http://localhost:5173/__rafiq/enter?ticket=t", refused(PREVIEW_PATH)),
+                row("http://localhost:5173//evil.example.net/", refused(PREVIEW_PATH)),
+                row("http://localhost:5173/a/../__rafiq/enter", refused(PREVIEW_PATH)),
+                row("http://localhost:5173/${"a".repeat(2048)}", refused(PREVIEW_PATH)),
                 row("http://0:8000/", refused(LOOPBACK)),
                 row("https://0.0.0.0:8000/", refused(LOOPBACK)),
                 row("http://[0:0::1]:5173/", refused(LOOPBACK)),

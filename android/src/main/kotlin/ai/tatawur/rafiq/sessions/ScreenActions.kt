@@ -102,6 +102,7 @@ import kotlinx.coroutines.launch
  * @property onOpenSignIn opens the sign-in browser for a sign-in card, or null where none can open.
  * @property onOpenPreview opens the preview browser for a preview card, or null where none can open.
  * @property onOpenPort asks your server for a preview of one of the session's open ports, from a port card.
+ * @property onShowPreviews shows the Previews sheet, from the header's menu.
  * @property onShowEarlierTabs shows the thread tabs left out of the row, for the rest of this visit.
  * @property onSetMode switches the permission mode, to one of the session's available modes.
  * @property images attaching an image to the next prompt, or null where the composer takes text only.
@@ -128,10 +129,27 @@ data class SessionActions(
     val onOpenSignIn: ((authId: String) -> Unit)? = null,
     val onOpenPreview: ((previewId: String) -> Unit)? = null,
     val onOpenPort: (port: Int) -> Unit = {},
+    val onShowPreviews: () -> Unit = {},
     val onDismissHooksOffer: () -> Unit = {},
     val onDismissRefusal: () -> Unit = {},
     val onSetMode: (modeId: String) -> Unit = {},
     val images: ImageActions? = null,
+)
+
+/**
+ * What the Previews sheet can ask its state holder to do.
+ *
+ * @property onEdit you typed in the address field.
+ * @property onGo Go on the address field, by its button or the keyboard's Go key.
+ * @property onOpen Open on a port's row, as a port card's Open does: the preview opens at `/`.
+ * @property onDismiss the sheet was swiped away or its scrim tapped. Nothing opens.
+ */
+@Immutable
+class PreviewsSheetActions(
+    val onEdit: (String) -> Unit = {},
+    val onGo: () -> Unit = {},
+    val onOpen: (port: Int) -> Unit = {},
+    val onDismiss: () -> Unit = {},
 )
 
 /**

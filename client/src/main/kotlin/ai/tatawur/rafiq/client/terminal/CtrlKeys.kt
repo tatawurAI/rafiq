@@ -1,7 +1,5 @@
 package ai.tatawur.rafiq.client.terminal
 
-import java.io.ByteArrayOutputStream
-
 /**
  * Rewrites Ctrl with a letter or `[` from the emulator's `CSI <codepoint> ; <modifier> u` form into
  * the control byte xterm sends, so Ctrl then `C` is Ctrl-C even when the keyboard sent a capital.
@@ -17,82 +15,23 @@ import java.io.ByteArrayOutputStream
  */
 fun xtermControlKeys(bytes: ByteArray): ByteArray {
     if (bytes.none { it == ESC }) return bytes
-    val out = ByteArrayOutputStream(bytes.size)
-    var i = 0
-    while (i < bytes.size) {
-        val key = if (bytes[i] == ESC) controlKeyAt(bytes, i) else null
-        if (key == null) {
-            out.write(bytes[i].toInt())
-            i++
-        } else {
-            if (key.alt) out.write(ESC.toInt())
-            out.write(key.control)
-            i = key.end
+    // ISO 8859-1 maps each byte to one char and back, so UTF-8 text around the keys survives untouched.
+    val text = String(bytes, Charsets.ISO_8859_1)
+    val rewritten =
+        CTRL_KEY.replace(text) { match ->
+            val codepoint = match.groupValues[1].toInt()
+            val control = (codepoint and CONTROL_MASK).toChar().toString()
+            if (match.groupValues[2] == CTRL_ALT) "\u001b$control" else control
         }
-    }
-    return out.toByteArray()
-}
-
-private class ControlKey(
-    val control: Int,
-    val alt: Boolean,
-    val end: Int,
-)
-
-/** The control key encoded at [at] as `ESC [ digits ; digits u`, or null for anything else. */
-private fun controlKeyAt(
-    bytes: ByteArray,
-    at: Int,
-): ControlKey? {
-    if (at + 1 >= bytes.size || bytes[at + 1] != LEFT_BRACKET) return null
-    val codepoint = digitsAt(bytes, at + 2) ?: return null
-    val semicolon = codepoint.end
-    if (semicolon >= bytes.size || bytes[semicolon] != SEMICOLON) return null
-    val modifier = digitsAt(bytes, semicolon + 1) ?: return null
-    if (modifier.end >= bytes.size || bytes[modifier.end] != FINAL_U) return null
-    val alt =
-        when (modifier.value) {
-            CTRL -> false
-            CTRL_ALT -> true
-            else -> return null
-        }
-    val c = codepoint.value
-    if (c !in 'a'.code..'z'.code && c !in 'A'.code..'Z'.code && c != '['.code) return null
-    return ControlKey(c and CONTROL_MASK, alt, modifier.end + 1)
-}
-
-private class Digits(
-    val value: Int,
-    val end: Int,
-)
-
-/** One to [MAX_DIGITS] decimal digits at [at], or null when there are none or too many. */
-private fun digitsAt(
-    bytes: ByteArray,
-    at: Int,
-): Digits? {
-    var i = at
-    var value = 0
-    while (i < bytes.size && bytes[i] in DIGIT_0..DIGIT_9 && i - at < MAX_DIGITS) {
-        value = value * DECIMAL + (bytes[i] - DIGIT_0)
-        i++
-    }
-    if (i == at || (i < bytes.size && bytes[i] in DIGIT_0..DIGIT_9)) return null
-    return Digits(value, i)
+    return if (rewritten == text) bytes else rewritten.toByteArray(Charsets.ISO_8859_1)
 }
 
 private const val ESC: Byte = 0x1b
-private const val LEFT_BRACKET = '['.code.toByte()
-private const val SEMICOLON = ';'.code.toByte()
-private const val FINAL_U = 'u'.code.toByte()
-private const val DIGIT_0 = '0'.code.toByte()
-private const val DIGIT_9 = '9'.code.toByte()
-private const val DECIMAL = 10
-private const val MAX_DIGITS = 7
 
-// The xterm modifier parameter: 1 plus the Shift (1), Alt (2) and Ctrl (4) bits.
-private const val CTRL = 5
-private const val CTRL_ALT = 7
+// ESC [ codepoint ; modifier u, for A to Z (65 to 90), [ (91) and a to z (97 to 122). The modifier is
+// xterm's: 1 plus the Shift (1), Alt (2) and Ctrl (4) bits, so 5 is Ctrl and 7 is Ctrl and Alt.
+private val CTRL_KEY = Regex("\u001b\\[(6[5-9]|[78][0-9]|9[01]|9[7-9]|1[01][0-9]|12[0-2]);([57])u")
+private const val CTRL_ALT = "7"
 
 // A control byte is the character's low five bits: C and c give 0x03, [ gives ESC.
 private const val CONTROL_MASK = 0x1f

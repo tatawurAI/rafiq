@@ -1,6 +1,7 @@
 package ai.tatawur.rafiq.client.terminal
 
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 
 /**
@@ -36,6 +37,7 @@ class CtrlKeysTest {
     @Test
     fun a_translated_key_keeps_its_place_among_other_keys() {
         assertEquals("a\u0003b\u0012", up("a\u001b[67;5ub\u001b[82;5u"))
+        assertContentEquals("é\u0003ü".toByteArray(), xtermControlKeys("é\u001b[67;5uü".toByteArray()))
     }
 
     @Test
@@ -44,6 +46,7 @@ class CtrlKeysTest {
             listOf(
                 // Ctrl with a digit or punctuation, Alt alone, Shift with space: the program may read these.
                 "\u001b[50;5u",
+                "\u001b[1067;5u",
                 "\u001b[46;5u",
                 "\u001b[67;3u",
                 "\u001b[32;2u",

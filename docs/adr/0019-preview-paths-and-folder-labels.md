@@ -20,7 +20,7 @@ The bridge accepts the path only when all of these hold:
 
 - it starts with `/`, and not with `//` or `/\`;
 - it has no backslash anywhere;
-- every character is printable ASCII other than space. Anything else is refused. The app refuses such an address before sending it; percent-encode it yourself to open it.
+- every character is printable ASCII other than space. The app percent-encodes any other character as UTF-8 before it sends the path, so a link to `/café` still opens. The bridge refuses a raw one;
 - it has no `#` fragment;
 - it has no `.` or `..` segment, also when percent-encoded;
 - it does not start with `/__rafiq/`, the proxy's own paths;

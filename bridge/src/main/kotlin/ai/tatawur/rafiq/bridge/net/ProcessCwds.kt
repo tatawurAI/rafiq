@@ -10,8 +10,11 @@ import java.nio.file.Path
  * caller. Nothing here sends a byte to a port or reads a file inside the folder.
  */
 fun interface ProcessCwds {
-    /** The working folder of each of [pids] that could be read, by pid. A process that cannot be read is left out. */
-    fun cwds(pids: Set<Long>): Map<Long, String>
+    /**
+     * The working folder of each of [pids] that could be read, by pid. A process that cannot be read is left out.
+     * Null when this attempt failed as a whole, such as a tool that timed out, so asking again may work.
+     */
+    fun cwds(pids: Set<Long>): Map<Long, String>?
 
     companion object {
         /** `lsof` on macOS, `/proc/<pid>/cwd` on Linux, and nothing elsewhere. */
@@ -28,7 +31,8 @@ fun interface ProcessCwds {
 
 /**
  * Working folders from one `lsof -a -p <pid,...> -d cwd -Fn` for every pid asked about, with the limits and clean
- * environment of the other listing tools. lsof exits 1 when a pid has exited, and still lists the others.
+ * environment of the other listing tools. lsof exits 1 when a pid has exited, and still lists the others. A run that
+ * times out, does not start, overflows or fails otherwise is null, so the ports are asked about again.
  *
  * @param lsof the absolute path of `lsof`, or null when this machine has none, which reads nothing.
  */
@@ -36,14 +40,14 @@ internal class LsofCwds(
     private val lsof: String? = locateTool(LSOF_PATHS),
     private val run: (List<String>) -> ProcessOutcome = ::runTool,
 ) : ProcessCwds {
-    override fun cwds(pids: Set<Long>): Map<Long, String> {
+    override fun cwds(pids: Set<Long>): Map<Long, String>? {
+        // No lsof on this machine: no attempt will ever work, so the answer is final.
         if (lsof == null || pids.isEmpty()) return emptyMap()
         val outcome = run(listOf(lsof, "-a", "-p", pids.sorted().joinToString(","), "-d", "cwd", "-Fn"))
         return (outcome as? ProcessOutcome.Finished)
             ?.takeIf { !it.overflowed && it.exit in 0..1 }
             ?.let { Folders.parseLsof(it.out.toString(Charsets.UTF_8)) }
             ?.filterKeys { it in pids }
-            .orEmpty()
     }
 }
 

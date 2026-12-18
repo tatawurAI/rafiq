@@ -11,8 +11,8 @@ package ai.tatawur.rafiq.protocol.api
  * - it starts with `/`, but not with `//` or `/\`, which a browser reads as another host;
  * - it has no backslash anywhere, which some browsers read as `/`;
  * - every character is printable ASCII other than space: no control characters, no spaces and nothing outside
- *   ASCII, so the `Location` header cannot be split or misread. Anything else is refused. The app refuses such an
- *   address before sending it; percent-encode it yourself to open it.
+ *   ASCII, so the `Location` header cannot be split or misread. The app percent-encodes any other character as UTF-8
+ *   before it calls this and sends the path, so a link to `/café` still opens. A raw one is refused;
  * - it has no `#` fragment, which the browser keeps to itself anyway;
  * - it has no `.` or `..` segment, also percent-encoded, which a browser would resolve to another path first;
  * - it does not start with the proxy's own [RESERVED_PREFIX];

@@ -27,10 +27,11 @@ class ProcessCwdsTest {
     }
 
     @Test
-    fun a_failed_slow_or_huge_lsof_names_no_folder() {
+    fun a_failed_slow_or_huge_lsof_is_a_failed_attempt_and_a_missing_one_a_final_empty_answer() {
         val big = ProcessOutcome.Finished(0, "p1\nn/a\n".toByteArray(), "", true)
-        for (outcome in listOf(ProcessOutcome.TimedOut, ProcessOutcome.NotStarted, big)) {
-            assertEquals(emptyMap(), LsofCwds("/usr/sbin/lsof") { outcome }.cwds(setOf(1L)))
+        val broken = ProcessOutcome.Finished(2, "".toByteArray(), "", false)
+        for (outcome in listOf(ProcessOutcome.TimedOut, ProcessOutcome.NotStarted, big, broken)) {
+            assertNull(LsofCwds("/usr/sbin/lsof") { outcome }.cwds(setOf(1L)), outcome.toString())
         }
         assertEquals(emptyMap(), LsofCwds(null) { error("no lsof, no run") }.cwds(setOf(1L)))
     }

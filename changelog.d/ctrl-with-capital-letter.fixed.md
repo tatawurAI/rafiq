@@ -1,0 +1,1 @@
+In Terminal, Ctrl from the key row followed by a capital letter from your keyboard now sends the control key, so Ctrl then C stops a program even when your keyboard capitalises the first letter. Ctrl with I, J, M and [ now sends Tab, line feed, Enter and Esc, as a desktop terminal does.

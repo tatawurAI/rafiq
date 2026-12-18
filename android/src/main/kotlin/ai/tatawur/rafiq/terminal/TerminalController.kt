@@ -11,6 +11,7 @@ import ai.tatawur.rafiq.client.terminal.TerminalLink
 import ai.tatawur.rafiq.client.terminal.TerminalPort
 import ai.tatawur.rafiq.client.terminal.TerminalStatus
 import ai.tatawur.rafiq.client.terminal.preparePaste
+import ai.tatawur.rafiq.client.terminal.xtermControlKeys
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
@@ -162,10 +163,13 @@ class TerminalController(
         currentNotice.value = null
     }
 
-    /** What the emulator wrote for your keys. Typing returns from the history overlay to the live screen. */
+    /**
+     * What the emulator wrote for your keys, with Ctrl and a letter as xterm's control byte (see
+     * [xtermControlKeys]). Typing returns from the history overlay to the live screen.
+     */
     private fun typed(bytes: ByteArray) {
         leaveHistory()
-        link.sendKeys(bytes)
+        link.sendKeys(xtermControlKeys(bytes))
     }
 
     /** Back to live, on the main thread where the gestures drive [scrollback]. Typing does this. */

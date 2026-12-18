@@ -1,0 +1,1 @@
+Opening a session now shows "Loading session" until the chat has caught up with your server, then draws the chat once, instead of streaming in every missed update. When catching up takes more than 10 seconds, it counts the updates as they arrive. With your server out of reach, the chat you already have shows at once, with the connection banner.

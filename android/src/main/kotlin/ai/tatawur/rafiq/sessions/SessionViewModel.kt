@@ -1,12 +1,14 @@
 package ai.tatawur.rafiq.sessions
 
 import ai.tatawur.rafiq.client.ApprovalCard
+import ai.tatawur.rafiq.client.CatchUpProgress
 import ai.tatawur.rafiq.client.CommandResult
 import ai.tatawur.rafiq.client.ConnectionState
 import ai.tatawur.rafiq.client.EchoState
 import ai.tatawur.rafiq.client.PortOpen
 import ai.tatawur.rafiq.client.PromptEcho
 import ai.tatawur.rafiq.client.SentPrompt
+import ai.tatawur.rafiq.client.SessionLoad
 import ai.tatawur.rafiq.client.SessionRepository
 import ai.tatawur.rafiq.client.SessionScreenState
 import ai.tatawur.rafiq.client.ThreadTab
@@ -44,6 +46,9 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * Everything the session view shows.
  *
+ * @property isLoaded false while the chat catches up with your server after you open the session. The view then
+ *   shows a loading state, and draws the timeline once it is true. It stays true for the life of the view.
+ * @property catchUp how far a slow catch-up has come, for the loading state, or null.
  * @property selectedThread the open tab: the one you picked while it exists, otherwise the main thread.
  * @property tabs the thread tabs the row shows, by [threadTabRow]: active, open or recent threads.
  * @property earlierTabs how many threads wait behind the "earlier" tab, or zero for no such tab.
@@ -67,6 +72,7 @@ import kotlin.time.Duration.Companion.seconds
 data class SessionUiState(
     val screen: SessionScreenState,
     val isLoaded: Boolean = false,
+    val catchUp: CatchUpProgress? = null,
     val selectedThread: ThreadTab? = null,
     val tabs: List<ThreadTab> = emptyList(),
     val earlierTabs: Int = 0,
@@ -188,7 +194,12 @@ class SessionViewModel(
     val links = LinkOpener(repository, sessionId, bridgeHost, viewModelScope, ::openPort)
 
     val state: StateFlow<SessionUiState> =
-        combine(repository.session(sessionId), local, repository.connection) { screen, local, connection ->
+        combine(repository.openSession(sessionId), local, repository.connection) { load, local, connection ->
+            val screen =
+                when (load) {
+                    is SessionLoad.Ready -> load.state
+                    is SessionLoad.Loading -> SessionScreenState(sessionId, session = load.session)
+                }
             val selected =
                 screen.threads.firstOrNull { it.id == local.selectedThreadId }
                     ?: screen.mainThread
@@ -204,7 +215,8 @@ class SessionViewModel(
                 )
             SessionUiState(
                 screen = screen,
-                isLoaded = true,
+                isLoaded = load is SessionLoad.Ready,
+                catchUp = (load as? SessionLoad.Loading)?.progress,
                 selectedThread = selected,
                 tabs = tabRow.shown,
                 earlierTabs = tabRow.earlier,

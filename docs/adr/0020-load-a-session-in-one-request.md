@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed, 2026-12-18. Amends [ADR 0005](0005-reconnect-by-sequence-replay.md) for the first load of a session when you open it. Reconnects still replay over the socket, as ADR 0005 decides.
+Accepted, 2026-12-18, by the maintainer. Amends [ADR 0005](0005-reconnect-by-sequence-replay.md) for the first load of a session when you open it. Reconnects still replay over the socket, as ADR 0005 decides.
 
 ## Context
 

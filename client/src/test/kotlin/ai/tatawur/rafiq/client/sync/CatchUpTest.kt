@@ -1,5 +1,6 @@
 package ai.tatawur.rafiq.client.sync
 
+import ai.tatawur.rafiq.client.ConnectionState
 import ai.tatawur.rafiq.client.SessionLoad
 import ai.tatawur.rafiq.client.SessionReducer
 import ai.tatawur.rafiq.protocol.AgentState
@@ -103,6 +104,68 @@ class CatchUpTest {
             val seen = repository.openSession(SESSION).untilReady()
 
             assertEquals(listOf("Loading", "Ready(20)"), seen.map { it.describe() })
+        }
+
+    @Test
+    fun an_answer_that_skips_a_seq_hands_over_to_the_socket_at_the_gap() =
+        runTest {
+            val bridge = BacklogBridge(log.filter { it.seq != 50L })
+            val source = ReplayingSource(log)
+            val store = InMemoryEventStore()
+            val repository = repository(bridge, source, store, cachedUpTo = 2)
+
+            val seen = repository.openSession(SESSION).untilReady()
+
+            assertEquals(listOf("Loading", "Ready($lastSeq)"), seen.map { it.describe() })
+            assertEquals(listOf(49L), source.requestedAfter)
+            assertEquals(log.map { it.seq }, store.events(SESSION).map { it.seq })
+        }
+
+    @Test
+    fun an_answer_that_says_more_but_moves_nothing_ends_the_loop() =
+        runTest {
+            val requests = mutableListOf<String>()
+            val stuck =
+                HttpTransport { request ->
+                    requests += request.url
+                    val after = request.url.substringAfter("after=").toLong()
+                    val backlog = SessionBacklog(emptyList(), after, more = true)
+                    HttpResponse(200, protocolJson.encodeToString(SessionBacklog.serializer(), backlog))
+                }
+            val source = ReplayingSource(log)
+            val repository = repository(stuck, source, cachedUpTo = 2)
+
+            val seen = repository.openSession(SESSION).untilReady()
+
+            assertEquals(listOf("Loading", "Ready($lastSeq)"), seen.map { it.describe() })
+            assertEquals(1, requests.size, requests.toString())
+            assertEquals(listOf(2L), source.requestedAfter, "the socket replayed instead")
+        }
+
+    @Test
+    fun a_refused_token_shows_the_cached_chat_and_asks_you_to_pair_again() =
+        runTest {
+            val refused = HttpTransport { HttpResponse(401, """{"error":{"code":"unauthorized","message":"No."}}""") }
+            val source = EventSource { _, _ -> flow<SocketFrame> { throw HandshakeRejectedException(401) } }
+            val repository = repository(refused, source, cachedUpTo = 20)
+
+            val seen = repository.openSession(SESSION).untilReady()
+
+            assertEquals(listOf("Loading", "Ready(20)"), seen.map { it.describe() })
+            assertEquals(ConnectionState.Unauthorized, repository.connection.value)
+        }
+
+    @Test
+    fun a_failing_route_falls_back_to_the_socket() =
+        runTest {
+            val failing = HttpTransport { HttpResponse(500, """{"error":{"code":"internal_error","message":"No."}}""") }
+            val source = ReplayingSource(log)
+            val repository = repository(failing, source, cachedUpTo = 2)
+
+            val seen = repository.openSession(SESSION).untilReady()
+
+            assertEquals(listOf("Loading", "Ready($lastSeq)"), seen.map { it.describe() })
+            assertEquals(listOf(2L), source.requestedAfter)
         }
 
     @Test

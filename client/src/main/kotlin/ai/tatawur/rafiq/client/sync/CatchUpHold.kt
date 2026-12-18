@@ -1,7 +1,10 @@
 package ai.tatawur.rafiq.client.sync
 
+import ai.tatawur.rafiq.client.Reduction
 import ai.tatawur.rafiq.client.SessionLoad
+import ai.tatawur.rafiq.client.SessionReducer
 import ai.tatawur.rafiq.client.SessionScreenState
+import ai.tatawur.rafiq.protocol.Event
 
 /**
  * Keeps a session's view on its loading state while its history arrives, then shows it once. Each method returns
@@ -34,4 +37,45 @@ internal class CatchUpHold(
         holding = false
         return SessionLoad.Ready(latest)
     }
+}
+
+/**
+ * One answer of `GET /sessions/{id}/events` folded into [start], up to any gap. Only the final state is kept: the
+ * reducer copies a timeline per event, so keeping a state per event of a long answer would hold a copy of the chat
+ * for every event in it.
+ *
+ * @property state the fold after the last event that applied.
+ * @property applied the events that applied, in order, to cache.
+ * @property gap the answer skipped a `seq`, so the fold stopped there.
+ */
+internal data class FoldedAnswer(
+    val state: SessionScreenState,
+    val applied: List<Event>,
+    val gap: Boolean,
+)
+
+/** Folds [events] into [start] for [FoldedAnswer]. */
+internal fun foldAnswer(
+    start: SessionScreenState,
+    events: List<Event>,
+): FoldedAnswer {
+    var state = start
+    val applied = mutableListOf<Event>()
+    for (event in events) {
+        when (val reduction = SessionReducer.reduce(state, event)) {
+            is Reduction.Applied -> {
+                applied += event
+                state = reduction.state
+            }
+
+            is Reduction.Ignored -> {
+                Unit
+            }
+
+            is Reduction.Gap -> {
+                return FoldedAnswer(state, applied, gap = true)
+            }
+        }
+    }
+    return FoldedAnswer(state, applied, gap = false)
 }

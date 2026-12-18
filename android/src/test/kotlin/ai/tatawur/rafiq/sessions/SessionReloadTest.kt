@@ -1,0 +1,104 @@
+package ai.tatawur.rafiq.sessions
+
+import ai.tatawur.rafiq.client.ConnectionState
+import ai.tatawur.rafiq.client.SessionLoad
+import ai.tatawur.rafiq.client.SessionRepository
+import ai.tatawur.rafiq.client.SessionScreenState
+import ai.tatawur.rafiq.client.ThreadTab
+import ai.tatawur.rafiq.protocol.AgentState
+import ai.tatawur.rafiq.protocol.Session
+import ai.tatawur.rafiq.protocol.ThreadKind
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import java.lang.reflect.Proxy
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * The loading state shows once per view. Back from the background, the session's flow starts over and loads
+ * again, and the view keeps the chat it drew instead of going back to "Loading session".
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class SessionReloadTest {
+    private val dispatcher = UnconfinedTestDispatcher()
+
+    @BeforeEach
+    fun setUp() = Dispatchers.setMain(dispatcher)
+
+    @AfterEach
+    fun tearDown() = Dispatchers.resetMain()
+
+    private val session = Session("s-1", "claude-code", "/srv/weather-app", "weather-app", AgentState.DONE, 0, 0)
+    private val chat =
+        SessionScreenState(
+            sessionId = "s-1",
+            session = session,
+            threads = listOf(ThreadTab("t-main", null, ThreadKind.MAIN, "Main", AgentState.DONE, 0)),
+            lastSeq = 40,
+        )
+
+    /** A repository whose session flow starts over on each collection, as the real one does, with the next load. */
+    private fun repository(loads: ArrayDeque<Flow<SessionLoad>>): SessionRepository {
+        val connection = MutableStateFlow<ConnectionState>(ConnectionState.Live)
+        return Proxy.newProxyInstance(javaClass.classLoader, arrayOf(SessionRepository::class.java)) { _, method, _ ->
+            when (method.name) {
+                "openSession" -> flow<SessionLoad> { emitAll(loads.removeFirst()) }
+                "getConnection" -> connection
+                else -> error("Unexpected call: ${method.name}")
+            }
+        } as SessionRepository
+    }
+
+    @Test
+    fun the_chat_loads_once_and_a_reload_after_the_background_keeps_it_on_screen() =
+        runTest(dispatcher) {
+            val stillLoading = MutableStateFlow<SessionLoad>(SessionLoad.Loading(session))
+            val loads = ArrayDeque(listOf(flowOf(SessionLoad.Loading(session), SessionLoad.Ready(chat)), stillLoading))
+            val viewModel = SessionViewModel(repository(loads), "s-1")
+
+            val first = backgroundScope.launch { viewModel.state.collect {} }
+            assertTrue(viewModel.state.value.isLoaded)
+            viewModel.selectThread("t-main")
+            assertTrue(viewModel.state.value.isLoaded, "switching threads keeps the chat")
+            // The app goes to the background for longer than the view model keeps the flow running.
+            first.cancel()
+            advanceTimeBy(10_000)
+            backgroundScope.launch { viewModel.state.collect {} }
+
+            assertTrue(loads.isEmpty(), "the session's flow started over")
+            assertTrue(viewModel.state.value.isLoaded)
+            assertEquals(40, viewModel.state.value.screen.lastSeq)
+        }
+
+    @Test
+    fun a_view_that_never_drew_the_chat_shows_loading() =
+        runTest(dispatcher) {
+            val loads = ArrayDeque<Flow<SessionLoad>>(listOf(MutableStateFlow(SessionLoad.Loading(session))))
+            val viewModel = SessionViewModel(repository(loads), "s-1")
+
+            backgroundScope.launch { viewModel.state.collect {} }
+
+            assertFalse(viewModel.state.value.isLoaded)
+            assertEquals(
+                "weather-app",
+                viewModel.state.value.screen.session
+                    ?.title,
+                "the header names the session",
+            )
+        }
+}

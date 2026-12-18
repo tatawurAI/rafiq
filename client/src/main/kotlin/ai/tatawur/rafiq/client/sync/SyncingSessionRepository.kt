@@ -173,11 +173,11 @@ class SyncingSessionRepository(
         }
 
     /**
-     * Loads the history after [start] in as few requests as the bridge allows. Each answer is cached in one write,
-     * then each event is passed to [commit] as the socket would pass it, so nothing reaches the view before it is
-     * cached (ADR 0005). Returns true when that is the whole history the bridge had, and false when the bridge has
-     * no such route, could not be reached, or sent something the fold cannot continue from. The socket's replay
-     * then picks up from the last committed state.
+     * Loads the history after [start] in as few requests as the bridge allows. Each answer is folded, cached in one
+     * write, and passed to [commit] as one state, so nothing reaches the view before it is cached (ADR 0005) and
+     * the phone never holds more than one state per answer. Returns true when that is the whole history the bridge
+     * had, and false when the bridge has no such route, could not be reached, or sent something the fold cannot
+     * continue from. The socket's replay then picks up from the last committed state.
      */
     private suspend fun loadBacklog(
         start: SessionScreenState,
@@ -188,46 +188,16 @@ class SyncingSessionRepository(
         var more = true
         while (more) {
             val page = (api.backlog(start.sessionId, state.lastSeq).noting() as? CommandResult.Ok)?.value ?: break
-            val folded = foldPage(state, page.events)
-            folded.states.forEach { commit(it) }
-            state = folded.states.lastOrNull() ?: state
+            val folded = foldAnswer(state, page.events)
+            store.appendAll(folded.applied)
+            folded.applied.forEach(onApplied)
+            if (folded.applied.isNotEmpty()) commit(folded.state)
+            state = folded.state
             complete = !page.more && !folded.gap
             // An answer that moved nothing would ask the same question forever.
-            more = page.more && !folded.gap && folded.states.isNotEmpty()
+            more = page.more && !folded.gap && folded.applied.isNotEmpty()
         }
         return complete
-    }
-
-    /** Folds one answer of [loadBacklog] into [start] up to any gap, and caches what it folded in one write. */
-    private suspend fun foldPage(
-        start: SessionScreenState,
-        events: List<Event>,
-    ): PageFold {
-        var state = start
-        val applied = mutableListOf<Event>()
-        val states = mutableListOf<SessionScreenState>()
-        var gap = false
-        for (event in events) {
-            when (val reduction = SessionReducer.reduce(state, event)) {
-                is Reduction.Applied -> {
-                    applied += event
-                    state = reduction.state
-                    states += state
-                }
-
-                is Reduction.Ignored -> {
-                    Unit
-                }
-
-                is Reduction.Gap -> {
-                    gap = true
-                    break
-                }
-            }
-        }
-        store.appendAll(applied)
-        applied.forEach(onApplied)
-        return PageFold(states, gap)
     }
 
     override suspend fun agents(): CommandResult<List<String>> = api.agents().noting()
@@ -580,12 +550,6 @@ class SyncingSessionRepository(
         val held: Boolean,
     )
 
-    /** One answer folded: the state after each event that applied, and whether it stopped at a gap. */
-    private data class PageFold(
-        val states: List<SessionScreenState>,
-        val gap: Boolean,
-    )
-
     private class StreamBroken(
         val end: StreamEnd,
     ) : Exception()
@@ -601,9 +565,10 @@ class SyncingSessionRepository(
         // Backoff caps the attempt itself, so any attempt this high waits the longest.
         const val LONGEST_BACKOFF = Int.MAX_VALUE / 2
 
-        // Your server replays straight from its log, with no gaps between frames. Half a second of silence on an
-        // open socket means the replay is over.
-        val QUIET_SOCKET = 500.milliseconds
+        // Only for a bridge without GET /sessions/{id}/events. It replays straight from its log, so a second and a
+        // half of silence on an open socket most likely means the replay is over. Best effort: a slow link can
+        // pause longer, and the rest then arrives live.
+        val QUIET_SOCKET = 1_500.milliseconds
     }
 }
 

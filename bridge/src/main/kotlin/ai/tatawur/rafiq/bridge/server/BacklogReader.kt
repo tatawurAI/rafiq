@@ -10,7 +10,7 @@ import ai.tatawur.rafiq.protocol.protocolJson
  * with a long history costs the bridge and the phone a bounded amount per request. Most sessions fit in one.
  *
  * @param maxEvents the most events in one answer.
- * @param maxBytes the most encoded event JSON in one answer, in bytes, before compression. One event over the
+ * @param maxBytes the most encoded event JSON in one answer, in UTF-8 bytes, before compression. One event over the
  *   cap on its own still goes out alone, so the app always makes progress.
  * @param pageSize how many events to read from the log at a time.
  */
@@ -31,7 +31,12 @@ internal class BacklogReader(
         while (true) {
             val page = log.after(sessionId, cursor, pageSize)
             for (event in page) {
-                val size = protocolJson.encodeToString(Event.serializer(), event).length.toLong()
+                val size =
+                    protocolJson
+                        .encodeToString(Event.serializer(), event)
+                        .encodeToByteArray()
+                        .size
+                        .toLong()
                 if (events.size == maxEvents || (events.isNotEmpty() && bytes + size > maxBytes)) {
                     return SessionBacklog(events, events.last().seq, more = true)
                 }

@@ -13,11 +13,12 @@ The app cannot tell the end of a socket replay from a pause in live events: the 
 ## Decision
 
 - The bridge serves `GET /sessions/{id}/events?after=<seq>`. It answers one `SessionBacklog` body: the session's stored events after `seq`, oldest first, the `last_seq` they reach, and `more`. It takes the device token and the same session checks as `WS /events`: an unknown session, or one you may not see, is 404.
-- One answer holds at most 20,000 events or 8 MiB of event JSON, whichever comes first. A longer history says `more: true`, and the app asks again after `last_seq`. A session of a long day fits in one answer.
-- The answer is gzip-compressed when the client accepts it. Event JSON repeats its field names on every event and shrinks several times over, and OkHttp asks for gzip and unpacks it without being told. Only this route is compressed. Events carry no secrets (see [STYLE.md](../../STYLE.md#wire-protocol)), so compressing them next to text an agent wrote leaks nothing worth guessing at.
-- When you open a session, the app shows a loading state, loads the history after its cached `seq`, caches it, folds it, and draws the chat once. Only then does it open `WS /events` after the new `last_seq`. From there events apply as they arrive, and a reconnect replays over the socket as before, with no loading state.
+- One answer holds at most 20,000 events or 8 MiB of event JSON in UTF-8, whichever comes first. A longer history says `more: true`, and the app asks again after `last_seq`. A session of a long day fits in one answer.
+- The answer is gzip-compressed when the client accepts it. Event JSON repeats its field names on every event and shrinks several times over, and OkHttp asks for gzip and unpacks it without being told. Only this route is compressed. Events carry tool output, so compressing them next to text an agent wrote is open in principle to a BREACH-style attack, which guesses at a secret from how well a body compresses. Here the route needs a device token and is reached only over your tailnet, so an attacker would have to watch compressed sizes inside WireGuard and also be able to put text into the session. We judge that risk low and accept it.
+- When you open a session, the app shows a loading state, loads the history after its cached `seq`, caches and folds each answer, keeping only the state after it, and draws the chat once. Only then does it open `WS /events` after the new `last_seq`. From there events apply as they arrive, and a reconnect replays over the socket as before, with no loading state.
 - When the bridge cannot be reached, or the link is refused, the app shows the chat it has cached, with the connection banner.
-- A bridge from before this route answers 404. The app then lets the socket replay as before, but still draws once: when the socket has been open and quiet for half a second, or when the link goes down.
+- The view keeps the chat it drew for as long as it lives. Coming back from the background loads the session again, but the chat stays on screen and does not go back to the loading state.
+- A bridge from before this route answers 404. The app then lets the socket replay as before, and draws once when the socket has been open and quiet for a second and a half, or when the link goes down. This fallback is best effort: a slow link can pause longer than that mid-replay, and the rest of the history then arrives live, one event at a time.
 
 ## Consequences
 
@@ -25,7 +26,7 @@ The app cannot tell the end of a socket replay from a pause in live events: the 
 - The app caches a history in one write, not one per event.
 - A new route and a new body type, both additive. An older app never calls the route, and a newer app works with an older bridge through the fallback.
 - The bridge holds one answer in memory while it sends it, bounded by the caps above.
-- The fallback's half second of quiet is a guess about how a replay looks. It goes once every bridge in use has the route.
+- The fallback's quiet period is a guess about how a replay looks. It goes once every bridge in use has the route.
 
 ## Alternatives considered
 

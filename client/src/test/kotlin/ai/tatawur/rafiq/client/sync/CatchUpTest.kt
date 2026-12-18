@@ -90,7 +90,7 @@ class CatchUpTest {
             assertEquals(listOf("Loading", "Ready($lastSeq)"), seen.map { it.describe() })
             assertEquals(whole, assertIs<SessionLoad.Ready>(seen.last()).state)
             assertEquals(listOf(2L), source.requestedAfter)
-            assertEquals(500, testScheduler.currentTime, "shown after half a second of quiet")
+            assertEquals(1_500, testScheduler.currentTime, "shown after a second and a half of quiet")
         }
 
     @Test
@@ -104,6 +104,19 @@ class CatchUpTest {
 
             assertEquals(listOf("Loading", "Ready(20)"), seen.map { it.describe() })
         }
+
+    @Test
+    fun a_long_answer_folds_to_its_final_state_and_stops_at_a_gap() {
+        val start = SessionReducer.fold(SESSION, log.take(2))
+
+        val folded = foldAnswer(start, log.drop(2))
+        val gapped = foldAnswer(start, log.drop(2).filter { it.seq != 50L })
+
+        assertEquals(FoldedAnswer(whole, log.drop(2), gap = false), folded)
+        assertEquals(49, gapped.state.lastSeq)
+        assertEquals(true, gapped.gap)
+        assertEquals((3L..49L).toList(), gapped.applied.map { it.seq })
+    }
 
     private suspend fun TestScope.repository(
         http: HttpTransport,

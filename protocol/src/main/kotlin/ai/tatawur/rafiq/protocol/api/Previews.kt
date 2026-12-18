@@ -4,8 +4,27 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
+ * Optional body of `POST /previews/{id}/open`: where in the preview to land once the ticket is swapped for a cookie.
+ * The app sends it when you type a path in the preview's address bar. An empty body or `{}` lands on `/`, so an app
+ * that sends no body keeps working.
+ *
+ * @property path the path on the preview's own origin, with an optional `?query`, for example `/api/health?full=1`.
+ *   Null or absent means `/`. Your server accepts only a same-origin path: it starts with one `/`, has no backslash,
+ *   no `#` fragment, no control or non-ASCII characters (percent-encode them), is at most 2048 characters, and does
+ *   not start with `/__rafiq/`. Anything else is a 400 with [PreviewErrorCodes.INVALID_PREVIEW_PATH].
+ */
+@Serializable
+data class PreviewOpenRequest(
+    @SerialName("path") val path: String? = null,
+) {
+    // A query string can carry a token, so the path is never printed.
+    override fun toString(): String = "PreviewOpenRequest(path=${if (path == null) "null" else "<redacted>"})"
+}
+
+/**
  * Answer to `POST /previews/{id}/open`: a one-time address that lets this phone into a preview. The app loads [url]
- * in the preview browser right away. The preview's proxy swaps the ticket in it for a cookie and redirects to `/`.
+ * in the preview browser right away. The preview's proxy swaps the ticket in it for a cookie and redirects to the
+ * path the request asked for, or to `/`.
  *
  * @property url the preview's origin with `/__rafiq/enter?ticket=...`. The ticket works once, for this device and
  *   this preview only, so the URL is a credential until it is used: it is never logged or stored.
@@ -36,6 +55,9 @@ object PreviewErrorCodes {
 
     /** 429: too many opens from this device. The `Retry-After` header says how many seconds to wait. */
     const val TOO_MANY_ATTEMPTS = AuthErrorCodes.TOO_MANY_ATTEMPTS
+
+    /** 400 on `POST /previews/{id}/open`: the body is not JSON, or its path is not a same-origin path. */
+    const val INVALID_PREVIEW_PATH = "invalid_preview_path"
 
     /** 404 on `POST /sessions/{id}/ports/{port}/preview`: no process of the session listens on that port now. */
     const val PORT_NOT_ELIGIBLE = "port_not_eligible"

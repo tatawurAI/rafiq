@@ -50,6 +50,20 @@ class PreviewProxyTest {
     }
 
     @Test
+    fun a_ticket_issued_for_a_path_redirects_there_on_the_previews_own_origin() {
+        val preview = rig.openPreview()
+        val opened = rig.previews.open(preview.id, rig.deviceId, "/api/health?full=1") as OpenResult.Opened
+        val ticketPath = opened.response.url.removePrefix(preview.origin)
+
+        val reply =
+            send(preview, browserRequest(ticketPath, cookie = null, headers = listOf("Sec-Fetch-Site" to "none")))
+
+        assertEquals(303, reply.status)
+        assertEquals(listOf("/api/health?full=1"), reply.header("Location"))
+        assertFalse(rig.logs.any { "/api/health" in it })
+    }
+
+    @Test
     fun a_request_with_the_cookie_reaches_the_dev_server_rewritten() {
         val preview = rig.openPreview()
         val cookie = rig.enter(preview)

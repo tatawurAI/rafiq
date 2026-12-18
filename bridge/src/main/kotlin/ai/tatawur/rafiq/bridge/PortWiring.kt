@@ -7,6 +7,7 @@ import ai.tatawur.rafiq.bridge.net.PsProcessSource
 import ai.tatawur.rafiq.bridge.net.SessionPorts
 import ai.tatawur.rafiq.bridge.net.SessionRoots
 import ai.tatawur.rafiq.bridge.net.SystemSessionPorts
+import ai.tatawur.rafiq.bridge.preview.PortFolders
 import ai.tatawur.rafiq.bridge.preview.PreviewSettings
 import ai.tatawur.rafiq.bridge.preview.Previews
 import ai.tatawur.rafiq.bridge.server.AuditLog
@@ -61,6 +62,7 @@ internal class PreviewLog(
  *
  * @param sessionIds every session the bridge knows, read on each look, so sessions made later are seen.
  * @param deviceActive true when the device exists and is not revoked, from the device store.
+ * @param folders the folder each port's process runs in, for port labels.
  */
 @Suppress("LongParameterList") // Start-up pieces previews need, each built in main.
 internal suspend fun startPreviews(
@@ -74,6 +76,7 @@ internal suspend fun startPreviews(
     connections: ConnectionRegistry,
     scope: CoroutineScope,
     audit: AuditLog = LoggingAuditLog(),
+    folders: PortFolders = PortFolders.forThisSystem(),
 ): Previews? {
     val previews =
         config.previews.takeIf { it.enabled }?.let { settings ->
@@ -87,6 +90,7 @@ internal suspend fun startPreviews(
                 identity = config.tailscaleLogin?.let(::TailscaleIdentityCheck),
                 scope = scope,
                 isSignInPort = { id, port -> signIns.isCallbackPort(id, port) },
+                folders = folders,
             )
         }
     Previews.endLeftovers(log.openPreviews, log.append, previews?.registry)

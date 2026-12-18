@@ -9,6 +9,7 @@ import ai.tatawur.rafiq.bridge.net.PortCheck
 import ai.tatawur.rafiq.bridge.net.ProcessEntry
 import ai.tatawur.rafiq.bridge.preview.LOOPBACK
 import ai.tatawur.rafiq.bridge.preview.OpenResult
+import ai.tatawur.rafiq.bridge.preview.PortFolders
 import ai.tatawur.rafiq.bridge.preview.PortRequest
 import ai.tatawur.rafiq.bridge.preview.Previews
 import ai.tatawur.rafiq.bridge.preview.freePort
@@ -73,6 +74,7 @@ class PortWiringTest {
                 connections = devices.registry,
                 scope = scope,
                 audit = LoggingAuditLog { },
+                folders = PortFolders.NONE,
             )
         }?.also(started::add)
 

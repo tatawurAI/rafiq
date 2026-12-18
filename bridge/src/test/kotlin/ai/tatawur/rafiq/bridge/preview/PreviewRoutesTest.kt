@@ -23,10 +23,13 @@ import ai.tatawur.rafiq.protocol.api.SlotsBusyError
 import ai.tatawur.rafiq.protocol.protocolJson
 import io.ktor.client.request.header
 import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.install
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
@@ -78,11 +81,23 @@ class PreviewRoutesTest {
     private suspend fun ApplicationTestBuilder.open(
         id: String,
         token: String? = rig.deviceToken,
+        body: String? = null,
     ): HttpResponse =
         client.post("/previews/$id/open") {
             header(HttpHeaders.Host, "127.0.0.1")
             token?.let { header(HttpHeaders.Authorization, "Bearer $it") }
+            body?.let {
+                contentType(ContentType.Application.Json)
+                setBody(it)
+            }
         }
+
+    /** The path the ticket in an open answer lands on, found by spending the ticket. */
+    private suspend fun HttpResponse.landing(preview: Preview): String {
+        val url = protocolJson.decodeFromString(PreviewOpenResponse.serializer(), bodyAsText()).url
+        val swapped = rig.previews.tickets.swap(url.substringAfter("ticket="), preview.id) { true }
+        return (swapped as Redemption.Granted).path
+    }
 
     private suspend fun ApplicationTestBuilder.openPort(
         port: Int,
@@ -118,6 +133,53 @@ class PreviewRoutesTest {
             val ticket = body.url.substringAfter("ticket=")
             assertTrue(audit.single().contains("outcome=opened"))
             assertFalse(audit.any { ticket in it } || rig.logs.any { ticket in it })
+        }
+
+    @Test
+    fun an_open_with_a_path_lands_there_and_one_without_lands_on_the_root() =
+        testApplication {
+            module()
+            val preview = rig.openPreview()
+
+            val withPath = open(preview.id, body = """{"path":"/api/health?full=1"}""")
+            assertEquals(HttpStatusCode.OK, withPath.status)
+            assertEquals("/api/health?full=1", withPath.landing(preview))
+            // What the app sent before paths existed, and what a client with no body sends.
+            assertEquals("/", open(preview.id, body = "{}").landing(preview))
+            assertEquals("/", open(preview.id, body = """{"path":null}""").landing(preview))
+            assertEquals("/", open(preview.id).landing(preview))
+            assertFalse((audit + rig.logs).any { "/api/health" in it })
+        }
+
+    @Test
+    fun a_path_off_the_previews_origin_is_refused_without_a_ticket_or_an_echo() =
+        testApplication {
+            module()
+            val preview = rig.openPreview()
+            for (path in listOf("//example.test/", "https://example.test/", "/__rafiq/enter", "/a#b")) {
+                val response = open(preview.id, body = """{"path":"$path"}""")
+                assertEquals(HttpStatusCode.BadRequest, response.status, path)
+                assertEquals("invalid_preview_path", response.code())
+                assertFalse("example.test" in response.bodyAsText())
+            }
+            val notJson = open(preview.id, body = "path=/x")
+            assertEquals(HttpStatusCode.BadRequest, notJson.status)
+            assertEquals("invalid_preview_path", notJson.code())
+            assertTrue(audit.all { "outcome=invalid_preview_path" in it }, audit.toString())
+            assertFalse((audit + rig.logs).any { "example.test" in it })
+        }
+
+    @Test
+    fun an_open_body_past_its_limit_is_refused() =
+        testApplication {
+            module()
+            val preview = rig.openPreview()
+            val path = "/" + "a".repeat(MAX_OPEN_BODY_BYTES)
+
+            val response = open(preview.id, body = """{"path":"$path"}""")
+
+            assertEquals(HttpStatusCode.PayloadTooLarge, response.status)
+            assertTrue(audit.single().contains("outcome=payload_too_large"), audit.toString())
         }
 
     @Test
@@ -168,11 +230,11 @@ class PreviewRoutesTest {
                 val session = TEST_SESSION.id
                 log.append(
                     session,
-                    EventPayload.PreviewAvailable("pv_1", "https://$PREVIEW_HOST:8443/", "node on port 5173", 5173),
+                    EventPayload.PreviewAvailable("pv_1", "https://$PREVIEW_HOST:8443/", "node - 5173", 5173),
                 )
                 log.append(
                     session,
-                    EventPayload.PreviewAvailable("pv_2", "https://$PREVIEW_HOST:8444/", "node on port 3000", 3000),
+                    EventPayload.PreviewAvailable("pv_2", "https://$PREVIEW_HOST:8444/", "node - 3000", 3000),
                 )
                 log.append(session, EventPayload.PreviewEnded("pv_1"))
                 assertEquals(listOf(session to "pv_2"), log.openPreviews())
@@ -195,7 +257,7 @@ class PreviewRoutesTest {
             EventLog.open(null, Dispatchers.IO.limitedParallelism(1)).use { log ->
                 log.seed()
                 val session = TEST_SESSION.id
-                val listed = EventPayload.SessionPortsChanged(listOf(OpenPort(5173, "node on port 5173")))
+                val listed = EventPayload.SessionPortsChanged(listOf(OpenPort(5173, "node - 5173")))
                 assertTrue(log.sessionsWithOpenPorts().isEmpty())
                 log.append(session, listed)
                 assertEquals(listOf(session), log.sessionsWithOpenPorts())

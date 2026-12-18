@@ -4,8 +4,27 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
+ * Optional body of `POST /previews/{id}/open`: where in the preview to land once the ticket is swapped for a cookie.
+ * The app sends it when you type a path in the preview's address bar. An empty body or `{}` lands on `/`, so an app
+ * that sends no body keeps working.
+ *
+ * @property path the path on the preview's own origin, with an optional `?query`, for example `/api/health?full=1`.
+ *   Null or absent means `/`. Your server accepts only a path that [PreviewPath.accept] accepts, a path on the
+ *   preview's own origin. Anything else is a 400 with [PreviewErrorCodes.INVALID_PREVIEW_PATH]. The app runs the
+ *   same check before it sends one.
+ */
+@Serializable
+data class PreviewOpenRequest(
+    @SerialName("path") val path: String? = null,
+) {
+    // A query string can carry a token, so the path is never printed.
+    override fun toString(): String = "PreviewOpenRequest(path=${if (path == null) "null" else "<redacted>"})"
+}
+
+/**
  * Answer to `POST /previews/{id}/open`: a one-time address that lets this phone into a preview. The app loads [url]
- * in the preview browser right away. The preview's proxy swaps the ticket in it for a cookie and redirects to `/`.
+ * in the preview browser right away. The preview's proxy swaps the ticket in it for a cookie and redirects to the
+ * path the request asked for, or to `/`.
  *
  * @property url the preview's origin with `/__rafiq/enter?ticket=...`. The ticket works once, for this device and
  *   this preview only, so the URL is a credential until it is used: it is never logged or stored.
@@ -37,6 +56,9 @@ object PreviewErrorCodes {
     /** 429: too many opens from this device. The `Retry-After` header says how many seconds to wait. */
     const val TOO_MANY_ATTEMPTS = AuthErrorCodes.TOO_MANY_ATTEMPTS
 
+    /** 400 on `POST /previews/{id}/open`: the body is not JSON, or its path is not a same-origin path. */
+    const val INVALID_PREVIEW_PATH = "invalid_preview_path"
+
     /** 404 on `POST /sessions/{id}/ports/{port}/preview`: no process of the session listens on that port now. */
     const val PORT_NOT_ELIGIBLE = "port_not_eligible"
 
@@ -50,7 +72,8 @@ object PreviewErrorCodes {
  * opens it like any preview, through `POST /previews/{id}/open`.
  *
  * @property url the preview's public origin on your server. It carries no ticket and is not opened directly.
- * @property label what is listening, as `<command name> on port <n>`. Untrusted text, shown as plain text.
+ * @property label what is listening, as in [ai.tatawur.rafiq.protocol.OpenPort.label]. Untrusted text, shown as
+ *   plain text.
  * @property port the port the dev server listens on, on your server.
  */
 @Serializable
@@ -64,7 +87,8 @@ data class PortPreviewResponse(
 /**
  * A preview that holds a slot, in a [SlotsBusyError]. The app offers to close the one used least recently.
  *
- * @property label what is listening, as `<command name> on port <n>`. Untrusted text, shown as plain text.
+ * @property label what is listening, as in [ai.tatawur.rafiq.protocol.OpenPort.label]. Untrusted text, shown as
+ *   plain text.
  * @property lastUsedAtMs when a request last went through the preview, or when it opened if none has, in
  *   milliseconds since the Unix epoch.
  */

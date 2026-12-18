@@ -4,6 +4,7 @@ import ai.tatawur.rafiq.protocol.api.AuthCallbackRequest
 import ai.tatawur.rafiq.protocol.api.AuthCallbackResponse
 import ai.tatawur.rafiq.protocol.api.AuthRelayErrorCodes
 import ai.tatawur.rafiq.protocol.api.PreviewErrorCodes
+import ai.tatawur.rafiq.protocol.api.PreviewOpenRequest
 import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -52,12 +53,29 @@ class RelayWireTest {
     }
 
     @Test
+    fun a_preview_open_request_has_the_documented_wire_shape_and_an_empty_one_means_the_root() {
+        val request = PreviewOpenRequest(path = "/api/health?full=1")
+
+        val json = protocolJson.encodeToString(PreviewOpenRequest.serializer(), request)
+
+        assertEquals("""{"path":"/api/health?full=1"}""", json)
+        assertEquals(request, protocolJson.decodeFromString(PreviewOpenRequest.serializer(), json))
+        assertEquals(
+            PreviewOpenRequest(path = null),
+            protocolJson.decodeFromString(PreviewOpenRequest.serializer(), "{}"),
+        )
+        assertEquals("{}", protocolJson.encodeToString(PreviewOpenRequest.serializer(), PreviewOpenRequest()))
+    }
+
+    @Test
     fun bodies_that_hold_a_code_or_a_ticket_never_print_it() {
         val request = AuthCallbackRequest("http://localhost:53682/callback?code=placeholder-code")
         val answer = PreviewOpenResponse("https://server.example.ts.net:8443/__rafiq/enter?ticket=t-1", 0)
+        val open = PreviewOpenRequest("/dashboard?token=placeholder-token")
 
         assertFalse("placeholder-code" in request.toString())
         assertFalse("t-1" in answer.toString())
+        assertFalse("placeholder-token" in open.toString())
     }
 
     // The app branches on these strings, so they are pinned like any other wire name.
@@ -86,11 +104,12 @@ class RelayWireTest {
             ),
         )
         assertEquals(
-            listOf("unknown_preview", "preview_ended", "too_many_attempts"),
+            listOf("unknown_preview", "preview_ended", "too_many_attempts", "invalid_preview_path"),
             listOf(
                 PreviewErrorCodes.UNKNOWN_PREVIEW,
                 PreviewErrorCodes.PREVIEW_ENDED,
                 PreviewErrorCodes.TOO_MANY_ATTEMPTS,
+                PreviewErrorCodes.INVALID_PREVIEW_PATH,
             ),
         )
     }

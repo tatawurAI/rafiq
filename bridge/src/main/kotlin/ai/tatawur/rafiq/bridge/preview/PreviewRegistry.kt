@@ -7,7 +7,7 @@ import java.security.SecureRandom
  *
  * @property id 128 random bits, unique across the bridge, so the open route needs no session in its path.
  * @property port the dev server's port on your server.
- * @property label `<command> on port <n>`, already cleaned. Untrusted text that the app shows as plain text.
+ * @property label `<command> - <folder> - <port>`, already cleaned. Untrusted text that the app shows as plain text.
  * @property origin the preview's public origin, `https://<host>:<public port>`, with no path.
  */
 class Preview(

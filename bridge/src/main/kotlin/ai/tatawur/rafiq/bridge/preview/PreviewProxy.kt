@@ -6,6 +6,7 @@ import ai.tatawur.rafiq.bridge.net.SessionPorts
 import ai.tatawur.rafiq.bridge.server.AuditLog
 import ai.tatawur.rafiq.bridge.server.ConnectionRegistry
 import ai.tatawur.rafiq.bridge.server.TailscaleIdentityCheck
+import ai.tatawur.rafiq.protocol.api.PreviewPath
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -82,7 +83,8 @@ data class ProxyLimits(
  *    this is what keeps one preview's page, or any other site, from using a preview cookie.
  * 4. An `Origin`, when sent, is the preview's own origin, or 403.
  * 5. `/__rafiq/enter?ticket=...` swaps a ticket for the cookie `__Host-rafiq_pv_<public port>` and answers 303 to
- *    `/`, so the ticket leaves the address bar. Any other `/__rafiq/` path is 404 and never forwarded.
+ *    the path the ticket was issued for ([PreviewPath]), `/` by default, so the ticket leaves the address bar.
+ *    Any other `/__rafiq/` path is 404 and never forwarded.
  * 6. Everything else needs a cookie of this preview whose device is active in the device store right now, or 403.
  *
  * Only then is the request forwarded, to the loopback address [SessionPorts.check] returned, as a literal, with no
@@ -382,7 +384,7 @@ class PreviewProxy(
             return Decision.Refuse(FORBIDDEN, "origin")
         }
         if (head.path == ENTER_PATH) return Decision.Enter
-        if (head.path.startsWith(RESERVED_PREFIX)) return Decision.Refuse(NOT_FOUND, "reserved path")
+        if (head.path.startsWith(PreviewPath.RESERVED_PREFIX)) return Decision.Refuse(NOT_FOUND, "reserved path")
         val device =
             cookies(head, slot.cookieName).firstNotNullOfOrNull { tickets.deviceFor(it, slot.preview.id) }
                 ?: return Decision.Refuse(FORBIDDEN, "no valid cookie")
@@ -390,7 +392,10 @@ class PreviewProxy(
         return Decision.Forward(device)
     }
 
-    /** `GET /__rafiq/enter?ticket=...`: a valid ticket becomes the cookie, then 303 to `/`. */
+    /**
+     * `GET /__rafiq/enter?ticket=...`: a valid ticket becomes the cookie, then 303 to the ticket's path. The path was
+     * checked by [PreviewPath] when the ticket was issued, and is not logged or audited.
+     */
     private suspend fun enter(
         slot: Served,
         head: RequestHead,
@@ -414,13 +419,14 @@ class PreviewProxy(
             refuse(slot.preview.id, output, FORBIDDEN, "ticket refused")
             return
         }
-        val cookie = (swapped as Redemption.Granted).cookie
+        val granted = swapped as Redemption.Granted
+        val cookie = granted.cookie
         used(slot.preview)
         HttpMessage.writeHead(
             output,
             "HTTP/1.1 303 See Other",
             listOf(
-                Header("Location", "/"),
+                Header("Location", granted.path),
                 Header("Set-Cookie", "${slot.cookieName}=${cookie.value}; Secure; HttpOnly; SameSite=Strict; Path=/"),
                 Header("Cache-Control", "no-store"),
                 Header("Referrer-Policy", "no-referrer"),
@@ -774,12 +780,11 @@ class PreviewProxy(
         const val COOKIE_PREFIX = "__Host-rafiq_pv_"
 
         /** Where a ticket is exchanged for the cookie. */
-        const val ENTER_PATH = "/__rafiq/enter"
+        const val ENTER_PATH = "${PreviewPath.RESERVED_PREFIX}enter"
 
         /** The kind a forwarded connection is registered as in the connection registry. */
         const val CONNECTION_KIND = "preview"
 
-        private const val RESERVED_PREFIX = "/__rafiq/"
         private const val RAFIQ_COOKIE_PREFIX = "__Host-rafiq_"
         private val LOOPBACK: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
         private val ALLOWED_SITES = setOf("same-origin", "none")

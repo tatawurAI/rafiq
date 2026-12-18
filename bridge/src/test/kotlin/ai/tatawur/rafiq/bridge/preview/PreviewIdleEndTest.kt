@@ -18,7 +18,7 @@ import kotlin.time.Duration.Companion.minutes
 class PreviewIdleEndTest {
     private val slot = PreviewSlot(8443, 18443)
     private val preview =
-        Preview("pv_a", "ses_a", 5173, slot, "node on port 5173", "https://server.example.ts.net:8443")
+        Preview("pv_a", "ses_a", 5173, slot, "node - 5173", "https://server.example.ts.net:8443")
 
     @Test
     fun a_preview_with_no_request_for_fifteen_minutes_ends_and_one_used_since_does_not() =

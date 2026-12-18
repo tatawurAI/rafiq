@@ -1,5 +1,6 @@
 package ai.tatawur.rafiq.bridge.preview
 
+import ai.tatawur.rafiq.protocol.api.PreviewPath
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
@@ -34,9 +35,13 @@ class IssuedCookie(
 
 /** What [PreviewTickets.swap] did with a ticket. */
 sealed interface Redemption {
-    /** The ticket was good: [cookie] is the preview's cookie, a credential. */
+    /**
+     * The ticket was good: [cookie] is the preview's cookie, a credential, and [path] is where the ticket was issued
+     * to land, already accepted by [PreviewPath]. Its query can carry a token, so it is never printed either.
+     */
     class Granted(
         val cookie: IssuedCookie,
+        val path: String = PreviewPath.ROOT,
     ) : Redemption {
         override fun toString(): String = "Granted(device=${cookie.deviceId})"
     }
@@ -72,8 +77,8 @@ sealed interface Redemption {
  * The tickets and cookies that let a phone into a preview (ADR 0015, "Opening").
  *
  * - A ticket is 128 random bits, valid [ticketLifetime], usable once, bound to one preview and the device that asked
- *   for it. Any use spends it, whether or not it was the right preview, so a ticket that leaked is good for one
- *   try at most.
+ *   for it. It remembers the path to land on once it is swapped. Any use spends it, whether or not it was the right
+ *   preview, so a ticket that leaked is good for one try at most.
  * - Redeeming a ticket gives a cookie of 256 random bits for the same preview and device, valid [cookieLifetime].
  *   The device is the ticket's, so a revoked device loses every cookie it got at once, through the check on each
  *   request.
@@ -92,20 +97,22 @@ class PreviewTickets(
         val previewId: String,
         val deviceId: String,
         val expiresAtMs: Long,
+        val path: String = PreviewPath.ROOT,
     )
 
     private val tickets = ConcurrentHashMap<Digest, Grant>()
     private val cookies = ConcurrentHashMap<Digest, Grant>()
 
-    /** A new ticket for [deviceId] into [previewId]. */
+    /** A new ticket for [deviceId] into [previewId] that lands on [path], which [PreviewPath] accepted. */
     fun issue(
         previewId: String,
         deviceId: String,
+        path: String = PreviewPath.ROOT,
     ): IssuedTicket {
         dropExpired()
         val value = randomValue(TICKET_BYTES)
         val expiresAtMs = now() + ticketLifetime.inWholeMilliseconds
-        tickets[Digest.of(value)] = Grant(previewId, deviceId, expiresAtMs)
+        tickets[Digest.of(value)] = Grant(previewId, deviceId, expiresAtMs, path)
         return IssuedTicket(value, expiresAtMs)
     }
 
@@ -138,7 +145,7 @@ class PreviewTickets(
         if (grant == null || refusal != null) return Redemption.Refused(refusal ?: Redemption.UNKNOWN, grant?.deviceId)
         val value = randomValue(COOKIE_BYTES)
         cookies[Digest.of(value)] = Grant(previewId, grant.deviceId, now() + cookieLifetime.inWholeMilliseconds)
-        return Redemption.Granted(IssuedCookie(value, grant.deviceId))
+        return Redemption.Granted(IssuedCookie(value, grant.deviceId), grant.path)
     }
 
     /** The device a cookie of [previewId] belongs to, or null when the cookie is unknown, expired or another's. */

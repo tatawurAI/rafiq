@@ -250,6 +250,23 @@ class BrowserModelTest {
         }
 
     @Test
+    fun a_preview_asked_for_at_a_path_lands_there_with_every_ticket() =
+        runTest {
+            val repository = FakeRelay(preview)
+            val model =
+                PreviewBrowserModel(repository, "ses_1", "pv_1", bridge, backgroundScope, path = "/settings?tab=2")
+            model.start()
+            model.resume()
+            testScheduler.runCurrent()
+            // A fold recreates the browser, and the new ticket goes back to the same page.
+            model.onBrowserLeft()
+            model.resume()
+            testScheduler.runCurrent()
+
+            assertEquals(listOf("/settings?tab=2", "/settings?tab=2"), repository.paths)
+        }
+
+    @Test
     fun a_ticket_for_another_origin_is_not_loaded_and_an_ended_preview_closes() =
         runTest {
             val elsewhere =
@@ -398,6 +415,7 @@ class BrowserModelTest {
         private val state = MutableStateFlow(fold())
         val posted = mutableListOf<Pair<String, String>>()
         val opened = mutableListOf<String>()
+        val paths = mutableListOf<String>()
         var callbackResult: CommandResult<AuthCallbackResponse> = CommandResult.Ok(AuthCallbackResponse(true, 302))
         var ticketUrl = "https://rafiq-server.example.ts.net:8443/__rafiq/enter?ticket=t1"
         val expiresAtMs = 60_000L
@@ -440,8 +458,12 @@ class BrowserModelTest {
             url: String,
         ): CommandResult<SignInStart> = CommandResult.NotFound
 
-        override suspend fun openPreview(previewId: String): CommandResult<PreviewOpenResponse> {
+        override suspend fun openPreview(
+            previewId: String,
+            path: String,
+        ): CommandResult<PreviewOpenResponse> {
             opened += previewId
+            paths += path
             val url = ticketUrl
             held?.await()
             return CommandResult.Ok(PreviewOpenResponse(url, expiresAtMs))

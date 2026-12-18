@@ -35,6 +35,7 @@ sealed interface LinkPrompt {
         override val url: String,
         val target: LinkTarget,
     ) : LinkPrompt {
+        // The target prints redacted too: every kind that holds a URL or a path hides it.
         override fun toString(): String = "Confirm(url=<redacted>, target=$target)"
     }
 
@@ -139,20 +140,21 @@ sealed interface LinkOpen {
  *
  * - a public page in your phone's own browser;
  * - a `localhost` port through [openPort], the same path as Open on a port card, which also handles a busy
- *   slot and a port that is not the session's;
+ *   slot and a port that is not the session's. The preview opens at the link's own path;
  * - a sign-in with a loopback redirect through [SessionRepository.startSignIn], then the sign-in browser. That
  *   browser reads the sign-in from the session's events, so it opens only once the card has reached your phone,
  *   within [cardWait].
  *
  * @param bridgeHost your server's host, whose links are refused. Null before pairing.
- * @param openPort asks your server for a preview of a port of this session, and opens it.
+ * @param openPort asks your server for a preview of a port of this session, and opens it at a path (see
+ *   [previewPath]).
  */
 class LinkOpener(
     private val repository: SessionRepository,
     private val sessionId: String,
     private val bridgeHost: String?,
     private val scope: CoroutineScope,
-    private val openPort: (port: Int) -> Unit,
+    private val openPort: (port: Int, path: String) -> Unit,
     private val cardWait: Duration = DEFAULT_CARD_WAIT,
 ) {
     private val current = MutableStateFlow<LinkPrompt?>(null)
@@ -194,7 +196,7 @@ class LinkOpener(
 
             is LinkTarget.LoopbackPort -> {
                 current.value = null
-                openPort(target.port)
+                openPort(target.port, target.path)
             }
 
             is LinkTarget.RedirectSignIn -> {

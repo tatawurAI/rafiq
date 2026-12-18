@@ -2,6 +2,7 @@ package ai.tatawur.rafiq.ui.navigation
 
 import ai.tatawur.rafiq.R
 import ai.tatawur.rafiq.client.SessionRepository
+import ai.tatawur.rafiq.client.web.ROOT_PATH
 import ai.tatawur.rafiq.client.web.WebOrigin
 import ai.tatawur.rafiq.web.Outcome
 import ai.tatawur.rafiq.web.PreviewBrowserRoute
@@ -25,8 +26,9 @@ import androidx.navigation.navArgument
 internal object WebRoutes {
     const val AUTH_ID = "authId"
     const val PREVIEW_ID = "previewId"
+    const val PREVIEW_PATH = "path"
     const val SIGN_IN = "session/{${Routes.SESSION_ID}}/sign-in/{$AUTH_ID}"
-    const val PREVIEW = "session/{${Routes.SESSION_ID}}/preview/{$PREVIEW_ID}"
+    const val PREVIEW = "session/{${Routes.SESSION_ID}}/preview/{$PREVIEW_ID}?$PREVIEW_PATH={$PREVIEW_PATH}"
 
     // Ids are opaque and may hold any character, so they are encoded into the route.
     fun signIn(
@@ -34,10 +36,36 @@ internal object WebRoutes {
         authId: String,
     ) = "session/${Uri.encode(sessionId)}/sign-in/${Uri.encode(authId)}"
 
+    // The path is left out at the root, so the route for a plain Open stays as it was.
     fun preview(
         sessionId: String,
         previewId: String,
-    ) = "session/${Uri.encode(sessionId)}/preview/${Uri.encode(previewId)}"
+        path: String = ROOT_PATH,
+    ): String {
+        val route = "session/${routeEncode(sessionId)}/preview/${routeEncode(previewId)}"
+        return if (path == ROOT_PATH) route else "$route?$PREVIEW_PATH=${routeEncode(path)}"
+    }
+
+    /**
+     * [text] encoded as `Uri.encode` does: everything but letters, digits and `-_.!~*'()` as UTF-8 `%XX`.
+     * Navigation decodes an argument exactly once, so a path that already holds `%20` arrives as written.
+     * Plain Kotlin, so a JVM test can check the round trip.
+     */
+    fun routeEncode(text: String): String =
+        buildString {
+            text.toByteArray(Charsets.UTF_8).forEach { byte ->
+                val char = (byte.toInt() and BYTE_MASK).toChar()
+                if ((char.isLetterOrDigit() && char.code < ASCII_END) || char in UNRESERVED) {
+                    append(char)
+                } else {
+                    append('%').append("%02X".format(char.code))
+                }
+            }
+        }
+
+    private const val UNRESERVED = "-_.!~*'()"
+    private const val ASCII_END = 0x80
+    private const val BYTE_MASK = 0xff
 }
 
 /**
@@ -76,18 +104,26 @@ internal fun NavGraphBuilder.webBrowsers(
             listOf(
                 navArgument(Routes.SESSION_ID) { type = NavType.StringType },
                 navArgument(WebRoutes.PREVIEW_ID) { type = NavType.StringType },
+                navArgument(WebRoutes.PREVIEW_PATH) {
+                    type = NavType.StringType
+                    defaultValue = ROOT_PATH
+                },
             ),
     ) { entry ->
         val sessionId = entry.arguments?.getString(Routes.SESSION_ID) ?: return@composable
         val previewId = entry.arguments?.getString(WebRoutes.PREVIEW_ID) ?: return@composable
+        val path = entry.arguments?.getString(WebRoutes.PREVIEW_PATH) ?: ROOT_PATH
         val close: () -> Unit = { navController.popIfCurrent(entry) }
         val origin = bridgeUrl()?.let(WebOrigin::of)
         if (origin == null) {
             NotPaired(close)
             return@composable
         }
+        // Keyed by the path too: the same preview opened at another page is a new browser, with a ticket of its own.
         val viewModel =
-            viewModel(key = "preview:$previewId") { PreviewBrowserViewModel(sessions, sessionId, previewId, origin) }
+            viewModel(key = "preview:$previewId:$path") {
+                PreviewBrowserViewModel(sessions, sessionId, previewId, origin, path)
+            }
         PreviewBrowserRoute(viewModel, onClose = close)
     }
 }
@@ -112,11 +148,12 @@ internal fun NavHostController.openSignIn(
     authId: String,
 ) = navigate(WebRoutes.signIn(sessionId, authId)) { launchSingleTop = true }
 
-/** Opens the preview browser for preview [previewId] of session [sessionId]. */
+/** Opens the preview browser for preview [previewId] of session [sessionId], landing at [path]. */
 internal fun NavHostController.openPreview(
     sessionId: String,
     previewId: String,
-) = navigate(WebRoutes.preview(sessionId, previewId)) { launchSingleTop = true }
+    path: String = ROOT_PATH,
+) = navigate(WebRoutes.preview(sessionId, previewId, path)) { launchSingleTop = true }
 
 @Composable
 private fun NotPaired(onClose: () -> Unit) {

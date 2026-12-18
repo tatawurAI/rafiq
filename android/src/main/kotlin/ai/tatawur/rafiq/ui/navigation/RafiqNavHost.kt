@@ -214,7 +214,7 @@ fun RafiqNavHost(
                 onOpenFiles = openFiles,
                 onShowChange = showChange,
                 onOpenSignIn = { authId -> navController.openSignIn(sessionId, authId) },
-                onOpenPreview = { previewId -> navController.openPreview(sessionId, previewId) },
+                onOpenPreview = { previewId, path -> navController.openPreview(sessionId, previewId, path) },
             )
         }
         composable(

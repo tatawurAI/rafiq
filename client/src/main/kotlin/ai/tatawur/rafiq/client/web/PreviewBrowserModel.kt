@@ -75,6 +75,7 @@ enum class PreviewClosed {
  * left in the back stack spends no tickets.
  *
  * @param bridgeOrigin your server's origin, which the browser blocks. The screen does not open without one.
+ * @param path where in the preview every ticket lands (see [previewPath]): the path you typed or tapped.
  * @param nowMs the phone's clock in milliseconds since the Unix epoch, to tell a lapsed ticket.
  */
 class PreviewBrowserModel(
@@ -83,6 +84,7 @@ class PreviewBrowserModel(
     private val previewId: String,
     private val bridgeOrigin: WebOrigin,
     private val scope: CoroutineScope,
+    private val path: String = ROOT_PATH,
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
     private val current = MutableStateFlow<PreviewState>(PreviewState.Loading)
@@ -125,7 +127,7 @@ class PreviewBrowserModel(
         asked = true
         scope.launch {
             val next =
-                when (val result = repository.openPreview(previewId)) {
+                when (val result = repository.openPreview(previewId, path)) {
                     is CommandResult.Ok -> {
                         val ticketUrl = result.value.url
                         PreviewNavigationPolicy

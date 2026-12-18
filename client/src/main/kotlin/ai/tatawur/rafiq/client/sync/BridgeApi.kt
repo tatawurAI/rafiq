@@ -3,6 +3,7 @@ package ai.tatawur.rafiq.client.sync
 import ai.tatawur.rafiq.client.CommandResult
 import ai.tatawur.rafiq.client.PortOpen
 import ai.tatawur.rafiq.client.SignInStart
+import ai.tatawur.rafiq.client.web.ROOT_PATH
 import ai.tatawur.rafiq.protocol.Session
 import ai.tatawur.rafiq.protocol.api.AgentInfo
 import ai.tatawur.rafiq.protocol.api.ApiError
@@ -20,6 +21,7 @@ import ai.tatawur.rafiq.protocol.api.HookSetupPreview
 import ai.tatawur.rafiq.protocol.api.HookSetupRequest
 import ai.tatawur.rafiq.protocol.api.PortPreviewResponse
 import ai.tatawur.rafiq.protocol.api.PreviewErrorCodes
+import ai.tatawur.rafiq.protocol.api.PreviewOpenRequest
 import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
 import ai.tatawur.rafiq.protocol.api.ProjectFolderListing
 import ai.tatawur.rafiq.protocol.api.ProjectsOverview
@@ -278,12 +280,23 @@ class BridgeApi(
         )
 
     /**
-     * `POST /previews/{id}/open`: a one-time address that lets this phone into preview [previewId]. An unknown
-     * preview comes back as [CommandResult.NotFound], and one that ended as [CommandResult.Failed] with
-     * [ai.tatawur.rafiq.protocol.api.PreviewErrorCodes.PREVIEW_ENDED].
+     * `POST /previews/{id}/open`: a one-time address that lets this phone into preview [previewId], landing at
+     * [path]. The body names the path only when it is not `/`, so a bridge that predates paths sees the same `{}`
+     * as before. An unknown preview comes back as [CommandResult.NotFound], and one that ended as
+     * [CommandResult.Failed] with [ai.tatawur.rafiq.protocol.api.PreviewErrorCodes.PREVIEW_ENDED].
      */
-    suspend fun openPreview(previewId: String): CommandResult<PreviewOpenResponse> =
-        call(HttpMethod.POST, "/previews/${segment(previewId)}/open", "{}", PreviewOpenResponse.serializer())
+    suspend fun openPreview(
+        previewId: String,
+        path: String = ROOT_PATH,
+    ): CommandResult<PreviewOpenResponse> {
+        val request = PreviewOpenRequest(path.takeUnless { it == ROOT_PATH })
+        return call(
+            HttpMethod.POST,
+            "/previews/${segment(previewId)}/open",
+            protocolJson.encodeToString(PreviewOpenRequest.serializer(), request),
+            PreviewOpenResponse.serializer(),
+        )
+    }
 
     /**
      * `POST /sessions/{id}/ports/{port}/preview`: claims a preview slot for [port]. A 409

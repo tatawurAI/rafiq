@@ -1,5 +1,6 @@
 package ai.tatawur.rafiq.client
 
+import ai.tatawur.rafiq.client.web.ROOT_PATH
 import ai.tatawur.rafiq.protocol.Session
 import ai.tatawur.rafiq.protocol.api.AuthCallbackResponse
 import ai.tatawur.rafiq.protocol.api.BusyPreview
@@ -145,9 +146,13 @@ interface SessionRepository {
 
     /**
      * A one-time address for preview [previewId], to load in the preview browser right away. The preview's own URL
-     * does not work without it.
+     * does not work without it. Once in, the preview lands at [path], a path and optional query on the preview's
+     * origin (see [ai.tatawur.rafiq.client.web.previewPath]).
      */
-    suspend fun openPreview(previewId: String): CommandResult<PreviewOpenResponse>
+    suspend fun openPreview(
+        previewId: String,
+        path: String = ROOT_PATH,
+    ): CommandResult<PreviewOpenResponse>
 
     /**
      * Asks your server for a preview of [port], one of the session's open ports. Nothing takes a preview slot until

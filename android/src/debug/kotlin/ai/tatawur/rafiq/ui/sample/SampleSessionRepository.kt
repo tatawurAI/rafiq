@@ -272,7 +272,10 @@ class SampleSessionRepository(
         url: String,
     ): CommandResult<AuthCallbackResponse> = CommandResult.NotFound
 
-    override suspend fun openPreview(previewId: String): CommandResult<PreviewOpenResponse> = CommandResult.NotFound
+    override suspend fun openPreview(
+        previewId: String,
+        path: String,
+    ): CommandResult<PreviewOpenResponse> = CommandResult.NotFound
 
     // The other sessions' previews that hold the sample's slots, until you close one.
     private val closedPreviews = mutableSetOf<String>()
@@ -306,7 +309,7 @@ class SampleSessionRepository(
                     PortPreviewResponse(
                         "pv-sample-$port",
                         "https://preview.example.ts.net:8443",
-                        label ?: "node on port $port",
+                        label ?: "node - $port",
                         port,
                     )
                 addPreview(sessionId, preview)
@@ -551,14 +554,14 @@ class SampleSessionRepository(
                     "pv-sample-docs",
                     SampleIds.DOCS,
                     DOCS_PORT,
-                    "node on port $DOCS_PORT",
+                    "node - docs-site - $DOCS_PORT",
                     now - BUSY_MINUTES_AGO_MS,
                 ),
                 BusyPreview(
                     "pv-sample-api",
                     SampleIds.API,
                     API_PORT,
-                    "python3 on port $API_PORT",
+                    "python3 - api-server - $API_PORT",
                     now - RECENT_MINUTES_AGO_MS,
                 ),
             )

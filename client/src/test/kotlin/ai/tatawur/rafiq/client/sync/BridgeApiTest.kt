@@ -292,6 +292,27 @@ class BridgeApiTest {
         }
 
     @Test
+    fun opening_a_preview_names_its_path_only_when_it_is_not_the_root() =
+        runTest {
+            val requests = mutableListOf<HttpRequest>()
+            val body = """{"url":"https://server.example.ts.net:8443/__rafiq/enter?ticket=t","expires_at_ms":60000}"""
+            val api =
+                BridgeApi({ request -> HttpResponse(200, body).also { requests += request } }) {
+                    BridgeCredentials("https://bridge.example.ts.net", "test-token")
+                }
+
+            api.openPreview("pv_1", "/settings?tab=2")
+            api.openPreview("pv_1", "/")
+            api.openPreview("pv_1")
+
+            // A bridge that predates paths reads the same `{}` it always did for the root.
+            assertEquals(
+                listOf("""{"path":"/settings?tab=2"}""", "{}", "{}"),
+                requests.map { it.jsonBody },
+            )
+        }
+
+    @Test
     fun opening_a_port_maps_each_answer_to_what_the_ports_list_branches_on() =
         runTest {
             val requests = mutableListOf<HttpRequest>()

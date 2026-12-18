@@ -1,0 +1,1 @@
+Open ports moved from the session view into Previews in the session menu, where an address bar opens a port at any path, such as localhost:5173/settings. A tapped localhost link now opens at its own path too. With a bridge older than this release, a preview still opens at / whatever path you ask for.

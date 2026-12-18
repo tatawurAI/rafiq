@@ -146,7 +146,7 @@ internal fun SessionBottomPane(
     }
 }
 
-/** The pinned approval at full size, then the session's open ports, scrolling if they run long. */
+/** The pinned approval at full size, scrolling if it runs long. */
 @Composable
 private fun PaneControls(
     state: SessionUiState,
@@ -167,7 +167,6 @@ private fun PaneControls(
                 onJump = pinned.threadId?.let { { actions.onJump(pinned) } },
             )
         }
-        OpenPortsList(state.screen.openPorts, actions.onOpenPort)
     }
 }
 
@@ -189,11 +188,11 @@ private val SessionUiState.wantsTabs: Boolean
     get() = screen.threads.size > 1
 
 /**
- * The header, tabs, connection banner, open ports and timeline, taking whatever height is left.
+ * The header, tabs, connection banner and timeline, taking whatever height is left.
  *
+ * @param compact true on the cover screen: the timeline is compact, and the menu leaves Previews out, since a
+ *   preview is no use at that size.
  * @param showTabs false when the thread tabs show elsewhere, as below the hinge in Flex Mode.
- * @param showPorts false when the open ports show elsewhere, as below the hinge in Flex Mode. The cover
- *   screen never shows them: it has no room, and a preview is no use at that size.
  */
 @Composable
 internal fun ColumnScope.TimelinePane(
@@ -203,10 +202,9 @@ internal fun ColumnScope.TimelinePane(
     scroll: TimelineScroll,
     pinnedAnsweredBelow: Boolean,
     showTabs: Boolean = true,
-    showPorts: Boolean = true,
     onPinnedCardOnScreen: (Boolean) -> Unit,
 ) {
-    SessionHeader(state, actions)
+    SessionHeader(state, actions, offerPreviews = !compact)
     if (showTabs && state.wantsTabs) SessionThreadTabs(state, actions)
     val working = state.screen.workingSubagents
     if (working.isNotEmpty() && state.selectedThread?.kind == ThreadKind.MAIN) {
@@ -216,14 +214,6 @@ internal fun ColumnScope.TimelinePane(
     ConnectionBanner(state.connection, onPairAgain = actions.onPairAgain)
     val openHooks = actions.onOpenHooks
     if (state.offerHooks && openHooks != null) HooksOffer(onReview = openHooks, onDismiss = actions.onDismissHooksOffer)
-    if (showPorts && !compact) {
-        val spacing = RafiqTheme.spacing
-        OpenPortsList(
-            state.screen.openPorts,
-            actions.onOpenPort,
-            Modifier.padding(horizontal = spacing.medium, vertical = spacing.xSmall),
-        )
-    }
     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
         val threadId = state.selectedThread?.id
         if (!state.isLoaded) {
@@ -277,12 +267,18 @@ internal fun SessionComposer(
     )
 }
 
+/**
+ * The session's header: back, title, the Chat and Terminal toggle, and the menu.
+ *
+ * @param offerPreviews false on the cover screen, which has no room for a preview, so the menu leaves Previews out.
+ */
 @Composable
 internal fun SessionHeader(
     state: SessionUiState,
     actions: SessionActions,
     windowLabel: String? = null,
     onWindowLabelClick: (() -> Unit)? = null,
+    offerPreviews: Boolean = true,
 ) {
     val spacing = RafiqTheme.spacing
     val thread = state.selectedThread
@@ -302,15 +298,18 @@ internal fun SessionHeader(
         HeaderTitle(state, windowLabel, Modifier.weight(1f), onWindowLabelClick, actions.onSetMode)
         actions.viewToggle?.let { ChatTerminalToggle(it) }
         val canStop = actions.viewToggle?.terminal != true && thread != null && thread.status == AgentState.WORKING
+        val openPorts = if (offerPreviews) state.screen.openPorts.size else 0
         SessionMenu(
-            items = sessionMenuItems(canStop, actions.onOpenFiles != null, actions.onOpenHooks != null),
+            items = sessionMenuItems(canStop, actions.onOpenFiles != null, actions.onOpenHooks != null, openPorts),
             onSelect = { item ->
                 when (item) {
                     SessionMenuItem.STOP_THREAD -> thread?.let { actions.onCancel(it.id) }
                     SessionMenuItem.FILES -> actions.onOpenFiles?.invoke()
+                    SessionMenuItem.PREVIEWS -> actions.onShowPreviews()
                     SessionMenuItem.HOOKS -> actions.onOpenHooks?.invoke()
                 }
             },
+            openPorts = openPorts,
         )
     }
 }

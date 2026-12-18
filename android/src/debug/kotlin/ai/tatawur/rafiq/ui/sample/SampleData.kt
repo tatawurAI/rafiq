@@ -72,7 +72,7 @@ internal val docsReply =
  */
 internal val weatherPorts =
     EventPayload.SessionPortsChanged(
-        listOf(OpenPort(5173, "node on port 5173"), OpenPort(8000, "python3 on port 8000")),
+        listOf(OpenPort(5173, "node - weather-app - 5173"), OpenPort(8000, "python3 - weather-app - 8000")),
     )
 
 /** The approval `weather-app` asks for once its long reply has finished. */

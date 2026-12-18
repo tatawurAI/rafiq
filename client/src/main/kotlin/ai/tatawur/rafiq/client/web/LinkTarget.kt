@@ -31,10 +31,17 @@ sealed interface LinkTarget {
     /**
      * `http` to `localhost`, `127.0.0.1` or `[::1]` with [port] written out: a port on your server. The app
      * asks your server for a preview of that port for this session, and your server decides if it is one.
+     *
+     * @property path where the preview opens: the link's path and query, without its fragment (see
+     *   [previewPath]). `/` when the link names none.
      */
     data class LoopbackPort(
         val port: Int,
-    ) : LinkTarget
+        val path: String = ROOT_PATH,
+    ) : LinkTarget {
+        // A query can carry a token. The path is never printed.
+        override fun toString(): String = "LoopbackPort(port=$port, path=<redacted>)"
+    }
 
     /** Not opened. [reason] says why without the URL. The app offers to copy it instead. */
     data class Refused(
@@ -76,6 +83,9 @@ enum class LinkRefusal {
 
     /** A sign-in URL with more than one `redirect_uri`, or a loopback redirect with more than one `state`. */
     AMBIGUOUS_SIGN_IN,
+
+    /** A port on your server, but a path your server would not open a preview at (see [previewPath]). */
+    PREVIEW_PATH,
 }
 
 /**
@@ -119,8 +129,13 @@ private fun byHost(
     return when {
         // Before the bridge check: only the port goes to your server, so the host names no machine to open.
         url.scheme == HTTP && isLoopbackLiteral(url, PORT_HOSTS) -> {
-            url.port?.let { LinkTarget.LoopbackPort(it) }
-                ?: loopback()
+            val port = url.port
+            val path = previewPath(url)
+            when {
+                port == null -> loopback()
+                path == null -> refused(LinkRefusal.PREVIEW_PATH)
+                else -> LinkTarget.LoopbackPort(port, path)
+            }
         }
 
         host == bridgeHost?.let(::canonicalHost) -> {

@@ -5,6 +5,7 @@ import ai.tatawur.rafiq.client.web.LinkProblem
 import ai.tatawur.rafiq.client.web.LinkPrompt
 import ai.tatawur.rafiq.client.web.LinkRefusal
 import ai.tatawur.rafiq.client.web.LinkTarget
+import ai.tatawur.rafiq.client.web.ROOT_PATH
 import ai.tatawur.rafiq.client.web.WebUrl
 import ai.tatawur.rafiq.protocol.api.SignInRefusal
 import androidx.annotation.StringRes
@@ -60,7 +61,12 @@ private fun confirmText(target: LinkTarget): PromptText =
         is LinkTarget.LoopbackPort -> {
             PromptText(
                 stringResource(R.string.link_port_title, target.port),
-                stringResource(R.string.link_port_body, target.port),
+                if (target.path == ROOT_PATH) {
+                    stringResource(R.string.link_port_body, target.port)
+                } else {
+                    // Plain text, as the link showed it. Your server checks the path again.
+                    stringResource(R.string.link_port_path_body, target.port, target.path)
+                },
             )
         }
 
@@ -97,6 +103,7 @@ internal fun refusalText(reason: LinkRefusal): Int =
         LinkRefusal.CLEARTEXT -> R.string.link_refused_cleartext
         LinkRefusal.AMBIGUOUS_SIGN_IN -> R.string.link_refused_ambiguous_sign_in
         LinkRefusal.TOO_LONG -> R.string.link_refused_too_long
+        LinkRefusal.PREVIEW_PATH -> R.string.link_refused_preview_path
     }
 
 @StringRes

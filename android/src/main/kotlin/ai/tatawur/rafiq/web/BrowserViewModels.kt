@@ -30,14 +30,15 @@ class SignInBrowserViewModel(
     fun onBrowserFailed() = model.onBrowserFailed()
 }
 
-/** The preview browser's state holder: [PreviewBrowserModel] in the screen's scope. */
+/** The preview browser's state holder: [PreviewBrowserModel] in the screen's scope, landing at [path]. */
 class PreviewBrowserViewModel(
     repository: SessionRepository,
     sessionId: String,
     previewId: String,
     bridgeOrigin: WebOrigin,
+    path: String,
 ) : ViewModel() {
-    private val model = PreviewBrowserModel(repository, sessionId, previewId, bridgeOrigin, viewModelScope)
+    private val model = PreviewBrowserModel(repository, sessionId, previewId, bridgeOrigin, viewModelScope, path)
 
     val state: StateFlow<PreviewState> = model.state
 

@@ -6,6 +6,7 @@ import ai.tatawur.rafiq.client.ConnectionState
 import ai.tatawur.rafiq.client.SessionScreenState
 import ai.tatawur.rafiq.client.ThreadTab
 import ai.tatawur.rafiq.client.TimelineItem
+import ai.tatawur.rafiq.client.web.ROOT_PATH
 import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.ContentBlock
 import ai.tatawur.rafiq.protocol.MessageRole
@@ -92,6 +93,7 @@ import kotlinx.coroutines.launch
  * setup through [onOpenHooks].
  *
  * @param approvals the optional biometric check before answering an approval, or null for none.
+ * @param onOpenPreview opens the preview browser on a preview, landing at a path on the dev server.
  * @param landAtLatest true once, after you unfolded the phone onto this session, until Chat has scrolled to the
  *   latest event and called [onLandedAtLatest]. When Terminal shows instead, it is dropped at once.
  */
@@ -108,7 +110,7 @@ fun SessionRoute(
     onOpenFiles: (() -> Unit)? = null,
     onShowChange: ((path: String) -> Unit)? = null,
     onOpenSignIn: ((authId: String) -> Unit)? = null,
-    onOpenPreview: ((previewId: String) -> Unit)? = null,
+    onOpenPreview: ((previewId: String, path: String) -> Unit)? = null,
     landAtLatest: Boolean = false,
     onLandedAtLatest: () -> Unit = {},
 ) {
@@ -151,8 +153,9 @@ fun SessionRoute(
                 onOpenFiles = onOpenFiles,
                 onShowChange = onShowChange,
                 onOpenSignIn = onOpenSignIn,
-                onOpenPreview = onOpenPreview,
-                onOpenPort = viewModel::openPort,
+                onOpenPreview = onOpenPreview?.let { open -> { previewId -> open(previewId, ROOT_PATH) } },
+                onOpenPort = { port -> viewModel.openPort(port) },
+                onShowPreviews = viewModel::showPreviews,
                 onDismissHooksOffer = viewModel::dismissHooksOffer,
                 onDismissRefusal = viewModel::dismissRefusal,
                 onSetMode = viewModel::setMode,
@@ -163,9 +166,24 @@ fun SessionRoute(
     val previewToOpen = state.previewToOpen
     LaunchedEffect(previewToOpen) {
         if (previewToOpen != null) {
-            onOpenPreview?.invoke(previewToOpen)
+            onOpenPreview?.invoke(previewToOpen.previewId, previewToOpen.path)
             viewModel.previewOpened()
         }
+    }
+    val cover = LocalConfiguration.current.screenHeightDp.dp < RafiqTheme.spacing.compactHeight
+    val sheet = state.previews
+    // Not on the cover screen, which has no room for a preview. Folding with it open leaves it for the next unfold.
+    if (sheet != null && !cover) {
+        val sheetActions =
+            remember(viewModel) {
+                PreviewsSheetActions(
+                    onEdit = viewModel::editAddress,
+                    onGo = viewModel::goToAddress,
+                    onOpen = { port -> viewModel.openPort(port) },
+                    onDismiss = viewModel::hidePreviews,
+                )
+            }
+        PreviewsSheet(sheet, state.screen.openPorts, sheetActions)
     }
     state.closePrompt?.let {
         ClosePreviewDialog(
@@ -316,7 +334,6 @@ fun SessionScreen(
                     scroll,
                     pinnedAnsweredBelow = answeredBelow,
                     showTabs = false,
-                    showPorts = false,
                 ) {}
             }
         },

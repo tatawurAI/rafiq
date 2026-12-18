@@ -97,6 +97,15 @@
   <string name="port_card_title">%1$s is open</string>
   <string name="port_card_open">Open</string>
   <string name="ports_title">Open ports</string>
+  <!-- The Previews sheet, from the session menu. %1$d is how many ports the session listens on. -->
+  <string name="session_menu_previews">Previews (%1$d)</string>
+  <string name="previews_title">Previews</string>
+  <string name="previews_address">Address</string>
+  <string name="previews_address_hint">5173/settings</string>
+  <string name="previews_address_help">A port and path on your server, like localhost:5173/settings, or an https page.</string>
+  <string name="previews_go">Go</string>
+  <string name="previews_none">Nothing in this session listens on a port now.</string>
+  <string name="previews_not_listening">Nothing in this session listens on port %1$d.</string>
   <string name="port_open_again">Open again</string>
   <string name="port_gone">That port is no longer open for this session.</string>
   <string name="port_preview_not_opened">The preview did not open. Try again.</string>
@@ -247,6 +256,8 @@
   <string name="link_page_body">It opens in your phone\'s browser.</string>
   <string name="link_port_title">Open port %1$d?</string>
   <string name="link_port_body">A preview of port %1$d on your server, if this session listens on it.</string>
+  <!-- %2$s is the path the preview opens at, as "/settings?tab=2". It comes from the link. -->
+  <string name="link_port_path_body">A preview of port %1$d on your server, at %2$s, if this session listens on it.</string>
   <string name="link_sign_in_title">Sign in at %1$s?</string>
   <string name="link_sign_in_body">Your server starts the sign-in for this session, then the sign-in browser opens. When it returns to localhost, your server passes it on to the tool that asked.</string>
   <string name="link_sign_in_starting">Starting the sign-in on your server. To open another link, cancel this first.</string>
@@ -266,6 +277,7 @@
   <string name="link_refused_cleartext">This link is not https.</string>
   <string name="link_refused_ambiguous_sign_in">This sign-in link names more than one return address.</string>
   <string name="link_refused_too_long">This link is longer than any real one.</string>
+  <string name="link_refused_preview_path">Your server does not open a preview at this path.</string>
   <string name="link_could_not_open">Could not open this link.</string>
   <string name="link_sign_in_failed_title">Sign-in not started</string>
   <string name="link_sign_in_relay_off">The sign-in relay is off on your server.</string>

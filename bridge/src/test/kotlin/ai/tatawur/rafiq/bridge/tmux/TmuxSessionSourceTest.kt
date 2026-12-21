@@ -4,7 +4,10 @@ import ai.tatawur.rafiq.bridge.FakeAdapter
 import ai.tatawur.rafiq.bridge.server.TestClock
 import ai.tatawur.rafiq.bridge.store.EventLog
 import ai.tatawur.rafiq.protocol.AgentState
+import ai.tatawur.rafiq.protocol.AgentThread
 import ai.tatawur.rafiq.protocol.EventPayload
+import ai.tatawur.rafiq.protocol.Session
+import ai.tatawur.rafiq.protocol.ThreadKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
@@ -434,6 +437,78 @@ class TmuxSessionSourceTest {
             val after = log.stored("tmux-weather-app")
             assertEquals(before.updatedAtMs, after.updatedAtMs)
             assertEquals(AgentState.WAITING_ON_YOU, after.status)
+        }
+    }
+
+    @Test
+    fun a_session_started_again_with_claude_working_in_it_keeps_the_readers_status_and_settles_old_subagents() {
+        val bin = Files.createDirectory(dir.resolve("bin"))
+        // The process list names a program by the name it was started under, so a link to sleep is a "claude".
+        val claude = bin.resolve("claude")
+        Files.createSymbolicLink(claude, Path.of("/bin/sleep"))
+        memoryLog().use { log ->
+            val source = source(log, "weather-app")
+            tmux.newSession("weather-app", "$claude 1000")
+            val panePid = tmux.tmux("display-message", "-p", "-t", "=weather-app:", "#{pane_pid}").trim().toInt()
+            assumeTrue(
+                AgentDetector.claudeProcessesUnder(panePid, runBlocking { AgentDetector.processTable() }).isNotEmpty(),
+                "this system does not report the linked program under the name claude",
+            )
+            source.scan()
+            runBlocking {
+                log.append(
+                    "tmux-weather-app",
+                    EventPayload.ThreadUpdated(
+                        AgentThread(
+                            "sub-1",
+                            "tmux-weather-app",
+                            "main",
+                            ThreadKind.SUBAGENT,
+                            "Explore",
+                            AgentState.WORKING,
+                        ),
+                    ),
+                )
+            }
+
+            tmux.tmux("kill-session", "-t", "=weather-app")
+            tmux.newSession("weather-app", "$claude 1000")
+            // The reader saw the new conversation start before the next scan, and wrote that the turn runs.
+            runBlocking {
+                log.append("tmux-weather-app", EventPayload.StatusChanged("main", AgentState.WORKING, null))
+            }
+            clock.advance(1.minutes)
+            source.scan()
+
+            assertEquals(AgentState.WORKING, log.stored("tmux-weather-app").status)
+            val threads = runBlocking { log.threads("tmux-weather-app") }.associate { it.id to it.status }
+            assertEquals(mapOf("main" to AgentState.WORKING, "sub-1" to AgentState.DONE), threads)
+            assertEquals(listOf("tmux-weather-app"), log.newestFirst())
+            assertEquals(clock.millis(), log.stored("tmux-weather-app").updatedAtMs)
+        }
+    }
+
+    @Test
+    fun a_session_from_before_the_upgrade_that_has_ended_is_new_when_its_name_comes_back() {
+        memoryLog().use { log ->
+            val id = "tmux-weather-app"
+            runBlocking {
+                log.createSession(
+                    Session(id, "terminal", "/", "weather-app", AgentState.WAITING_ON_YOU, 0, 0, terminal = true),
+                    "tmux",
+                    AgentThread("main", id, null, ThreadKind.MAIN, "weather-app", AgentState.WAITING_ON_YOU),
+                )
+            }
+            tmux.newSession("docs-site")
+            val source = source(log, "weather-app", "docs-site")
+            source.scan()
+
+            tmux.newSession("weather-app")
+            clock.advance(1.minutes)
+            source.scan()
+
+            assertEquals(AgentState.DONE, log.stored(id).status)
+            assertEquals(clock.millis(), log.stored(id).updatedAtMs)
         }
     }
 }

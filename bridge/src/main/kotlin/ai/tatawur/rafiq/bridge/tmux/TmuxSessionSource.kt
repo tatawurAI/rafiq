@@ -65,6 +65,9 @@ class TmuxSessionSource(
     /** The `terminalAllowed` this process last announced per session, so a change is announced once. */
     private val announced = mutableMapOf<String, Boolean>()
 
+    /** Sessions [forgetLegacyRef] has looked at. */
+    private val legacyChecked = mutableSetOf<String>()
+
     /** Whether clients may see the session: not a tmux session, or one this source lists right now. */
     fun isVisible(sessionId: String): Boolean = !isTmuxSessionId(sessionId) || sessionId in visible
 
@@ -176,31 +179,41 @@ class TmuxSessionSource(
             val changed = stored.session.agent != found.agent || stored.session.projectPath != project
             // A row from before the log kept the tmux session has nothing to compare with: it is taken as this one.
             val recreated = stored.agentSessionRef != ref && stored.agentSessionRef != LEGACY_SESSION_REF
-            if (stored.agentSessionRef != ref) log.updateAgentSessionRef(id, ref)
-            if (recreated) settleThreads(id)
+            // With Claude in the new session, its reader owns the main thread's status and may already have
+            // written it, so only what the old session left behind is settled.
+            val readerOwnsStatus = found.agent == AgentDetector.CLAUDE_CODE
+            if (recreated) settleThreads(id, keepMain = readerOwnsStatus)
             // Any event moves the stored update time to now, and with it the session to the top of the list.
             if (changed || recreated || announced[name] != terminalAllowed) {
                 if (stored.session.agent != found.agent) log.updateAgent(id, found.agent)
                 if (stored.session.projectPath != project) log.updateProject(id, project)
+                val current = if (recreated) log.session(id)?.session ?: stored.session else stored.session
                 val fresh =
-                    if (recreated) {
-                        stored.session.copy(status = AgentState.DONE, updatedAtMs = clock.millis())
-                    } else {
-                        stored.session
+                    when {
+                        !recreated -> current
+                        readerOwnsStatus -> current.copy(updatedAtMs = clock.millis())
+                        else -> current.copy(status = AgentState.DONE, updatedAtMs = clock.millis())
                     }
                 val updated = withExtras(fresh.copy(agent = found.agent, projectPath = project), terminalAllowed)
                 log.append(id, EventPayload.SessionUpdated(updated))
             }
+            // Written last, so a recreate cut short by a crash is found again on the next scan.
+            if (stored.agentSessionRef != ref) log.updateAgentSessionRef(id, ref)
         }
         announced[name] = terminalAllowed
     }
 
     /**
      * A new tmux session under an old name starts with nothing running: every thread the old one left working,
-     * waiting or failed is done, as the main thread of a session listed for the first time is.
+     * waiting or failed is done, as the main thread of a session listed for the first time is. With [keepMain]
+     * the main thread is left to the reader.
      */
-    private suspend fun settleThreads(sessionId: String) {
-        for (thread in log.threads(sessionId).filter { it.status != AgentState.DONE }) {
+    private suspend fun settleThreads(
+        sessionId: String,
+        keepMain: Boolean,
+    ) {
+        val leftover = log.threads(sessionId).filter { it.status != AgentState.DONE }
+        for (thread in leftover.filterNot { keepMain && it.kind == ThreadKind.MAIN }) {
             log.append(sessionId, EventPayload.StatusChanged(thread.id, AgentState.DONE, null))
         }
     }
@@ -214,6 +227,7 @@ class TmuxSessionSource(
                 ) && it.id.removePrefix(TMUX_SESSION_PREFIX) !in existingNames
             }
         for (session in gone) {
+            forgetLegacyRef(session.id)
             if (session.status.isRunning()) {
                 log.append(session.id, EventPayload.StatusChanged(null, AgentState.DONE, ENDED_DETAIL))
             }
@@ -223,11 +237,26 @@ class TmuxSessionSource(
         }
     }
 
+    /**
+     * A row from before the log kept the tmux session is taken as the running one when tmux lists it. Once tmux no
+     * longer has it, it is marked as gone, so the session that later takes its name is seen as new. Each id is
+     * looked at once per process.
+     */
+    private suspend fun forgetLegacyRef(sessionId: String) {
+        if (!legacyChecked.add(sessionId)) return
+        if (log.session(sessionId)?.agentSessionRef ==
+            LEGACY_SESSION_REF
+        ) {
+            log.updateAgentSessionRef(sessionId, GONE_REF)
+        }
+    }
+
     private fun AgentState.isRunning() = this == AgentState.WORKING || this == AgentState.WAITING_ON_YOU
 
     private companion object {
         const val MAIN_THREAD = "main"
         const val LEGACY_SESSION_REF = "tmux"
+        const val GONE_REF = "tmux:gone"
 
         /**
          * Names one tmux session for as long as it lives: tmux's id is unique while its server runs, and the second

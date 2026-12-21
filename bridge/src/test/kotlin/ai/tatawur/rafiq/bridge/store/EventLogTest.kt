@@ -74,6 +74,8 @@ class EventLogTest {
             assertEquals(false, log.hasChat("ses_1", "pane-2"))
             log.append("ses_1", EventPayload.ToolCall("t-1", "pane-2", inputSummary = "Bash: ls"))
             assertEquals(true, log.hasChat("ses_1", "pane-2"))
+            // An underscore is a LIKE wildcard: unescaped, "pane_2" would match the step on "pane-2".
+            assertEquals(false, log.hasChat("ses_1", "pane_2"))
         }
 
     @Test

@@ -187,6 +187,8 @@ private object NoCache : EventStore {
 
     override suspend fun append(event: Event) = Unit
 
+    override suspend fun forgetSession(sessionId: String) = Unit
+
     override suspend fun summaries(): List<SessionSummary> = emptyList()
 
     override suspend fun replaceSummaries(summaries: List<SessionSummary>) = Unit

@@ -41,15 +41,19 @@ data class SummaryRow(
 
 /** Reads and writes [CacheDatabase]. */
 @Dao
+@Suppress("TooManyFunctions") // One function per query: splitting the DAO would split one cache's transactions.
 abstract class CacheDao {
-    @Query("SELECT * FROM events WHERE session_id = :sessionId ORDER BY seq")
-    abstract suspend fun events(sessionId: String): List<EventRow>
-
     @Query("SELECT * FROM events WHERE session_id = :sessionId AND seq > :afterSeq ORDER BY seq")
     abstract suspend fun eventsAfter(
         sessionId: String,
         afterSeq: Long,
     ): List<EventRow>
+
+    @Query("SELECT MAX(seq) FROM events WHERE session_id = :sessionId")
+    abstract suspend fun lastSeq(sessionId: String): Long?
+
+    @Query("DELETE FROM events WHERE session_id = :sessionId")
+    abstract suspend fun deleteEvents(sessionId: String)
 
     // Replays resend events, so the same (session, seq) replaces the stored row.
     @Insert(onConflict = OnConflictStrategy.REPLACE)

@@ -59,13 +59,6 @@ interface SessionRepository {
      */
     fun openSession(sessionId: String): Flow<SessionLoad> = session(sessionId).map { SessionLoad.Ready(it) }
 
-    /**
-     * The session's chat when it is in memory and known to be current, so a view can draw it in its very first
-     * frame, before [openSession] runs. Never reads the cache or the network. Null when the view must wait for
-     * [openSession]: it then shows the loading state.
-     */
-    fun readySession(sessionId: String): SessionScreenState? = null
-
     /** The agents the bridge can start, for "New session". */
     suspend fun agents(): CommandResult<List<String>>
 

@@ -28,6 +28,10 @@ internal class InMemoryEventStore : EventStore {
         events[event.sessionId to event.seq] = event
     }
 
+    override suspend fun forgetSession(sessionId: String) {
+        events.keys.removeAll { it.first == sessionId }
+    }
+
     override suspend fun summaries() = summaries
 
     override suspend fun replaceSummaries(summaries: List<SessionSummary>) {

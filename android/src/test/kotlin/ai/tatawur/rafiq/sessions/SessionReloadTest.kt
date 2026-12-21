@@ -53,16 +53,12 @@ class SessionReloadTest {
         )
 
     /** A repository whose session flow starts over on each collection, as the real one does, with the next load. */
-    private fun repository(
-        loads: ArrayDeque<Flow<SessionLoad>>,
-        ready: SessionScreenState? = null,
-    ): SessionRepository {
+    private fun repository(loads: ArrayDeque<Flow<SessionLoad>>): SessionRepository {
         val connection = MutableStateFlow<ConnectionState>(ConnectionState.Live)
         return Proxy.newProxyInstance(javaClass.classLoader, arrayOf(SessionRepository::class.java)) { _, method, _ ->
             when (method.name) {
                 "openSession" -> flow<SessionLoad> { emitAll(loads.removeFirst()) }
                 "getConnection" -> connection
-                "readySession" -> ready
                 else -> error("Unexpected call: ${method.name}")
             }
         } as SessionRepository
@@ -90,17 +86,17 @@ class SessionReloadTest {
         }
 
     @Test
-    fun a_chat_current_in_memory_is_drawn_in_the_first_state_with_no_loading_state() =
+    fun the_spinner_shows_only_once_the_repository_says_the_load_is_slow() =
         runTest(dispatcher) {
-            // The session's flow has not said anything yet: only the first state can have the chat.
-            val loads = ArrayDeque<Flow<SessionLoad>>(listOf(MutableStateFlow(SessionLoad.Loading(session))))
-            val viewModel = SessionViewModel(repository(loads, ready = chat), "s-1")
+            val load = MutableStateFlow<SessionLoad>(SessionLoad.Loading(session, showProgress = false))
+            val viewModel = SessionViewModel(repository(ArrayDeque(listOf(load))), "s-1")
+            backgroundScope.launch { viewModel.state.collect {} }
 
-            val first = viewModel.state.value
-
-            assertTrue(first.isLoaded)
-            assertEquals(40, first.screen.lastSeq)
-            assertEquals("t-main", first.selectedThread?.id)
+            assertFalse(viewModel.state.value.showProgress, "a quick load shows no spinner")
+            load.value = SessionLoad.Loading(session, showProgress = true)
+            assertTrue(viewModel.state.value.showProgress)
+            load.value = SessionLoad.Ready(chat)
+            assertFalse(viewModel.state.value.showProgress)
         }
 
     @Test

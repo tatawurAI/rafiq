@@ -13,9 +13,12 @@ sealed interface SessionLoad {
      *
      * @property session the cached session, so the header can name it while the chat loads. Null when the
      *   cache has never seen it.
+     * @property showProgress false for the first moments of a load, so a load that finishes quickly shows no
+     *   spinner at all, and true once it has taken long enough to say so.
      */
     data class Loading(
         val session: Session?,
+        val showProgress: Boolean = true,
     ) : SessionLoad
 
     /** The history is in, or cannot come now and the view shows what the cache has. Every later state is live. */

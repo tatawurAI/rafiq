@@ -200,11 +200,13 @@ class TmuxServer(
          * reason, which the system may translate. Anything else is an error, so a passing hiccup does not read as
          * every session gone.
          */
-        private fun noServer(err: String): Boolean {
-            if ("no server running" in err) return true
-            val socket = CONNECT_ERROR.find(err)?.groupValues?.get(1) ?: return false
-            return !Files.exists(Path.of(socket))
-        }
+        private fun noServer(err: String): Boolean =
+            "no server running" in err ||
+                CONNECT_ERROR
+                    .find(err)
+                    ?.groupValues
+                    ?.get(1)
+                    ?.let { socket -> !Files.exists(Path.of(socket)) } == true
 
         private val CONNECT_ERROR = Regex("error connecting to (.+) \\(")
     }

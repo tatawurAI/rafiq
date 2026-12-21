@@ -178,15 +178,17 @@ internal class SessionFolds(
         // The five sessions loaded in the background, the one on screen, and a little slack.
         const val DEFAULT_CAPACITY = 8
 
-        // A few of the longest sessions measured (ADR 0022), well inside the heap Android gives the app.
-        const val DEFAULT_BUDGET_BYTES = 64L * 1024 * 1024
+        // About four folds of the 6,402-event session measured in ADR 0022 (6.6 MiB each), well inside the heap
+        // Android gives the app.
+        const val DEFAULT_BUDGET_BYTES = 32L * 1024 * 1024
         const val LOAD_FACTOR = 0.75f
     }
 }
 
 /**
  * About how many bytes of heap [this] holds: the text in its timelines, two bytes a character, plus a fixed cost per
- * item for the objects around it. Text is nearly all of a long chat, so this tracks it closely enough to budget by.
+ * item for the objects around it. On the emulator a fold of 2,000 items and 2.4 million characters held 6.6 MiB,
+ * and this estimates 6.6 MiB for it (ADR 0022).
  */
 internal fun SessionScreenState.estimatedBytes(): Long =
     timelines.values.sumOf { items -> items.sumOf { it.estimatedBytes() } }
@@ -213,5 +215,6 @@ private fun ContentBlock.textLength(): Long =
         else -> 0L
     }
 
-private const val ITEM_BYTES = 200L
+// Measured: what the fold held beyond its text, per item (ADR 0022).
+private const val ITEM_BYTES = 1_000L
 private const val CHAR_BYTES = 2L

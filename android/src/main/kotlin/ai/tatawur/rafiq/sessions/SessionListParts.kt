@@ -16,6 +16,7 @@ import ai.tatawur.rafiq.ui.fold.FoldSplit
 import ai.tatawur.rafiq.ui.fold.Hinge
 import ai.tatawur.rafiq.ui.fold.LocalHinge
 import ai.tatawur.rafiq.ui.theme.RafiqTheme
+import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
@@ -71,8 +72,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -94,7 +97,10 @@ internal fun LazyListScope.sessionListItems(
 ) {
     item(key = "heading") {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
+            // One node with the refresh action, so TalkBack finds it on the first thing it reads.
+            Column(
+                modifier = Modifier.weight(1f).semantics(mergeDescendants = true) {}.refreshAction(actions.onRefresh),
+            ) {
                 Text(
                     text = stringResource(R.string.sessions_title),
                     style = MaterialTheme.typography.headlineMedium,
@@ -141,19 +147,48 @@ internal fun LazyListScope.sessionListItems(
     }
 }
 
-/** How long ago the list came from your server, quiet under the heading. */
+/** How long ago the list came from your server, quiet under the heading, and read with the unit in words. */
 @Composable
 private fun ListUpdatedLine(updated: ListUpdated) {
-    val text =
+    val (shown, spoken) =
         when (updated) {
-            ListUpdated.JustNow -> stringResource(R.string.sessions_updated_just_now)
-            is ListUpdated.SecondsAgo -> stringResource(R.string.sessions_updated_seconds, updated.seconds)
-            is ListUpdated.MinutesAgo -> stringResource(R.string.sessions_updated_minutes, updated.minutes)
-            is ListUpdated.HoursAgo -> stringResource(R.string.sessions_updated_hours, updated.hours)
-            is ListUpdated.DaysAgo -> stringResource(R.string.sessions_updated_days, updated.days)
+            ListUpdated.JustNow -> {
+                stringResource(R.string.sessions_updated_just_now).let { it to it }
+            }
+
+            is ListUpdated.SecondsAgo -> {
+                stringResource(R.string.sessions_updated_seconds, updated.seconds) to
+                    spokenAgo(R.plurals.sessions_updated_seconds_spoken, updated.seconds)
+            }
+
+            is ListUpdated.MinutesAgo -> {
+                stringResource(R.string.sessions_updated_minutes, updated.minutes) to
+                    spokenAgo(R.plurals.sessions_updated_minutes_spoken, updated.minutes)
+            }
+
+            is ListUpdated.HoursAgo -> {
+                stringResource(R.string.sessions_updated_hours, updated.hours) to
+                    spokenAgo(R.plurals.sessions_updated_hours_spoken, updated.hours)
+            }
+
+            is ListUpdated.DaysAgo -> {
+                stringResource(R.string.sessions_updated_days, updated.days) to
+                    spokenAgo(R.plurals.sessions_updated_days_spoken, updated.days)
+            }
         }
-    Text(text = text, style = MaterialTheme.typography.bodySmall, color = RafiqTheme.colors.textMuted)
+    Text(
+        text = shown,
+        style = MaterialTheme.typography.bodySmall,
+        color = RafiqTheme.colors.textMuted,
+        modifier = Modifier.semantics { contentDescription = spoken },
+    )
 }
+
+@Composable
+private fun spokenAgo(
+    @PluralsRes text: Int,
+    count: Long,
+): String = pluralStringResource(text, count.toInt(), count)
 
 /**
  * The list under a pull-to-refresh: pulling it down calls [onRefresh], and the indicator shows while

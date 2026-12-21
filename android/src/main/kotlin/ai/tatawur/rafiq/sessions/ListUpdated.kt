@@ -1,8 +1,9 @@
 package ai.tatawur.rafiq.sessions
 
 /**
- * How long ago the session list last came from your server, rounded so the line under the heading changes
- * rarely: "just now", then seconds, minutes, hours and days.
+ * How long ago the session list last came from your server, rounded down to a whole unit: "just now" for the
+ * first 10 seconds, then seconds, minutes, hours and days. The seconds change every second for the rest of
+ * that first minute.
  */
 sealed interface ListUpdated {
     data object JustNow : ListUpdated

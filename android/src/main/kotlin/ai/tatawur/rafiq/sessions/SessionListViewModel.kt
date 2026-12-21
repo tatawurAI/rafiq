@@ -128,20 +128,26 @@ class SessionListViewModel(
 
     /**
      * Pull to refresh: asks your server for the list now and holds [SessionListUiState.refreshing] until it
-     * answers. A pull while one is on its way does nothing. Being offline already shows in the connection
-     * banner, so only other failures show as feedback.
+     * answers. A pull while one is on its way does nothing. A failed pull always says so: offline is left to
+     * the connection banner when it shows, and said as feedback when it does not.
      */
     fun refresh() {
         if (!refreshing.compareAndSet(expect = false, update = true)) return
         viewModelScope.launch {
             try {
-                val result = repository.refresh()
-                if (result != CommandResult.Offline) result.feedback()?.let { feedback.value = it }
+                refreshFeedback(repository.refresh())?.let { feedback.value = it }
             } finally {
                 refreshing.value = false
             }
         }
     }
+
+    private fun refreshFeedback(result: CommandResult<Unit>): Feedback? =
+        when {
+            result != CommandResult.Offline -> result.feedback()
+            repository.connection.value is ConnectionState.Offline -> null
+            else -> Feedback.ListNotRefreshed
+        }
 
     fun dismissFeedback() {
         feedback.value = null

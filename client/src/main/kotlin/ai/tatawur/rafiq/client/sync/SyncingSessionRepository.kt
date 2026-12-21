@@ -25,8 +25,10 @@ import ai.tatawur.rafiq.protocol.api.TerminalHistory
 import ai.tatawur.rafiq.protocol.api.UploadedImage
 import ai.tatawur.rafiq.protocol.protocolJson
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.completeWith
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -37,10 +39,10 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -76,7 +78,7 @@ class SyncingSessionRepository(
     private val store: EventStore,
     private val conditions: AppConditions,
     private val credentials: StateFlow<BridgeCredentials?>,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     private val nowMs: () -> Long,
     random: Random = Random.Default,
     private val pollInterval: Duration = 5.seconds,
@@ -90,12 +92,14 @@ class SyncingSessionRepository(
     // While a socket is open or retrying it speaks for the link, and the list poll stays quiet.
     private val openSockets = AtomicInteger(0)
 
-    // The newest summaries answer, kept with the pairing that fetched it. It is cleared when the pairing changes, so
-    // pairing away and back never brings back a list from before, and it is read only while that pairing is current.
+    // The newest summaries answer, kept with the server that gave it. It is read only while that server is the paired
+    // one, and dropped when the pairing moves to another server, so pairing away and back never brings back a list
+    // from before. A new token for the same server keeps it.
     private val fetched = MutableStateFlow<FetchedSummaries?>(null)
 
-    // One summaries request at a time, so an older answer can never land after a newer one.
-    private val fetchLock = Mutex()
+    // The summaries request on its way, which the poll and a refresh share, so one never waits behind the other.
+    private val flightLock = Mutex()
+    private var flight: Flight? = null
 
     // The first value is worked out here, not by the coroutine that keeps it current: the first screen
     // reads it before that coroutine runs, and a paired app must never look unpaired, even for a frame.
@@ -109,7 +113,7 @@ class SyncingSessionRepository(
      * collected and by [refresh].
      */
     val latestSummaries: StateFlow<PolledSummaries?> =
-        combine(fetched, credentials) { answer, paired -> answer?.takeIf { it.paired === paired }?.polled }
+        combine(fetched, credentials) { answer, paired -> answer?.takeIf { it.baseUrl == paired?.baseUrl }?.polled }
             .stateIn(scope, SharingStarted.Eagerly, null)
 
     override val listUpdatedAtMs: StateFlow<Long?> =
@@ -118,7 +122,12 @@ class SyncingSessionRepository(
             .stateIn(scope, SharingStarted.Eagerly, null)
 
     init {
-        scope.launch { credentials.drop(1).collect { fetched.value = null } }
+        // Only an answer from another server is dropped, so a newer answer that landed first is kept.
+        scope.launch {
+            credentials.collect { paired ->
+                fetched.update { answer -> answer?.takeIf { it.baseUrl == paired?.baseUrl } }
+            }
+        }
     }
 
     override fun sessions(): Flow<List<SessionListItem>> =
@@ -128,7 +137,7 @@ class SyncingSessionRepository(
             launch {
                 fetched.collect { answer ->
                     if (answer != null &&
-                        answer.paired === credentials.value
+                        answer.baseUrl == credentials.value?.baseUrl
                     ) {
                         send(answer.polled.summaries.toListItems())
                     }
@@ -344,14 +353,29 @@ class SyncingSessionRepository(
     }
 
     /**
-     * Fetches the summaries once, caches them and passes them on through [fetched]. The poll and [refresh] take turns,
-     * and an answer that arrives after the pairing changed is dropped.
+     * Fetches the summaries once, caches them and passes them on through [fetched]. A call while a request to the
+     * same server is on its way waits for that request's answer instead of sending another, so answers land in the
+     * order they were asked for and a pull never waits out two timeouts. The request runs in the repository's
+     * scope, so a caller that gives up does not cancel it for the others.
      */
-    private suspend fun pollOnce(): CommandResult<List<SessionSummary>> = fetchLock.withLock { fetchOnce() }
+    private suspend fun pollOnce(): CommandResult<List<SessionSummary>> {
+        val baseUrl = credentials.value?.baseUrl
+        val joined =
+            flightLock.withLock {
+                flight?.takeIf { it.baseUrl == baseUrl && it.answer.isActive }
+                    ?: Flight(baseUrl, CompletableDeferred()).also { next ->
+                        flight = next
+                        scope.launch { next.answer.completeWith(runCatching { fetchOnce() }) }
+                    }
+            }
+        return joined.answer.await()
+    }
 
     private suspend fun fetchOnce(): CommandResult<List<SessionSummary>> {
         val paired = credentials.value
         val result = api.summaries()
+        // An answer from a server that is no longer paired says nothing about the link or the list.
+        if (paired == null || paired.baseUrl != credentials.value?.baseUrl) return result
         if (openSockets.get() == 0) {
             when (result) {
                 is CommandResult.Ok -> {
@@ -368,9 +392,9 @@ class SyncingSessionRepository(
                 }
             }
         }
-        if (result is CommandResult.Ok && paired != null && paired === credentials.value) {
+        if (result is CommandResult.Ok) {
             store.replaceSummaries(result.value)
-            fetched.value = FetchedSummaries(paired, PolledSummaries(result.value, nowMs()))
+            fetched.value = FetchedSummaries(paired.baseUrl, PolledSummaries(result.value, nowMs()))
         }
         return result
     }
@@ -581,8 +605,13 @@ class SyncingSessionRepository(
         }
 
     private class FetchedSummaries(
-        val paired: BridgeCredentials,
+        val baseUrl: String,
         val polled: PolledSummaries,
+    )
+
+    private class Flight(
+        val baseUrl: String?,
+        val answer: CompletableDeferred<CommandResult<List<SessionSummary>>>,
     )
 
     private enum class StreamEnd { DROPPED, GAP, REFUSED, REJECTED, IDENTITY }

@@ -128,8 +128,8 @@ class SessionListViewModel(
 
     /**
      * Pull to refresh: asks your server for the list now and holds [SessionListUiState.refreshing] until it
-     * answers. A pull while one is on its way does nothing. A failed pull always says so: offline is left to
-     * the connection banner when it shows, and said as feedback when it does not.
+     * answers. A pull while one is on its way does nothing. A failed pull always says so, from its own result:
+     * the connection banner may not show, because an open session's socket speaks for the link.
      */
     fun refresh() {
         if (!refreshing.compareAndSet(expect = false, update = true)) return
@@ -143,11 +143,7 @@ class SessionListViewModel(
     }
 
     private fun refreshFeedback(result: CommandResult<Unit>): Feedback? =
-        when {
-            result != CommandResult.Offline -> result.feedback()
-            repository.connection.value is ConnectionState.Offline -> null
-            else -> Feedback.ListNotRefreshed
-        }
+        if (result == CommandResult.Offline) Feedback.ListNotRefreshed else result.feedback()
 
     fun dismissFeedback() {
         feedback.value = null

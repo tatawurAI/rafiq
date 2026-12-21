@@ -16,7 +16,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Pull to refresh on the session list: one at a time, always ends, and a failure is never silent. */
@@ -64,13 +63,13 @@ class SessionListRefreshTest {
         }
 
     @Test
-    fun an_offline_pull_says_so_unless_the_connection_banner_already_does() =
+    fun an_offline_pull_says_so_whatever_the_connection_shows() =
         runTest(dispatcher) {
             val repository = Refreshing()
             val model = model(repository)
             backgroundScope.launch { model.state.collect {} }
 
-            // A session's socket is open and still reads as live, so no banner shows.
+            // A session's socket is open and the link still reads as live.
             model.refresh()
             repository.answers.removeFirst().complete(CommandResult.Offline)
             assertEquals(Feedback.ListNotRefreshed, model.state.value.feedback)
@@ -79,6 +78,6 @@ class SessionListRefreshTest {
             repository.link.value = ConnectionState.Offline(retryAtMs = null)
             model.refresh()
             repository.answers.removeFirst().complete(CommandResult.Offline)
-            assertNull(model.state.value.feedback)
+            assertEquals(Feedback.ListNotRefreshed, model.state.value.feedback)
         }
 }

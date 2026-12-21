@@ -56,25 +56,24 @@ class ListRefreshTest {
         }
 
     @Test
-    fun an_older_answer_never_lands_after_a_newer_one() =
+    fun a_pull_while_the_poll_is_on_its_way_takes_the_polls_answer_and_sends_nothing_more() =
         runTest {
             val repository = repository(this)
             val slowPoll = bridge.holdNext()
             val shown = mutableListOf<List<String>>()
             backgroundScope.launch { repository.sessions().collect { shown += it.titles() } }
             runCurrent()
-            // The poll asked while only weather-app existed, and its answer is still on the way.
-            bridge.answer = listOf(summary("docs-site"), summary("weather-app"))
             val refreshing = async { repository.refresh() }
             runCurrent()
+            assertEquals(1, bridge.requests, "the pull sent a second request behind the poll")
 
             testScheduler.advanceTimeBy(2.seconds)
             slowPoll.complete(Unit)
-            refreshing.await()
-            runCurrent()
 
-            assertEquals(listOf("docs-site", "weather-app"), shown.last())
-            assertEquals(listOf("ses_docs-site", "ses_weather-app"), repository.latestSummaries.value?.ids())
+            assertEquals(CommandResult.Ok(Unit), refreshing.await())
+            runCurrent()
+            assertEquals(1, bridge.requests)
+            assertEquals(listOf("weather-app"), shown.last())
             assertEquals(testScheduler.currentTime, repository.listUpdatedAtMs.value)
         }
 
@@ -135,6 +134,37 @@ class ListRefreshTest {
 
             assertNull(repository.latestSummaries.value)
             assertNull(repository.listUpdatedAtMs.value)
+        }
+
+    @Test
+    fun a_new_token_for_the_same_server_keeps_the_list() =
+        runTest {
+            val credentials = pairedWith()
+            val repository = repository(this, credentials)
+            repository.refresh()
+            runCurrent()
+
+            credentials.value = BridgeCredentials(checkNotNull(credentials.value).baseUrl, "rotated-token")
+            runCurrent()
+
+            assertEquals(listOf("ses_weather-app"), repository.latestSummaries.value?.ids())
+        }
+
+    @Test
+    fun the_new_servers_first_answer_is_kept_even_when_it_lands_before_the_old_list_is_dropped() =
+        runTest {
+            val credentials = pairedWith()
+            val repository = repository(this, credentials)
+            repository.refresh()
+            runCurrent()
+
+            // Nothing in between lets the repository's own coroutines run, so the answer lands first.
+            credentials.value = BridgeCredentials("https://other.example.ts.net", "other-token")
+            bridge.answer = listOf(summary("docs-site"))
+            repository.refresh()
+            runCurrent()
+
+            assertEquals(listOf("ses_docs-site"), repository.latestSummaries.value?.ids())
         }
 
     private fun repository(

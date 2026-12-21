@@ -32,10 +32,7 @@ sealed interface Feedback {
         override val textRes = R.string.feedback_offline
     }
 
-    /**
-     * A pull to refresh could not reach your server and no banner says so, because an open session's
-     * socket speaks for the connection. The list stays as it was.
-     */
+    /** A pull to refresh could not reach your server. The list stays as it was. */
     data object ListNotRefreshed : Feedback {
         override val textRes = R.string.feedback_list_not_refreshed
     }

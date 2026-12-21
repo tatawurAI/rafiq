@@ -2,10 +2,12 @@ package ai.tatawur.rafiq.bridge.tmux.reader
 
 import ai.tatawur.rafiq.bridge.tmux.PaneInfo
 import ai.tatawur.rafiq.protocol.AgentState
+import ai.tatawur.rafiq.protocol.AgentThread
 import ai.tatawur.rafiq.protocol.ContentBlock
 import ai.tatawur.rafiq.protocol.ConversationStartReason
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
+import ai.tatawur.rafiq.protocol.ThreadKind
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
@@ -441,6 +443,68 @@ class ConversationMarkerTest {
             val mainState = log.all<EventPayload.StatusChanged>().last { it.threadId == "main" }.state
             assertTrue(mainState != AgentState.WORKING && mainState != AgentState.WAITING_ON_YOU, mainState.toString())
             asking.cancel()
+        }
+
+    private fun mainStates() = log.all<EventPayload.StatusChanged>().filter { it.threadId == "main" }
+
+    // An automatic compaction can report a new id in the middle of a turn. It carries on the same conversation.
+    @Test
+    fun a_compaction_with_a_new_id_mid_turn_keeps_the_turn_and_its_approval() =
+        runTest {
+            val reader = reader(log)
+            reader.onEvent(hook(on("UserPromptSubmit", first, "prompt" to "clean the build")))
+            val asking = async { reader.onPermission(hook(permission("Bash", bash("rm -rf build")))) }
+            settle()
+
+            reader.onEvent(hook(on("SessionStart", second, "source" to "compact")))
+            settle()
+
+            assertEquals(emptyList(), log.all<EventPayload.ApprovalResolved>())
+            assertEquals(emptyList(), markers())
+            assertTrue(mainStates().none { it.state == AgentState.DONE }, mainStates().toString())
+            asking.cancel()
+        }
+
+    @Test
+    fun a_clear_that_ends_an_open_turn_says_the_conversation_was_cleared() =
+        runTest {
+            val reader = reader(log, statuses = FakeStatuses(AgentStatus.BUSY))
+            reader.onEvent(hook(on("UserPromptSubmit", first, "prompt" to "map the repo")))
+            settle()
+
+            reader.onEvent(hook(on("SessionStart", second, "source" to "clear")))
+            settle()
+
+            assertEquals("The conversation was cleared.", mainStates().last { it.state == AgentState.DONE }.detail)
+        }
+
+    // A subagent an earlier run of the bridge left working belongs to the pane that ran it, not to a new pane that
+    // takes the main thread after that one went away.
+    @Test
+    fun a_pane_that_takes_the_main_thread_does_not_take_the_old_panes_stored_subagents() =
+        runTest {
+            log.threads =
+                log.threads +
+                AgentThread("sub-a1", SESSION, "main", ThreadKind.SUBAGENT, "Explore: Map it", AgentState.WORKING)
+            val io = FakePaneIo()
+            val reader = reader(log, io = io, statuses = listing(second))
+            reader.onEvent(hook(on("UserPromptSubmit", first, "prompt" to "how is it going?")))
+            settle()
+            io.paneList = emptyList()
+            reader.onScan(emptyList(), emptyMap())
+            settle()
+
+            // The scan finds the new pane first, so no start hook settles anything.
+            io.paneList = listOf(newPane)
+            reader.onScan(listOf(newPane), mapOf(NEW_PID.toInt() to (300 to "claude")))
+            settle()
+            reader.onEvent(
+                hook(on("UserPromptSubmit", second, "prompt" to "start over"), pane = NEW_PANE, pid = NEW_PID),
+            )
+            reader.onEvent(hook(on("Stop", second, "last_assistant_message" to ""), pane = NEW_PANE, pid = NEW_PID))
+            settle()
+
+            assertEquals(AgentState.WAITING_ON_YOU to "Your turn", mainStates().last().let { it.state to it.detail })
         }
 
     private companion object {

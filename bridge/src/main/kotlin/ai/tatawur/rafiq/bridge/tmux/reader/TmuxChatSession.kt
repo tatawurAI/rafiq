@@ -1137,7 +1137,8 @@ internal class TmuxChatSession(
         val pane = PaneConversation(paneId, threadId, sessionId, storedSubagents::get) { log.append(sessionId, it) }
         pane.inheritsChat = takesOver
         panes[paneId] = pane
-        storedSubagents.values.filter { it.parentThreadId == threadId }.forEach(pane.subagents::resume)
+        // What an earlier run stored belongs to the pane that ran it, not to one that takes its thread over.
+        if (!takesOver) storedSubagents.values.filter { it.parentThreadId == threadId }.forEach(pane.subagents::resume)
         announce(pane)
         return pane
     }
@@ -1233,11 +1234,13 @@ internal class TmuxChatSession(
         source: String?,
     ) {
         val started = eventName == ClaudeHook.SESSION_START
+        // A compaction carries on the same conversation, even mid-turn under a new id: the pane only rebinds.
+        if (started && source == ClaudeHook.SOURCE_COMPACT) return
         if (previous != null) {
             // The old agent session is over even when no hook said so, for example after Claude Code was killed
             // and started again before a scan noticed. Its turn ends and its approvals go back to the desk.
             if (pane.inTurn) {
-                endTurn(pane, AgentState.DONE, "Claude Code exited.", ApprovalOutcome.ASK_AT_DESK)
+                endTurn(pane, AgentState.DONE, endedDetail(source.takeIf { started }), ApprovalOutcome.ASK_AT_DESK)
             } else {
                 approvals.withdrawForPane(pane.paneId, ApprovalOutcome.ASK_AT_DESK)
                 pane.endTurn(null)
@@ -1249,6 +1252,14 @@ internal class TmuxChatSession(
         // working end when a new conversation starts in the pane.
         if (previous != null || (started && source in NEW_CONVERSATION_SOURCES)) pane.settleSubagents()
     }
+
+    /** What the thread says when a new conversation ends a turn the old one left open, by the start hook's source. */
+    private fun endedDetail(source: String?): String =
+        when (source) {
+            ClaudeHook.SOURCE_CLEAR -> "The conversation was cleared."
+            ClaudeHook.SOURCE_STARTUP -> "Claude Code exited."
+            else -> "Claude Code moved to another conversation."
+        }
 
     /**
      * Whether [threadId] has chat to fold. The log is asked at most once per thread in a run: chat written after that

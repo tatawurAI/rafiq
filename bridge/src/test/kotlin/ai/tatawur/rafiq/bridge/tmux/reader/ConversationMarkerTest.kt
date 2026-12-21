@@ -355,6 +355,29 @@ class ConversationMarkerTest {
             asking.cancel()
         }
 
+    // Only a scan that found the main pane empty lets another pane take it. A pid the bridge does not know yet is not
+    // a sign of an empty pane.
+    @Test
+    fun a_main_pane_whose_hooks_carry_no_pid_keeps_the_main_thread() =
+        runTest {
+            val io = FakePaneIo().apply { paneList = listOf(mainPane, workerPane) }
+            val reader = reader(log, io = io)
+            reader.onEvent(hook(on("UserPromptSubmit", first, "prompt" to "in main"), pid = null))
+            settle()
+
+            reader.onEvent(
+                hook(
+                    on("UserPromptSubmit", WORKER_FIRST, "prompt" to "from the other pane"),
+                    pane = WORKER_PANE,
+                    pid = WORKER_PID,
+                ),
+            )
+            settle()
+
+            assertEquals("main", threadOf("in main"))
+            assertTrue(threadOf("from the other pane").startsWith("pane-"), log.events.toString())
+        }
+
     @Test
     fun a_second_panes_hook_while_claude_restarts_in_the_main_pane_does_not_take_the_main_thread() =
         runTest {

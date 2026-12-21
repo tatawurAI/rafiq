@@ -424,7 +424,8 @@ class EventLog(
     /**
      * True when the session's log holds a message or a tool call on [threadId], that is, the thread has chat. Matched
      * on the stored JSON, whose `type` field comes first. Quotes inside a string value are escaped, so message text
-     * cannot fake the `thread_id` match.
+     * cannot fake the `thread_id` match. The session filter uses the primary key, newest first, and the search stops
+     * at the first match. A thread with no chat reads all of the session's events, so callers ask once per thread.
      */
     suspend fun hasChat(
         sessionId: String,
@@ -435,7 +436,7 @@ class EventLog(
                 .prepareStatement(
                     "SELECT 1 FROM events WHERE session_id = ? AND " +
                         "(payload LIKE '{\"type\":\"message\",%' OR payload LIKE '{\"type\":\"tool_call\",%') " +
-                        "AND payload LIKE ? ESCAPE '\\' LIMIT 1",
+                        "AND payload LIKE ? ESCAPE '\\' ORDER BY seq DESC LIMIT 1",
                 ).use {
                     val field = "\"thread_id\":" + JsonPrimitive(threadId)
                     it.setString(1, sessionId)

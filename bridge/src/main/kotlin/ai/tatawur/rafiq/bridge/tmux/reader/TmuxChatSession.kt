@@ -124,8 +124,10 @@ internal class TmuxChatSession(
     val sessionId: String,
     context: ReaderContext,
 ) {
-    // The threads that have shown chat in this run, so a new conversation knows whether it has one to fold.
+    // The threads known to have chat, from this run or the log, so a new conversation knows whether it has one to
+    // fold, and the threads the log was already asked about.
     private val threadsWithChat = HashSet<String>()
+    private val threadsAskedOfLog = HashSet<String>()
 
     // Every event the reader writes goes through here, which notes the threads that have chat.
     private val log: ReaderLog =
@@ -1113,9 +1115,15 @@ internal class TmuxChatSession(
 
     private suspend fun paneFor(paneId: String): PaneConversation {
         panes[paneId]?.let { return it }
-        val main = panes.values.none { it.threadId == MAIN_THREAD }
+        val current = panes.values.firstOrNull { it.threadId == MAIN_THREAD }
+        // A new pane takes the main thread from a main pane with no Claude in it any more, as the scan's promotion
+        // would. That is the case of a tmux session killed and made again under the same name.
+        val takesOver = current != null && current.agentPid == null
+        if (current != null && takesOver) panes.remove(current.paneId)
+        val main = current == null || takesOver
         val threadId = if (main) MAIN_THREAD else "pane-" + nextWorker++
         val pane = PaneConversation(paneId, threadId, sessionId, storedSubagents::get) { log.append(sessionId, it) }
+        pane.inheritsChat = takesOver
         panes[paneId] = pane
         storedSubagents.values.filter { it.parentThreadId == threadId }.forEach(pane.subagents::resume)
         if (!main) {
@@ -1199,8 +1207,16 @@ internal class TmuxChatSession(
         if (previous != null || (started && source in NEW_CONVERSATION_SOURCES)) pane.settleSubagents()
     }
 
-    private suspend fun hasChat(threadId: String): Boolean =
-        threadId in threadsWithChat || log.hasChat(sessionId, threadId)
+    /**
+     * Whether [threadId] has chat to fold. The log is asked at most once per thread in a run: chat written after that
+     * goes through [log] and lands in [threadsWithChat].
+     */
+    private suspend fun hasChat(threadId: String): Boolean {
+        if (threadId !in threadsWithChat && threadsAskedOfLog.add(threadId) && log.hasChat(sessionId, threadId)) {
+            threadsWithChat += threadId
+        }
+        return threadId in threadsWithChat
+    }
 
     /**
      * Tells the app that the pane's thread now shows a new conversation, so it folds what came before. A pane that
@@ -1218,7 +1234,8 @@ internal class TmuxChatSession(
     ) {
         val started = eventName == ClaudeHook.SESSION_START
         val compaction = started && source == ClaudeHook.SOURCE_COMPACT
-        val known = previous != null || (started && source in NEW_CONVERSATION_SOURCES)
+        val known = previous != null || pane.inheritsChat || (started && source in NEW_CONVERSATION_SOURCES)
+        pane.inheritsChat = false
         if (compaction || !known || !hasChat(pane.threadId)) return
         // From the scan, or from a hook other than the start, the bridge sees the change without being told how.
         val reason =

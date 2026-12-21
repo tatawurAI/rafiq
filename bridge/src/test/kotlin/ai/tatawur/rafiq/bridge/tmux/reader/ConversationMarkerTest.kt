@@ -72,6 +72,7 @@ class ConversationMarkerTest {
         AgentStatusSource { mapOf(NEW_PID to AgentStatus(NEW_PID, AgentStatus.IDLE, sessionId = sessionId)) }
 
     private val mainPane = PaneInfo("weather-app", PANE, 100, "/work/weather-app", true)
+    private val newPane = PaneInfo("weather-app", NEW_PANE, 300, "/work/weather-app", true)
     private val workerPane = PaneInfo("weather-app", WORKER_PANE, 200, "/work/weather-app", false)
 
     @Test
@@ -258,7 +259,77 @@ class ConversationMarkerTest {
             assertEquals(listOf(EventPayload.ConversationStarted("main", ConversationStartReason.OTHER)), markers())
         }
 
+    // Killing a tmux session and making a new one under the same name keeps the session id, `tmux-<name>`. The new
+    // session's pane is a new pane, and its Claude starts a new conversation on the main thread.
+    @Test
+    fun a_tmux_session_made_again_under_the_same_name_marks_one_new_conversation_on_the_main_thread() =
+        runTest {
+            val io = FakePaneIo()
+            val reader = reader(log, io = io)
+            turnIn(reader, first)
+            io.paneList = emptyList()
+            reader.onScan(emptyList(), emptyMap())
+            settle()
+
+            io.paneList = listOf(newPane)
+            reader.onEvent(hook(on("SessionStart", second, "source" to "startup"), pane = NEW_PANE, pid = NEW_PID))
+            reader.onEvent(
+                hook(on("UserPromptSubmit", second, "prompt" to "start over"), pane = NEW_PANE, pid = NEW_PID),
+            )
+            settle()
+            reader.onScan(listOf(newPane), mapOf(NEW_PID.toInt() to (300 to "claude")))
+            settle()
+
+            assertEquals(listOf(EventPayload.ConversationStarted("main", ConversationStartReason.STARTUP)), markers())
+            assertEquals(
+                "main",
+                log.userMessages().last().let { (id, _) ->
+                    log
+                        .all<EventPayload.Message>()
+                        .single {
+                            it.id ==
+                                id
+                        }.threadId
+                },
+            )
+        }
+
+    // The same after a bridge restart: only the log knows that the main thread has chat.
+    @Test
+    fun a_tmux_session_made_again_while_the_bridge_was_down_marks_one_new_conversation_from_the_log() =
+        runTest {
+            log.events += EventPayload.Message("old", "main", MessageRole.AGENT, listOf(ContentBlock.Markdown("Old.")))
+            val io = FakePaneIo().apply { paneList = listOf(newPane) }
+            val reader = reader(log, io = io)
+
+            reader.onEvent(hook(on("SessionStart", second, "source" to "startup"), pane = NEW_PANE, pid = NEW_PID))
+            settle()
+
+            assertEquals(listOf(EventPayload.ConversationStarted("main", ConversationStartReason.STARTUP)), markers())
+        }
+
+    // The scan may find the new session's pane before its start hook arrives.
+    @Test
+    fun a_tmux_session_made_again_that_the_scan_finds_first_still_marks_one_new_conversation() =
+        runTest {
+            val io = FakePaneIo()
+            val reader = reader(log, io = io, statuses = listing(second))
+            turnIn(reader, first)
+            io.paneList = emptyList()
+            reader.onScan(emptyList(), emptyMap())
+            settle()
+
+            io.paneList = listOf(newPane)
+            reader.onScan(listOf(newPane), mapOf(NEW_PID.toInt() to (300 to "claude")))
+            settle()
+            reader.onEvent(hook(on("SessionStart", second, "source" to "startup"), pane = NEW_PANE, pid = NEW_PID))
+            settle()
+
+            assertEquals(listOf(EventPayload.ConversationStarted("main", ConversationStartReason.OTHER)), markers())
+        }
+
     private companion object {
+        const val NEW_PANE = "%9"
         const val NEW_PID = 4343L
         const val WORKER_PANE = "%5"
         const val WORKER_PID = 5151L

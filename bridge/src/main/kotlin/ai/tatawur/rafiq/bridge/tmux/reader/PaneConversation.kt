@@ -38,6 +38,12 @@ internal class PaneConversation(
 
     var claudeSessionId: String? = null
 
+    /**
+     * True when the pane took over a thread whose chat came from another pane, until its first agent session binds.
+     * That session is a new conversation on the thread, however the bridge learns of it.
+     */
+    var inheritsChat = false
+
     /** Agent sessions this pane has moved on from, newest last. A late hook from one of them never rebinds it. */
     val retiredSessionIds: Set<String> get() = retired
 

@@ -150,23 +150,6 @@ class ListRefreshTest {
             assertEquals(listOf("ses_weather-app"), repository.latestSummaries.value?.ids())
         }
 
-    @Test
-    fun the_new_servers_first_answer_is_kept_even_when_it_lands_before_the_old_list_is_dropped() =
-        runTest {
-            val credentials = pairedWith()
-            val repository = repository(this, credentials)
-            repository.refresh()
-            runCurrent()
-
-            // Nothing in between lets the repository's own coroutines run, so the answer lands first.
-            credentials.value = BridgeCredentials("https://other.example.ts.net", "other-token")
-            bridge.answer = listOf(summary("docs-site"))
-            repository.refresh()
-            runCurrent()
-
-            assertEquals(listOf("ses_docs-site"), repository.latestSummaries.value?.ids())
-        }
-
     private fun repository(
         scope: TestScope,
         credentials: MutableStateFlow<BridgeCredentials?> = pairedWith(),

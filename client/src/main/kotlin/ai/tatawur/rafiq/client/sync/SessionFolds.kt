@@ -26,7 +26,7 @@ import kotlinx.coroutines.sync.withLock
  * @param pairing the `baseUrl` of the server paired when the folds start, or null for none.
  * @param capacity how many sessions keep their fold.
  * @param budgetBytes about how much memory the kept folds may hold together, by [estimatedBytes]. The least recently
- *   used fold is dropped first, and its next open folds from the cache again. The newest fold is always kept.
+ *   used fold is dropped first, and its next open folds from the cache again.
  */
 internal class SessionFolds(
     private val store: EventStore,
@@ -69,7 +69,8 @@ internal class SessionFolds(
 
     /**
      * Keeps [state] as its session's fold, unless a fold that reached further is kept already, or [pairedWith] is not
-     * the server the folds belong to now.
+     * the server the folds belong to now. A fold bigger than the whole budget is not kept at all, and an older fold of
+     * its session goes too: keeping it would hold more than the budget allows, and its next open folds the cache again.
      */
     fun put(
         state: SessionScreenState,
@@ -77,13 +78,14 @@ internal class SessionFolds(
     ) {
         val bytes = state.estimatedBytes()
         synchronized(guard) {
-            if (pairedWith != pairing) return
-            val kept = folds[state.sessionId]
-            if (kept != null && kept.state.lastSeq > state.lastSeq) return
+            val further = folds[state.sessionId]?.let { it.state.lastSeq > state.lastSeq } == true
+            if (pairedWith != pairing || further) return
             folds.remove(state.sessionId)?.let { totalBytes -= it.bytes }
-            folds[state.sessionId] = Kept(state, bytes)
-            totalBytes += bytes
-            while (folds.size > 1 && (folds.size > capacity || totalBytes > budgetBytes)) {
+            if (bytes <= budgetBytes) {
+                folds[state.sessionId] = Kept(state, bytes)
+                totalBytes += bytes
+            }
+            while (folds.size > capacity || totalBytes > budgetBytes) {
                 val oldest = folds.keys.first()
                 folds.remove(oldest)?.let { totalBytes -= it.bytes }
             }

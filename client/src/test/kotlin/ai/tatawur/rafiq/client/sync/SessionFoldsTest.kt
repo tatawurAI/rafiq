@@ -65,6 +65,18 @@ class SessionFoldsTest {
     }
 
     @Test
+    fun a_fold_bigger_than_the_whole_budget_is_not_kept() {
+        val small = SessionReducer.fold("ses_0", log.take(10))
+        val big = SessionReducer.fold("ses_0", log)
+        val folds = SessionFolds(InMemoryEventStore(), PAIRED, budgetBytes = small.estimatedBytes())
+        folds.put(small, PAIRED)
+
+        folds.put(big, PAIRED)
+
+        assertNull(folds.peek("ses_0"), "neither the big fold nor the older small one")
+    }
+
+    @Test
     fun a_view_stops_a_background_load_and_nothing_is_left_behind() =
         runTest {
             val folds = SessionFolds(InMemoryEventStore(), PAIRED)

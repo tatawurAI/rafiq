@@ -1,6 +1,7 @@
 package ai.tatawur.rafiq.client.sync
 
 import ai.tatawur.rafiq.protocol.api.SessionSummary
+import kotlinx.coroutines.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -13,9 +14,11 @@ import java.util.concurrent.ConcurrentHashMap
  * session with no kept fold is compared with the cache's highest `seq`, and its history is only cached, not folded:
  * folding a whole history the app may never show would hold it all in memory.
  *
- * It is quiet: a failure changes nothing on screen. A session whose load failed, or moved nothing, waits before it is
- * tried again, twice as long after each failure. A session that answers 404, as on a bridge from before the route,
- * is not tried again until [reset]. A session whose view is open is left to that view.
+ * It is quiet: a failure changes nothing on screen, and an error from the cache, such as a full disk, is a failure
+ * like any other. A session whose load failed, or moved nothing, waits before it is tried again, twice as long after
+ * each failure. A 404 is a failure too, because it can mean only that one session is out of sight for now. When two
+ * sessions answer 404 and none has ever loaded since [reset], the bridge is taken to predate the route, and nothing is
+ * tried again until [reset]. A session whose view is open is left to that view.
  *
  * @param load loads the history of a session after the given `seq`, using its kept fold when it has one.
  * @param nowMs the wall clock in milliseconds since the Unix epoch.
@@ -32,6 +35,13 @@ internal class BacklogPrefetcher(
 ) {
     private val failures = ConcurrentHashMap<String, Failure>()
 
+    // Sessions that answered 404 since the last load that worked, and whether any load has worked since reset.
+    private val notFound = ConcurrentHashMap.newKeySet<String>()
+
+    @Volatile private var routeSeen = false
+
+    @Volatile private var noRoute = false
+
     /** Brings the most recently updated of [summaries] up to date. Returns when all of them have been tried. */
     suspend fun prefetch(summaries: List<SessionSummary>) {
         summaries
@@ -41,23 +51,62 @@ internal class BacklogPrefetcher(
     }
 
     /** Forgets every failure, for a new pairing. */
-    fun reset() = failures.clear()
+    fun reset() {
+        failures.clear()
+        notFound.clear()
+        routeSeen = false
+        noRoute = false
+    }
 
     private suspend fun prefetchOne(
         sessionId: String,
         lastSeq: Long,
     ) {
-        val afterSeq = behindAt(sessionId, lastSeq) ?: return
-        val loaded =
-            folds.inBackground(sessionId) {
-                if (opening.isOpen(sessionId)) null else load(sessionId, afterSeq)
-            } ?: return
-        when (loaded) {
-            Loaded.COMPLETE -> failures.remove(sessionId)
-            Loaded.NO_ROUTE -> failures[sessionId] = Failure(count = 1, retryAtMs = Long.MAX_VALUE)
-            Loaded.INCOMPLETE -> failures.compute(sessionId) { _, failure -> failure.next() }
+        if (noRoute) return
+        when (tryLoad(sessionId, lastSeq)) {
+            null -> {
+                Unit
+            }
+
+            Loaded.COMPLETE -> {
+                failures.remove(sessionId)
+                notFound.clear()
+                routeSeen = true
+            }
+
+            Loaded.NOT_FOUND -> {
+                notFound += sessionId
+                noRoute = !routeSeen && notFound.size >= SESSIONS_FOR_NO_ROUTE
+                failures.compute(sessionId) { _, failure -> failure.next() }
+            }
+
+            Loaded.INCOMPLETE -> {
+                failures.compute(sessionId) { _, failure -> failure.next() }
+            }
         }
     }
+
+    /**
+     * Loads [sessionId] if it is behind [lastSeq], or returns null when it was not loaded. Whatever the cache or the
+     * link throws, such as a full disk, is a failure like any other and the next try waits: a quiet load must never
+     * crash the app, and nothing on screen depends on it, so there is nothing to report.
+     */
+    @Suppress("TooGenericExceptionCaught", "SwallowedException") // See above: every error is a quiet failure.
+    private suspend fun tryLoad(
+        sessionId: String,
+        lastSeq: Long,
+    ): Loaded? =
+        try {
+            behindAt(sessionId, lastSeq)?.let { afterSeq ->
+                folds.inBackground(sessionId) {
+                    if (opening.isOpen(sessionId)) null else load(sessionId, afterSeq)
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failed: Exception) {
+            Loaded.INCOMPLETE
+        }
 
     /**
      * The `seq` to load [sessionId] after, or null when it is open, waiting after a failure, or not behind [lastSeq].
@@ -89,6 +138,9 @@ internal class BacklogPrefetcher(
         const val DEFAULT_LIMIT = 5
         const val MAX_DOUBLINGS = 10
         const val LONGEST_WAIT_MS = 10 * 60 * 1000L
+
+        // A 404 from one session can mean it is out of sight for now. From two, with none loaded, the route is missing.
+        const val SESSIONS_FOR_NO_ROUTE = 2
     }
 }
 
@@ -100,8 +152,8 @@ internal enum class Loaded {
     /** Part or none of it: the bridge could not be reached, failed, or sent something the fold cannot continue. */
     INCOMPLETE,
 
-    /** The bridge has no such route or no such session: 404. */
-    NO_ROUTE,
+    /** 404: the bridge has no such route, or the session is not one it can show now. */
+    NOT_FOUND,
 }
 
 /** The sessions whose view is open now. A session can be open in more than one view, as on two screens. */

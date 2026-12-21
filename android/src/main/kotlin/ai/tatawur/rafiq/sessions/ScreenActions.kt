@@ -104,6 +104,7 @@ import kotlinx.coroutines.launch
  * @property onOpenPort asks your server for a preview of one of the session's open ports, from a port card.
  * @property onShowPreviews shows the Previews sheet, from the header's menu.
  * @property onShowEarlierTabs shows the thread tabs left out of the row, for the rest of this visit.
+ * @property onToggleEarlierConversation opens or folds a thread's earlier conversation, by thread id.
  * @property onSetMode switches the permission mode, to one of the session's available modes.
  * @property images attaching an image to the next prompt, or null where the composer takes text only.
  */
@@ -112,6 +113,7 @@ data class SessionActions(
     val onBack: () -> Unit = {},
     val onSelectThread: (threadId: String) -> Unit = {},
     val onShowEarlierTabs: () -> Unit = {},
+    val onToggleEarlierConversation: (threadId: String) -> Unit = {},
     val onDraftChange: (String) -> Unit = {},
     val onSend: () -> Unit = {},
     val onQuickReply: (QuickReply) -> Unit = {},

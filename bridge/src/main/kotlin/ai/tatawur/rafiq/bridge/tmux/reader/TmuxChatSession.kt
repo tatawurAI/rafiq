@@ -15,6 +15,7 @@ import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.AgentThread
 import ai.tatawur.rafiq.protocol.ApprovalOutcome
 import ai.tatawur.rafiq.protocol.AuthOutcome
+import ai.tatawur.rafiq.protocol.ConversationStartReason
 import ai.tatawur.rafiq.protocol.DeliveryState
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
@@ -1125,8 +1126,11 @@ internal class TmuxChatSession(
         eventName: String?,
     ) {
         if (claudeSessionId == null || claudeSessionId == pane.claudeSessionId) return
+        val previous = pane.claudeSessionId
         endAgentSession(pane, eventName)
         pane.claudeSessionId = claudeSessionId
+        // Before any backfill, which belongs to the new conversation.
+        markNewConversation(pane, previous, source, eventName)
         val path = recordPath?.let { SessionRecord.safePath(it, recordRoot, homeDir) }
         if (path == null) {
             if (recordPath != null && warnedOutside.compareAndSet(false, true)) {
@@ -1158,6 +1162,32 @@ internal class TmuxChatSession(
         if (pane.inTurn && eventName == ClaudeHook.SESSION_START) pane.endTurn(null)
         // Subagents belong to the agent session that started them.
         if (pane.claudeSessionId != null) pane.settleSubagents()
+    }
+
+    /**
+     * Tells the app that the pane's thread now shows a new conversation, so it folds what came before. A pane that
+     * had one agent session and now has another always counts: `/clear`, a fresh `claude` after the last one
+     * exited, or a resume. With no earlier id, which is how every pane starts after a bridge restart, only a start
+     * hook counts, because then the conversation begins now. A pane first seen mid-conversation gets no marker.
+     * A compaction carries on the same conversation, whatever id it reports.
+     */
+    private suspend fun markNewConversation(
+        pane: PaneConversation,
+        previous: String?,
+        source: String?,
+        eventName: String?,
+    ) {
+        val started = eventName == ClaudeHook.SESSION_START
+        if (started && source == ClaudeHook.SOURCE_COMPACT) return
+        if (previous == null && !(started && source in NEW_CONVERSATION_SOURCES)) return
+        val reason =
+            when (source.takeIf { started }) {
+                ClaudeHook.SOURCE_CLEAR -> ConversationStartReason.CLEAR
+                ClaudeHook.SOURCE_STARTUP -> ConversationStartReason.STARTUP
+                ClaudeHook.SOURCE_RESUME -> ConversationStartReason.RESUME
+                else -> ConversationStartReason.OTHER
+            }
+        log.append(sessionId, EventPayload.ConversationStarted(pane.threadId, reason))
     }
 
     /** Where reading a record the bridge never read starts: at its end when it is new, or near its end. */
@@ -1396,7 +1426,11 @@ internal class TmuxChatSession(
         private val SUBAGENT_EVENTS = setOf(ClaudeHook.SUBAGENT_START, ClaudeHook.SUBAGENT_STOP)
         private const val APPROVAL_DETAIL = "Waiting for your approval"
         private const val DESK_QUESTION = "A question is waiting in Terminal"
-        private val NEW_RECORD_SOURCES = setOf("startup", "clear")
+        private val NEW_RECORD_SOURCES = setOf(ClaudeHook.SOURCE_STARTUP, ClaudeHook.SOURCE_CLEAR)
+
+        /** `SessionStart.source` values that begin a conversation in the pane, as opposed to continuing one. */
+        private val NEW_CONVERSATION_SOURCES =
+            setOf(ClaudeHook.SOURCE_STARTUP, ClaudeHook.SOURCE_CLEAR, ClaudeHook.SOURCE_RESUME)
         private val PASTED = Regex("^<pasted_content[^>]*>(.*)</pasted_content[^>]*>$", RegexOption.DOT_MATCHES_ALL)
         private val logger = LoggerFactory.getLogger(TmuxChatSession::class.java)
 

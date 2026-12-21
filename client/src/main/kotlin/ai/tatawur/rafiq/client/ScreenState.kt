@@ -100,6 +100,10 @@ data class ThreadTab(
  * @property threadActivityMs each thread's last activity, keyed by thread id: the `ts_ms` of the newest event that
  *   changed its tab or its timeline, in your server's milliseconds since the Unix epoch. The thread tabs use it to
  *   leave out subagents that finished a while ago.
+ * @property conversationStarts the `seq` of each thread's latest `conversation_started`, keyed by thread id. Items
+ *   of that thread from before it belong to an earlier conversation, and [chatTimeline] folds them.
+ * @property earlierThreads the subagent threads of an earlier conversation, each mapped to the thread whose
+ *   conversation started it. The tab row leaves them out until you open that earlier conversation.
  */
 data class SessionScreenState(
     val sessionId: String,
@@ -113,6 +117,8 @@ data class SessionScreenState(
     val authOutcomes: Map<String, AuthOutcome> = emptyMap(),
     val openPorts: List<OpenPort> = emptyList(),
     val threadActivityMs: Map<String, Long> = emptyMap(),
+    val conversationStarts: Map<String, Long> = emptyMap(),
+    val earlierThreads: Map<String, String> = emptyMap(),
 ) {
     /** The main thread, once its `thread_updated` event has arrived. Prompts go to it. */
     val mainThread: ThreadTab?
@@ -183,6 +189,22 @@ sealed interface TimelineItem {
         val text: String,
         val url: String?,
         val detail: NoticeDetail? = null,
+    ) : TimelineItem
+
+    /**
+     * The earlier conversations of a thread, folded into one row of the chat. Only [chatTimeline] makes one: it
+     * is a view of the timeline, never part of [SessionScreenState.timelines].
+     *
+     * @property threadId the thread it belongs to.
+     * @property messages how many messages the earlier conversations hold.
+     * @property expanded true while you have it open, with the earlier items following it.
+     */
+    data class EarlierConversation(
+        override val key: String,
+        override val seq: Long,
+        val threadId: String,
+        val messages: Int,
+        val expanded: Boolean,
     ) : TimelineItem
 
     /**

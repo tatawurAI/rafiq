@@ -139,6 +139,7 @@ fun SessionRoute(
                 onBack = onBack,
                 onSelectThread = viewModel::selectThread,
                 onShowEarlierTabs = viewModel::showEarlierTabs,
+                onToggleEarlierConversation = viewModel::toggleEarlierConversation,
                 onDraftChange = viewModel::updateDraft,
                 onSend = viewModel::send,
                 onQuickReply = viewModel::quickReply,

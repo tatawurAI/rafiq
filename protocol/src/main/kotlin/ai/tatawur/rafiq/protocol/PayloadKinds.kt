@@ -268,3 +268,27 @@ data class OpenPort(
     @SerialName("label") val label: String,
     @SerialName("preview_id") val previewId: String? = null,
 )
+
+/** How a new conversation began, for [EventPayload.ConversationStarted]. */
+@Serializable
+enum class ConversationStartReason {
+    /** You cleared the conversation, for example with `/clear`. */
+    @SerialName("clear")
+    CLEAR,
+
+    /** The agent started afresh in the same place after the one before it exited. */
+    @SerialName("startup")
+    STARTUP,
+
+    /** The agent resumed or forked another conversation. */
+    @SerialName("resume")
+    RESUME,
+
+    /** The agent moved to another conversation without saying how. */
+    @SerialName("other")
+    OTHER,
+
+    /** A reason this build does not know. */
+    @SerialName("unknown")
+    UNKNOWN,
+}

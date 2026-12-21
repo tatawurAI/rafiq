@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -256,6 +257,67 @@ private fun PlainNotice(
         style = MaterialTheme.typography.labelMedium,
         color = color,
     )
+}
+
+/**
+ * The row that holds a thread's earlier conversations, at the top of its chat. Tapping it shows them below it, or
+ * folds them again. A divider under the closed row marks where the current conversation starts.
+ */
+@Composable
+fun EarlierConversationRow(
+    item: TimelineItem.EarlierConversation,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val spacing = RafiqTheme.spacing
+    val colors = RafiqTheme.colors
+    val action =
+        stringResource(if (item.expanded) R.string.earlier_conversation_hide else R.string.earlier_conversation_show)
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = spacing.minTouchTarget)
+                    .clickable(role = Role.Button, onClickLabel = action, onClick = onToggle)
+                    .padding(vertical = spacing.small),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(spacing.small),
+        ) {
+            Text(
+                text = pluralStringResource(R.plurals.earlier_conversation, item.messages, item.messages),
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.textMuted,
+            )
+            Icon(
+                painter = painterResource(if (item.expanded) R.drawable.ic_chevron_up else R.drawable.ic_chevron_down),
+                contentDescription = null,
+                modifier = Modifier.size(spacing.icon),
+                tint = colors.textMuted,
+            )
+        }
+        if (!item.expanded) HorizontalDivider(color = colors.border, thickness = spacing.hairline)
+    }
+}
+
+@Preview(name = "Earlier conversation", widthDp = 360)
+@Composable
+private fun EarlierConversationRowPreview() {
+    RafiqTheme {
+        Surface(color = MaterialTheme.colorScheme.background) {
+            Column(modifier = Modifier.padding(RafiqTheme.spacing.medium)) {
+                EarlierConversationRow(
+                    TimelineItem.EarlierConversation("earlier:main", 1, "main", messages = 42, expanded = false),
+                    onToggle = {},
+                )
+                EarlierConversationRow(
+                    TimelineItem.EarlierConversation("earlier:main", 1, "main", messages = 1, expanded = true),
+                    onToggle = {},
+                )
+            }
+        }
+    }
 }
 
 private val previewTools =

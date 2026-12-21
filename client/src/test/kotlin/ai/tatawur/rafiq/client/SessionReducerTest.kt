@@ -10,6 +10,7 @@ import ai.tatawur.rafiq.protocol.ApprovalQuestion
 import ai.tatawur.rafiq.protocol.AuthKind
 import ai.tatawur.rafiq.protocol.AuthOutcome
 import ai.tatawur.rafiq.protocol.ContentBlock
+import ai.tatawur.rafiq.protocol.ConversationStartReason
 import ai.tatawur.rafiq.protocol.Event
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
@@ -426,6 +427,49 @@ class SessionReducerTest {
     }
 
     private fun ports(vararg ports: OpenPort) = EventPayload.SessionPortsChanged(ports.toList())
+
+    @Test
+    fun a_new_conversation_folds_the_old_chat_into_one_row_and_hides_the_old_subagents() {
+        val state =
+            fold(
+                opening +
+                    agentMessage("old_1", "Mapped the repo.") +
+                    EventPayload.ThreadUpdated(thread("sub_old", ThreadKind.SUBAGENT, parent = "main")) +
+                    EventPayload.ThreadUpdated(thread("sub_deeper", ThreadKind.SUBAGENT, parent = "sub_old")) +
+                    EventPayload.ThreadUpdated(thread("pane-1", ThreadKind.WORKER, parent = "main")) +
+                    agentMessage("old_2", "Done.") +
+                    EventPayload.ConversationStarted("main", ConversationStartReason.CLEAR) +
+                    agentMessage("new_1", "Fresh start.") +
+                    EventPayload.ThreadUpdated(thread("sub_new", ThreadKind.SUBAGENT, parent = "main")),
+            )
+
+        val folded = state.chatTimeline("main", expanded = false)
+        assertEquals(listOf("earlier:main", "new_1"), folded.map { it.key })
+        assertEquals(2, (folded.first() as TimelineItem.EarlierConversation).messages)
+        assertEquals(
+            listOf("earlier:main", "old_1", "old_2", "new_1"),
+            state.chatTimeline("main", expanded = true).map { it.key },
+        )
+
+        fun tabs(hidden: Set<String>) =
+            threadTabRow(state.threads, emptyMap(), "main", 0, showEarlier = true, hidden = hidden).shown.map { it.id }
+        // A pane of its own is not the conversation's subagent, so it keeps its tab.
+        assertEquals(listOf("main", "pane-1", "sub_new"), tabs(state.hiddenThreads(expandedAt = emptyMap())))
+        val opened = mapOf("main" to state.conversationStarts.getValue("main"))
+        assertEquals(state.threads.map { it.id }, tabs(state.hiddenThreads(opened)))
+    }
+
+    @Test
+    fun a_conversation_that_starts_on_an_empty_thread_folds_nothing() {
+        val state =
+            fold(
+                opening +
+                    EventPayload.ConversationStarted("main", ConversationStartReason.STARTUP) +
+                    agentMessage("new_1", "Fresh start."),
+            )
+
+        assertEquals(listOf("new_1"), state.chatTimeline("main", expanded = false).map { it.key })
+    }
 
     private fun fold(payloads: List<EventPayload>) = SessionReducer.fold("ses_1", events(payloads))
 

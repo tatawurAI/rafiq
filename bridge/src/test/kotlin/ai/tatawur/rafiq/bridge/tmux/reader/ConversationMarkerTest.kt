@@ -7,6 +7,7 @@ import ai.tatawur.rafiq.protocol.ConversationStartReason
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -326,6 +327,97 @@ class ConversationMarkerTest {
             settle()
 
             assertEquals(listOf(EventPayload.ConversationStarted("main", ConversationStartReason.OTHER)), markers())
+        }
+
+    private fun threadOf(text: String) =
+        log.all<EventPayload.Message>().last { m -> m.content.any { it == ContentBlock.Text(text) } }.threadId
+
+    // A pane whose first hook is a permission request has a Claude in it, even before any other hook says so.
+    @Test
+    fun a_pane_whose_first_hook_is_a_permission_request_keeps_the_main_thread() =
+        runTest {
+            val io = FakePaneIo().apply { paneList = listOf(mainPane, workerPane) }
+            val reader = reader(log, io = io)
+            val asking = async { reader.onPermission(hook(permission("Bash", bash("rm -rf build")))) }
+            settle()
+
+            reader.onEvent(
+                hook(
+                    on("UserPromptSubmit", WORKER_FIRST, "prompt" to "from the other pane"),
+                    pane = WORKER_PANE,
+                    pid = WORKER_PID,
+                ),
+            )
+            settle()
+
+            assertTrue(threadOf("from the other pane").startsWith("pane-"), log.events.toString())
+            assertEquals(emptyList(), markers())
+            asking.cancel()
+        }
+
+    @Test
+    fun a_second_panes_hook_while_claude_restarts_in_the_main_pane_does_not_take_the_main_thread() =
+        runTest {
+            val io = FakePaneIo().apply { paneList = listOf(mainPane, workerPane) }
+            val reader = reader(log, io = io)
+            turnIn(reader, first)
+            reader.onEvent(hook(on("SessionEnd", first, "reason" to "prompt_input_exit")))
+            settle()
+
+            reader.onEvent(
+                hook(
+                    on("UserPromptSubmit", WORKER_FIRST, "prompt" to "from the other pane"),
+                    pane = WORKER_PANE,
+                    pid = WORKER_PID,
+                ),
+            )
+            reader.onEvent(hook(on("SessionStart", second, "source" to "startup"), pid = NEW_PID))
+            reader.onEvent(hook(on("UserPromptSubmit", second, "prompt" to "back in main"), pid = NEW_PID))
+            settle()
+
+            assertTrue(threadOf("from the other pane").startsWith("pane-"))
+            assertEquals("main", threadOf("back in main"))
+            assertEquals(listOf(EventPayload.ConversationStarted("main", ConversationStartReason.STARTUP)), markers())
+        }
+
+    // `/clear` retires the first conversation, and `claude --resume` of it starts a new process. When no hook of it
+    // reaches the bridge, the scan is the only sign.
+    @Test
+    fun the_scan_rebinds_a_conversation_the_pane_left_when_a_new_process_resumes_it() =
+        runTest {
+            val reader = reader(log, statuses = listing(first))
+            turnIn(reader, first)
+            reader.onEvent(hook(on("SessionStart", second, "source" to "clear")))
+            reader.onEvent(hook(on("UserPromptSubmit", second, "prompt" to "after the clear")))
+            settle()
+
+            reader.onScan(listOf(mainPane), mapOf(NEW_PID.toInt() to (100 to "claude")))
+            settle()
+
+            assertEquals(
+                listOf(ConversationStartReason.CLEAR, ConversationStartReason.OTHER),
+                markers().map { it.reason },
+            )
+        }
+
+    // Claude killed mid-turn and started again before any scan: no hook ends the turn or settles its approval.
+    @Test
+    fun a_new_conversation_ends_a_turn_the_old_one_left_open_and_sends_its_approval_back_to_the_desk() =
+        runTest {
+            val reader = reader(log)
+            reader.onEvent(hook(on("UserPromptSubmit", first, "prompt" to "clean the build")))
+            val asking = async { reader.onPermission(hook(permission("Bash", bash("rm -rf build")))) }
+            settle()
+            val approval = log.all<EventPayload.ApprovalRequest>().single()
+
+            reader.onEvent(hook(on("SessionStart", second, "source" to "startup"), pid = NEW_PID))
+            settle()
+
+            val resolved = log.all<EventPayload.ApprovalResolved>().single { it.id == approval.id }
+            assertTrue(log.events.indexOf(resolved) in 0 until marker())
+            val mainState = log.all<EventPayload.StatusChanged>().last { it.threadId == "main" }.state
+            assertTrue(mainState != AgentState.WORKING && mainState != AgentState.WAITING_ON_YOU, mainState.toString())
+            asking.cancel()
         }
 
     private companion object {

@@ -57,6 +57,19 @@ internal class PaneConversation(
     }
 
     var agentPid: Long? = null
+        set(value) {
+            field = value
+            if (value != null) seenEmpty = false
+        }
+
+    /**
+     * True once a scan found no Claude in this pane, until one is seen in it again. Only then may a new pane take
+     * its thread: a pane whose pid is merely not known yet, or whose Claude is restarting, keeps it.
+     */
+    var seenEmpty = false
+
+    /** False until the pane's thread, when it is a worker thread, has been announced with a `thread_updated`. */
+    var announced = false
 
     /** The agent pid the hooks last reported. The scan may see other `claude` processes in the pane. */
     var hookPid: Long? = null

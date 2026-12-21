@@ -29,8 +29,12 @@ import kotlin.time.Duration.Companion.seconds
  * if it was shown as working or waiting on you, it becomes done, so no later reader of the log sees a stale
  * "Waiting on you".
  *
- * A name that comes back after a poll that did not list it is a new tmux session that reuses an old name. It
- * keeps its id and history, and is marked as updated now, so it moves to the top of the list as a new one would.
+ * The log keeps the tmux session each id was last seen as: tmux's own session id and the second it was created.
+ * When a name turns up as a different tmux session, it was killed and started again, while the bridge watched or
+ * while it was down. The id stays `tmux-<name>` (ADR 0013), but the session is marked as updated now, so it moves
+ * to the top of the list as a new one would, and it starts out done, like a session listed for the first time.
+ * A scan that sees the same tmux session again changes nothing, whatever the allow-list or a failed scan did in
+ * between.
  */
 class TmuxSessionSource(
     private val gate: TerminalGate,
@@ -60,9 +64,6 @@ class TmuxSessionSource(
 
     /** The `terminalAllowed` this process last announced per session, so a change is announced once. */
     private val announced = mutableMapOf<String, Boolean>()
-
-    /** The names the last good poll listed, or null before the first one, when no name can have come back. */
-    private var listed: Set<String>? = null
 
     /** Whether clients may see the session: not a tmux session, or one this source lists right now. */
     fun isVisible(sessionId: String): Boolean = !isTmuxSessionId(sessionId) || sessionId in visible
@@ -134,23 +135,22 @@ class TmuxSessionSource(
                 val found = detected[session.name] ?: DetectedAgent(AgentDetector.TERMINAL, null)
                 val terminalAllowed = settings.access(session.name, found.agent != AgentDetector.TERMINAL).terminal
                 if (terminalAllowed) opens += session.name
-                show(session.name, found, terminalAllowed, returned = listed?.let { session.name !in it } == true)
+                show(session, found, terminalAllowed)
             }
             settleGone(existing.map { it.name }.toSet())
             visible = names.map { TMUX_SESSION_PREFIX + it }.toSet()
-            listed = names
             gate.updateOpenable(opens)
             onScan?.invoke(panes, processes)
         }
 
-    /** @param returned the last poll did not list [name], so this is a new tmux session if one is stored. */
     private suspend fun show(
-        name: String,
+        tmuxSession: TmuxSession,
         found: DetectedAgent,
         terminalAllowed: Boolean,
-        returned: Boolean,
     ) {
+        val name = tmuxSession.name
         val id = TMUX_SESSION_PREFIX + name
+        val ref = sessionRef(tmuxSession)
         val stored = log.session(id)
         if (stored == null) {
             val now = clock.millis()
@@ -167,27 +167,42 @@ class TmuxSessionSource(
                     terminalAllowed = terminalAllowed,
                 )
             val main = AgentThread(MAIN_THREAD, id, null, ThreadKind.MAIN, name, AgentState.DONE)
-            log.createSession(session, AGENT_SESSION_REF, main)
+            log.createSession(session, ref, main)
         } else {
             // A session first listed as a shell somewhere else gets Claude's folder once Claude runs in it, so the
             // hooks and the record are looked for in the right project.
             val project =
                 found.projectPath?.takeIf { found.agent == AgentDetector.CLAUDE_CODE } ?: stored.session.projectPath
             val changed = stored.session.agent != found.agent || stored.session.projectPath != project
+            // A row from before the log kept the tmux session has nothing to compare with: it is taken as this one.
+            val recreated = stored.agentSessionRef != ref && stored.agentSessionRef != LEGACY_SESSION_REF
+            if (stored.agentSessionRef != ref) log.updateAgentSessionRef(id, ref)
+            if (recreated) settleThreads(id)
             // Any event moves the stored update time to now, and with it the session to the top of the list.
-            if (changed || returned || announced[name] != terminalAllowed) {
+            if (changed || recreated || announced[name] != terminalAllowed) {
                 if (stored.session.agent != found.agent) log.updateAgent(id, found.agent)
                 if (stored.session.projectPath != project) log.updateProject(id, project)
-                val updatedAtMs = if (returned) clock.millis() else stored.session.updatedAtMs
-                val updated =
-                    withExtras(
-                        stored.session.copy(agent = found.agent, projectPath = project, updatedAtMs = updatedAtMs),
-                        terminalAllowed,
-                    )
+                val fresh =
+                    if (recreated) {
+                        stored.session.copy(status = AgentState.DONE, updatedAtMs = clock.millis())
+                    } else {
+                        stored.session
+                    }
+                val updated = withExtras(fresh.copy(agent = found.agent, projectPath = project), terminalAllowed)
                 log.append(id, EventPayload.SessionUpdated(updated))
             }
         }
         announced[name] = terminalAllowed
+    }
+
+    /**
+     * A new tmux session under an old name starts with nothing running: every thread the old one left working,
+     * waiting or failed is done, as the main thread of a session listed for the first time is.
+     */
+    private suspend fun settleThreads(sessionId: String) {
+        for (thread in log.threads(sessionId).filter { it.status != AgentState.DONE }) {
+            log.append(sessionId, EventPayload.StatusChanged(thread.id, AgentState.DONE, null))
+        }
     }
 
     /** A tmux session tmux no longer has cannot be working or waiting on anything. */
@@ -212,7 +227,14 @@ class TmuxSessionSource(
 
     private companion object {
         const val MAIN_THREAD = "main"
-        const val AGENT_SESSION_REF = "tmux"
+        const val LEGACY_SESSION_REF = "tmux"
+
+        /**
+         * Names one tmux session for as long as it lives: tmux's id is unique while its server runs, and the second
+         * it was created tells two servers' sessions apart.
+         */
+        fun sessionRef(session: TmuxSession): String = "tmux:${session.id}:${session.createdAtS}"
+
         const val ENDED_DETAIL = "The tmux session ended."
         val logger = LoggerFactory.getLogger(TmuxSessionSource::class.java)
     }

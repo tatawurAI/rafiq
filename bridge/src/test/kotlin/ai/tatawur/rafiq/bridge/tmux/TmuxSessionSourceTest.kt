@@ -237,7 +237,7 @@ class TmuxSessionSourceTest {
             tmuxStandIn,
             "#!/bin/sh\n[ -e '$failing' ] && { echo boom >&2; exit 1; }\n[ \"$1\" = -u ] && shift\n" +
                 "case \"$1\" in\n" +
-                "  list-sessions) printf '\$1\\t0\\tweather-app\\n' ;;\n" +
+                "  list-sessions) printf '\$1\\t0\\t1767225600\\tweather-app\\n' ;;\n" +
                 "  list-panes) printf 'weather-app\\t%%1\\t999999\\t1\\t1\\t/tmp\\n' ;;\n" +
                 "esac\n",
         )
@@ -307,36 +307,133 @@ class TmuxSessionSourceTest {
         assertFalse(detected.isEmpty())
     }
 
-    @Test
-    fun a_killed_session_started_again_under_its_old_name_moves_to_the_top_of_the_list() {
-        val clock = TestClock()
-        EventLog("jdbc:sqlite::memory:", Dispatchers.IO, clock).use { log ->
-            val settings = TerminalSettings(true, setOf("weather-app", "docs-site"), tmux.socket)
-            val agents = AgentDetector(claudeCommand = "rafiq-no-such-claude")
-            val source = TmuxSessionSource(TerminalGate(settings, tmux.server), log, agents, clock)
+    private val clock = TestClock()
 
-            fun newestFirst() = runBlocking { log.summaries().map { it.session.id } }
+    private fun source(
+        log: EventLog,
+        vararg allowed: String,
+        server: TmuxServer = tmux.server,
+    ) = TmuxSessionSource(
+        TerminalGate(TerminalSettings(true, allowed.toSet(), tmux.socket), server),
+        log,
+        AgentDetector(claudeCommand = "rafiq-no-such-claude"),
+        clock,
+    )
+
+    private fun memoryLog() = EventLog("jdbc:sqlite::memory:", Dispatchers.IO, clock)
+
+    private fun EventLog.newestFirst() = runBlocking { summaries().map { it.session.id } }
+
+    private fun EventLog.stored(id: String) = runBlocking { checkNotNull(session(id)).session }
+
+    private fun EventLog.threadStates(id: String) = runBlocking { threads(id).map { it.status } }
+
+    /** Marks the session and its main thread as waiting on you, as a hook would. */
+    private fun EventLog.waiting(id: String) =
+        runBlocking {
+            append(id, EventPayload.StatusChanged(null, AgentState.WAITING_ON_YOU, null))
+            append(id, EventPayload.StatusChanged("main", AgentState.WAITING_ON_YOU, null))
+        }
+
+    private fun TmuxSessionSource.scan() = runBlocking { refresh() }
+
+    @Test
+    fun a_session_killed_and_started_again_between_two_polls_moves_to_the_top_and_starts_done() {
+        memoryLog().use { log ->
+            val source = source(log, "weather-app", "docs-site")
             tmux.newSession("weather-app")
             tmux.newSession("docs-site")
-            runBlocking { source.refresh() }
+            source.scan()
             // Both were first seen at the same time, so the list falls back to the id.
-            assertEquals(listOf("tmux-docs-site", "tmux-weather-app"), newestFirst())
+            assertEquals(listOf("tmux-docs-site", "tmux-weather-app"), log.newestFirst())
+            clock.advance(1.minutes)
+            log.waiting("tmux-weather-app")
+            log.waiting("tmux-docs-site")
+            clock.advance(1.minutes)
 
             tmux.tmux("kill-session", "-t", "=weather-app")
+            tmux.newSession("weather-app")
+            source.scan()
+
+            assertEquals(listOf("tmux-weather-app", "tmux-docs-site"), log.newestFirst())
+            val started = log.stored("tmux-weather-app")
+            assertEquals(clock.millis(), started.updatedAtMs)
+            assertEquals(AgentState.DONE, started.status)
+            assertEquals(listOf(AgentState.DONE), log.threadStates("tmux-weather-app"))
+            assertEquals(AgentState.WAITING_ON_YOU, log.stored("tmux-docs-site").status, "docs-site was not touched")
+
             clock.advance(1.minutes)
-            runBlocking { source.refresh() }
+            source.scan()
+            assertEquals(started.updatedAtMs, log.stored("tmux-weather-app").updatedAtMs, "a quiet poll moved it")
+        }
+    }
+
+    @Test
+    fun a_session_started_again_while_the_bridge_was_down_is_new_after_the_restart_and_one_left_alone_is_not() {
+        memoryLog().use { log ->
+            tmux.newSession("weather-app")
+            tmux.newSession("docs-site")
+            source(log, "weather-app", "docs-site").scan()
+            log.waiting("tmux-weather-app")
+            log.waiting("tmux-docs-site")
+
+            tmux.tmux("kill-session", "-t", "=weather-app")
             tmux.newSession("weather-app")
             clock.advance(1.minutes)
-            runBlocking { source.refresh() }
+            source(log, "weather-app", "docs-site").scan()
 
-            assertEquals(listOf("tmux-weather-app", "tmux-docs-site"), newestFirst())
-            val updated = runBlocking { log.session("tmux-weather-app")!!.session.updatedAtMs }
-            assertEquals(clock.millis(), updated)
+            assertEquals(AgentState.DONE, log.stored("tmux-weather-app").status)
+            assertEquals(listOf(AgentState.DONE), log.threadStates("tmux-weather-app"))
+            assertEquals(AgentState.WAITING_ON_YOU, log.stored("tmux-docs-site").status)
+            assertEquals(listOf(AgentState.WAITING_ON_YOU), log.threadStates("tmux-docs-site"))
+        }
+    }
 
-            // A poll that changes nothing moves nothing.
+    @Test
+    fun leaving_the_allow_list_and_coming_back_is_not_a_new_session() {
+        memoryLog().use { log ->
+            tmux.newSession("weather-app")
+            tmux.newSession("docs-site")
+            source(log, "weather-app", "docs-site").scan()
+            log.waiting("tmux-weather-app")
+
+            source(log, "docs-site").scan()
+            source(log, "weather-app", "docs-site").scan()
+
+            assertEquals(AgentState.WAITING_ON_YOU, log.stored("tmux-weather-app").status)
+            assertEquals(listOf(AgentState.WAITING_ON_YOU), log.threadStates("tmux-weather-app"))
+        }
+    }
+
+    @Test
+    fun a_moment_when_tmux_cannot_be_reached_does_not_make_every_session_new() {
+        val unreachable = dir.resolve("unreachable")
+        val standIn = dir.resolve("tmux")
+        // tmux itself, except that while the flag file exists it cannot use a socket that is there.
+        Files.writeString(
+            standIn,
+            "#!/bin/sh\n[ -e '$unreachable' ] && " +
+                "{ echo 'error connecting to $dir (Resource temporarily unavailable)' >&2; exit 1; }\n" +
+                "exec tmux \"\$@\"\n",
+        )
+        standIn.toFile().setExecutable(true)
+        memoryLog().use { log ->
+            val source = source(log, "weather-app", server = TmuxServer(tmux.socket, binary = standIn.toString()))
+            tmux.newSession("weather-app")
+            source.scan()
+            log.waiting("tmux-weather-app")
+            val before = log.stored("tmux-weather-app")
+
+            Files.createFile(unreachable)
             clock.advance(1.minutes)
-            runBlocking { source.refresh() }
-            assertEquals(updated, runBlocking { log.session("tmux-weather-app")!!.session.updatedAtMs })
+            runBlocking { source.poll() }
+            Files.delete(unreachable)
+            clock.advance(1.minutes)
+            source.scan()
+
+            val after = log.stored("tmux-weather-app")
+            assertEquals(before.updatedAtMs, after.updatedAtMs)
+            assertEquals(AgentState.WAITING_ON_YOU, after.status)
         }
     }
 }

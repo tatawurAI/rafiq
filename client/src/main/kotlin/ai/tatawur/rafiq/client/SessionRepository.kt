@@ -13,7 +13,9 @@ import ai.tatawur.rafiq.protocol.api.SignInRefusal
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
 import ai.tatawur.rafiq.protocol.api.UploadedImage
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 
 /**
@@ -29,6 +31,19 @@ interface SessionRepository {
 
     /** All sessions, newest update first. Refreshed from `GET /sessions/summaries` while collected. */
     fun sessions(): Flow<List<SessionListItem>>
+
+    /**
+     * When [sessions] last had the list from your server, in milliseconds since the Unix epoch. Null until the
+     * first answer since the app started or was paired again, so the screen can leave out a time it does not have.
+     */
+    val listUpdatedAtMs: StateFlow<Long?>
+        get() = NEVER_UPDATED
+
+    /**
+     * Asks your server for the list now, for pull to refresh, and returns once the answer is in or the call failed.
+     * Collectors of [sessions] get the new list. A repository with nothing to fetch answers at once.
+     */
+    suspend fun refresh(): CommandResult<Unit> = CommandResult.Ok(Unit)
 
     /**
      * One session's state. While collected, the repository keeps that session's socket open, resumes
@@ -248,6 +263,8 @@ sealed interface ConnectionState {
      */
     data object IdentityRefused : ConnectionState
 }
+
+private val NEVER_UPDATED: StateFlow<Long?> = MutableStateFlow<Long?>(null).asStateFlow()
 
 /** The outcome of a call to the bridge. Screens branch on the kind, never on message text. */
 sealed interface CommandResult<out T> {

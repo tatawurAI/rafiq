@@ -1,14 +1,22 @@
 package ai.tatawur.rafiq.sessions
 
+import ai.tatawur.rafiq.client.CommandResult
 import ai.tatawur.rafiq.client.ConnectionState
 import ai.tatawur.rafiq.client.SessionListItem
 import ai.tatawur.rafiq.client.SessionRepository
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -24,6 +32,8 @@ import kotlinx.coroutines.launch
  *   half-folded layout shows it below the hinge with full-size buttons.
  * @property answering approval ids whose answer is on its way. Their buttons are disabled until the
  *   repository drops the approval, or until an answer fails in a way that can be tried again.
+ * @property refreshing a pull to refresh is waiting for your server's answer.
+ * @property updated how long ago the list came from your server, or null before it first has.
  */
 data class SessionListUiState(
     val isLoaded: Boolean = false,
@@ -34,24 +44,51 @@ data class SessionListUiState(
     val answering: Set<String> = emptySet(),
     val feedback: Feedback? = null,
     val oldestWaiting: SessionListItem? = null,
+    val refreshing: Boolean = false,
+    val updated: ListUpdated? = null,
 )
 
-/** State holder for the session list. It reads only from [repository]. */
+/**
+ * State holder for the session list. It reads only from [repository].
+ *
+ * @param nowMs the wall clock in milliseconds since the Unix epoch, read once a second for
+ *   [SessionListUiState.updated].
+ */
+@OptIn(ExperimentalCoroutinesApi::class) // flatMapLatest restarts the clock when a new list arrives.
 class SessionListViewModel(
     private val repository: SessionRepository,
+    private val nowMs: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
     private val filter = MutableStateFlow(SessionFilter.ALL)
     private val answering = MutableStateFlow<Set<String>>(emptySet())
     private val feedback = MutableStateFlow<Feedback?>(null)
+    private val refreshing = MutableStateFlow(false)
+
+    // Ticks only while the list is on screen, as part of [state].
+    private val updated: Flow<ListUpdated?> =
+        repository.listUpdatedAtMs
+            .flatMapLatest { atMs ->
+                if (atMs == null) {
+                    flowOf<ListUpdated?>(null)
+                } else {
+                    flow<ListUpdated?> {
+                        while (true) {
+                            emit(ListUpdated.of(atMs, nowMs()))
+                            delay(TICK_MS)
+                        }
+                    }
+                }
+            }.distinctUntilChanged()
+
+    private val progress: Flow<Pair<Boolean, ListUpdated?>> = combine(refreshing, updated, ::Pair)
 
     val state: StateFlow<SessionListUiState> =
         combine(
             repository.sessions(),
-            filter,
-            answering,
-            feedback,
+            combine(filter, answering, feedback, ::Triple),
             repository.connection,
-        ) { all, filter, answering, feedback, connection ->
+            progress,
+        ) { all, (filter, answering, feedback), connection, (refreshing, updated) ->
             val openIds = all.flatMapTo(mutableSetOf()) { item -> item.openApprovals.map { it.id } }
             SessionListUiState(
                 isLoaded = true,
@@ -62,6 +99,8 @@ class SessionListViewModel(
                 answering = answering intersect openIds,
                 feedback = feedback,
                 oldestWaiting = all.oldestWaiting(),
+                refreshing = refreshing,
+                updated = updated,
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), SessionListUiState())
 
@@ -87,6 +126,23 @@ class SessionListViewModel(
         }
     }
 
+    /**
+     * Pull to refresh: asks your server for the list now and holds [SessionListUiState.refreshing] until it
+     * answers. A pull while one is on its way does nothing. Being offline already shows in the connection
+     * banner, so only other failures show as feedback.
+     */
+    fun refresh() {
+        if (!refreshing.compareAndSet(expect = false, update = true)) return
+        viewModelScope.launch {
+            try {
+                val result = repository.refresh()
+                if (result != CommandResult.Offline) result.feedback()?.let { feedback.value = it }
+            } finally {
+                refreshing.value = false
+            }
+        }
+    }
+
     fun dismissFeedback() {
         feedback.value = null
     }
@@ -94,5 +150,6 @@ class SessionListViewModel(
     private companion object {
         // Keeps the upstream flow alive across a configuration change such as unfolding.
         const val STOP_TIMEOUT_MS = 5_000L
+        const val TICK_MS = 1_000L
     }
 }

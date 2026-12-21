@@ -1,6 +1,7 @@
 package ai.tatawur.rafiq.bridge.tmux
 
 import ai.tatawur.rafiq.bridge.FakeAdapter
+import ai.tatawur.rafiq.bridge.server.TestClock
 import ai.tatawur.rafiq.bridge.store.EventLog
 import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.EventPayload
@@ -16,6 +17,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
 
 /** The tmux session source against a real tmux on a throwaway socket. */
 @Timeout(120)
@@ -303,5 +305,38 @@ class TmuxSessionSourceTest {
             runBlocking { AgentDetector(claudeCommand = empty.toString()).detect(sessions, table) }
         assertEquals("terminal", detected.getValue("weather-app").agent)
         assertFalse(detected.isEmpty())
+    }
+
+    @Test
+    fun a_killed_session_started_again_under_its_old_name_moves_to_the_top_of_the_list() {
+        val clock = TestClock()
+        EventLog("jdbc:sqlite::memory:", Dispatchers.IO, clock).use { log ->
+            val settings = TerminalSettings(true, setOf("weather-app", "docs-site"), tmux.socket)
+            val agents = AgentDetector(claudeCommand = "rafiq-no-such-claude")
+            val source = TmuxSessionSource(TerminalGate(settings, tmux.server), log, agents, clock)
+
+            fun newestFirst() = runBlocking { log.summaries().map { it.session.id } }
+            tmux.newSession("weather-app")
+            tmux.newSession("docs-site")
+            runBlocking { source.refresh() }
+            // Both were first seen at the same time, so the list falls back to the id.
+            assertEquals(listOf("tmux-docs-site", "tmux-weather-app"), newestFirst())
+
+            tmux.tmux("kill-session", "-t", "=weather-app")
+            clock.advance(1.minutes)
+            runBlocking { source.refresh() }
+            tmux.newSession("weather-app")
+            clock.advance(1.minutes)
+            runBlocking { source.refresh() }
+
+            assertEquals(listOf("tmux-weather-app", "tmux-docs-site"), newestFirst())
+            val updated = runBlocking { log.session("tmux-weather-app")!!.session.updatedAtMs }
+            assertEquals(clock.millis(), updated)
+
+            // A poll that changes nothing moves nothing.
+            clock.advance(1.minutes)
+            runBlocking { source.refresh() }
+            assertEquals(updated, runBlocking { log.session("tmux-weather-app")!!.session.updatedAtMs })
+        }
     }
 }

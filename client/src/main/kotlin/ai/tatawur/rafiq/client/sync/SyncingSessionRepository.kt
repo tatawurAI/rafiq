@@ -11,6 +11,7 @@ import ai.tatawur.rafiq.client.SessionRepository
 import ai.tatawur.rafiq.client.SessionScreenState
 import ai.tatawur.rafiq.client.SignInStart
 import ai.tatawur.rafiq.client.toListItems
+import ai.tatawur.rafiq.client.withoutValue
 import ai.tatawur.rafiq.protocol.Event
 import ai.tatawur.rafiq.protocol.Session
 import ai.tatawur.rafiq.protocol.api.AuthCallbackResponse
@@ -19,6 +20,7 @@ import ai.tatawur.rafiq.protocol.api.HookSetupPreview
 import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
 import ai.tatawur.rafiq.protocol.api.ProjectFolderListing
 import ai.tatawur.rafiq.protocol.api.ProjectsOverview
+import ai.tatawur.rafiq.protocol.api.SessionSummary
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
 import ai.tatawur.rafiq.protocol.api.UploadedImage
 import ai.tatawur.rafiq.protocol.protocolJson
@@ -57,7 +59,7 @@ import kotlin.time.Duration.Companion.seconds
  * - [openSession] is [session] for the session's view: it shows a loading state, loads the history in one
  *   request, shows it in one state, and then opens the socket.
  * - [sessions] shows the cached list, then polls `GET /sessions/summaries` while the app is in the
- *   foreground.
+ *   foreground. [refresh] asks once more at once, and [latestSummaries] holds the newest answer.
  *
  * @param scope lives as long as the app. It only keeps [connection] up to date.
  * @param nowMs the wall clock in milliseconds since the Unix epoch, for [ConnectionState.Offline.retryAtMs].
@@ -86,22 +88,51 @@ class SyncingSessionRepository(
     // While a socket is open or retrying it speaks for the link, and the list poll stays quiet.
     private val openSockets = AtomicInteger(0)
 
+    // The newest summaries answer, kept with the pairing that fetched it, so a new pairing never sees the old list.
+    private val fetched = MutableStateFlow<FetchedSummaries?>(null)
+
     // The first value is worked out here, not by the coroutine that keeps it current: the first screen
     // reads it before that coroutine runs, and a paired app must never look unpaired, even for a frame.
     override val connection: StateFlow<ConnectionState> =
         combine(credentials, link, ::connectionFor)
             .stateIn(scope, SharingStarted.Eagerly, connectionFor(credentials.value, link.value))
 
+    /**
+     * The newest `GET /sessions/summaries` answer from the current pairing, with each session's `last_seq`, or null
+     * before the first one. Kept current while [sessions] is collected and by [refresh].
+     */
+    val latestSummaries: StateFlow<List<SessionSummary>?> =
+        combine(fetched, credentials) { answer, paired -> answer?.takeIf { it.paired == paired }?.summaries }
+            .stateIn(scope, SharingStarted.Eagerly, null)
+
+    override val listUpdatedAtMs: StateFlow<Long?> =
+        combine(fetched, credentials) { answer, paired -> answer?.takeIf { it.paired == paired }?.atMs }
+            .stateIn(scope, SharingStarted.Eagerly, null)
+
     override fun sessions(): Flow<List<SessionListItem>> =
         channelFlow {
             send(store.summaries().toListItems())
+            // Every answer reaches the list, the poll's below and any refresh's.
+            launch {
+                fetched.collect { answer ->
+                    if (answer != null && answer.paired == credentials.value) send(answer.summaries.toListItems())
+                }
+            }
             whileAllowed { _ ->
                 while (true) {
-                    pollOnce()?.let { send(it) }
+                    pollOnce()
                     delay(pollInterval)
                 }
             }
         }
+
+    override suspend fun refresh(): CommandResult<Unit> {
+        if (credentials.value == null) return CommandResult.Unauthorized
+        return when (val result = pollOnce()) {
+            is CommandResult.Ok -> CommandResult.Ok(Unit)
+            else -> result.withoutValue()
+        }
+    }
 
     override fun session(sessionId: String): Flow<SessionScreenState> =
         channelFlow {
@@ -296,7 +327,9 @@ class SyncingSessionRepository(
             .collectLatest { paired -> if (paired != null) block(paired) }
     }
 
-    private suspend fun pollOnce(): List<SessionListItem>? {
+    /** Fetches the summaries once, caches them and passes them on through [fetched]. */
+    private suspend fun pollOnce(): CommandResult<List<SessionSummary>> {
+        val paired = credentials.value
         val result = api.summaries()
         if (openSockets.get() == 0) {
             when (result) {
@@ -314,9 +347,11 @@ class SyncingSessionRepository(
                 }
             }
         }
-        if (result !is CommandResult.Ok) return null
-        store.replaceSummaries(result.value)
-        return result.value.toListItems()
+        if (result is CommandResult.Ok && paired != null && paired == credentials.value) {
+            store.replaceSummaries(result.value)
+            fetched.value = FetchedSummaries(paired, result.value, nowMs())
+        }
+        return result
     }
 
     /** Runs [block] as one of [openSockets], so the list poll leaves the link state to it. */
@@ -523,6 +558,12 @@ class SyncingSessionRepository(
                 link.value = ConnectionState.IdentityRefused
             }
         }
+
+    private class FetchedSummaries(
+        val paired: BridgeCredentials,
+        val summaries: List<SessionSummary>,
+        val atMs: Long,
+    )
 
     private enum class StreamEnd { DROPPED, GAP, REFUSED, REJECTED, IDENTITY }
 

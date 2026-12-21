@@ -28,6 +28,9 @@ import kotlin.time.Duration.Companion.seconds
  * whenever tmux cannot be asked, nothing is visible. A tmux session that is gone is also settled in the log:
  * if it was shown as working or waiting on you, it becomes done, so no later reader of the log sees a stale
  * "Waiting on you".
+ *
+ * A name that comes back after a poll that did not list it is a new tmux session that reuses an old name. It
+ * keeps its id and history, and is marked as updated now, so it moves to the top of the list as a new one would.
  */
 class TmuxSessionSource(
     private val gate: TerminalGate,
@@ -57,6 +60,9 @@ class TmuxSessionSource(
 
     /** The `terminalAllowed` this process last announced per session, so a change is announced once. */
     private val announced = mutableMapOf<String, Boolean>()
+
+    /** The names the last good poll listed, or null before the first one, when no name can have come back. */
+    private var listed: Set<String>? = null
 
     /** Whether clients may see the session: not a tmux session, or one this source lists right now. */
     fun isVisible(sessionId: String): Boolean = !isTmuxSessionId(sessionId) || sessionId in visible
@@ -128,18 +134,21 @@ class TmuxSessionSource(
                 val found = detected[session.name] ?: DetectedAgent(AgentDetector.TERMINAL, null)
                 val terminalAllowed = settings.access(session.name, found.agent != AgentDetector.TERMINAL).terminal
                 if (terminalAllowed) opens += session.name
-                show(session.name, found, terminalAllowed)
+                show(session.name, found, terminalAllowed, returned = listed?.let { session.name !in it } == true)
             }
             settleGone(existing.map { it.name }.toSet())
             visible = names.map { TMUX_SESSION_PREFIX + it }.toSet()
+            listed = names
             gate.updateOpenable(opens)
             onScan?.invoke(panes, processes)
         }
 
+    /** @param returned the last poll did not list [name], so this is a new tmux session if one is stored. */
     private suspend fun show(
         name: String,
         found: DetectedAgent,
         terminalAllowed: Boolean,
+        returned: Boolean,
     ) {
         val id = TMUX_SESSION_PREFIX + name
         val stored = log.session(id)
@@ -165,11 +174,16 @@ class TmuxSessionSource(
             val project =
                 found.projectPath?.takeIf { found.agent == AgentDetector.CLAUDE_CODE } ?: stored.session.projectPath
             val changed = stored.session.agent != found.agent || stored.session.projectPath != project
-            if (changed || announced[name] != terminalAllowed) {
+            // Any event moves the stored update time to now, and with it the session to the top of the list.
+            if (changed || returned || announced[name] != terminalAllowed) {
                 if (stored.session.agent != found.agent) log.updateAgent(id, found.agent)
                 if (stored.session.projectPath != project) log.updateProject(id, project)
+                val updatedAtMs = if (returned) clock.millis() else stored.session.updatedAtMs
                 val updated =
-                    withExtras(stored.session.copy(agent = found.agent, projectPath = project), terminalAllowed)
+                    withExtras(
+                        stored.session.copy(agent = found.agent, projectPath = project, updatedAtMs = updatedAtMs),
+                        terminalAllowed,
+                    )
                 log.append(id, EventPayload.SessionUpdated(updated))
             }
         }

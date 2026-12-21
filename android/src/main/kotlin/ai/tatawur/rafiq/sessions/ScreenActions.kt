@@ -174,6 +174,7 @@ data class SessionListActions(
     val onApprove: (approvalId: String, optionId: String) -> Unit = { _, _ -> },
     val onDismissFeedback: () -> Unit = {},
     val onPairAgain: () -> Unit = {},
+    val onRefresh: () -> Unit = {},
 )
 
 /** What the project folder part of "New session" can ask for. Previews pass the no-op defaults. */

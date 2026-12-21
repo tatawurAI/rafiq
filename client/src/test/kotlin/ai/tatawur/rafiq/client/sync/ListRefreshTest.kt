@@ -6,7 +6,9 @@ import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.Session
 import ai.tatawur.rafiq.protocol.api.SessionSummary
 import ai.tatawur.rafiq.protocol.protocolJson
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
@@ -38,7 +40,6 @@ class ListRefreshTest {
             assertEquals(1, bridge.requests)
 
             bridge.answer = listOf(summary("docs-site"), summary("weather-app"))
-            testScheduler.advanceTimeBy(7.seconds)
             val result = repository.refresh()
             runCurrent()
 
@@ -52,6 +53,29 @@ class ListRefreshTest {
                     ?.summaries
                     ?.map { it.lastSeq },
             )
+        }
+
+    @Test
+    fun an_older_answer_never_lands_after_a_newer_one() =
+        runTest {
+            val repository = repository(this)
+            val slowPoll = bridge.holdNext()
+            val shown = mutableListOf<List<String>>()
+            backgroundScope.launch { repository.sessions().collect { shown += it.titles() } }
+            runCurrent()
+            // The poll asked while only weather-app existed, and its answer is still on the way.
+            bridge.answer = listOf(summary("docs-site"), summary("weather-app"))
+            val refreshing = async { repository.refresh() }
+            runCurrent()
+
+            testScheduler.advanceTimeBy(2.seconds)
+            slowPoll.complete(Unit)
+            refreshing.await()
+            runCurrent()
+
+            assertEquals(listOf("docs-site", "weather-app"), shown.last())
+            assertEquals(listOf("ses_docs-site", "ses_weather-app"), repository.latestSummaries.value?.ids())
+            assertEquals(testScheduler.currentTime, repository.listUpdatedAtMs.value)
         }
 
     @Test
@@ -76,7 +100,28 @@ class ListRefreshTest {
         }
 
     @Test
-    fun a_new_pairing_does_not_show_the_old_servers_list_or_time() =
+    fun an_answer_from_the_old_server_that_arrives_after_pairing_with_a_new_one_is_dropped() =
+        runTest {
+            val credentials = pairedWith()
+            val store = InMemoryEventStore()
+            val repository = repository(this, credentials, store)
+            val answer = bridge.holdNext()
+            val refreshing = async { repository.refresh() }
+            runCurrent()
+
+            credentials.value = BridgeCredentials("https://other.example.ts.net", "other-token")
+            runCurrent()
+            answer.complete(Unit)
+            refreshing.await()
+            runCurrent()
+
+            assertEquals(emptyList(), store.summaries(), "the old server's list was cached for the new one")
+            assertNull(repository.latestSummaries.value)
+            assertNull(repository.listUpdatedAtMs.value)
+        }
+
+    @Test
+    fun pairing_away_and_back_does_not_bring_back_the_list_from_before() =
         runTest {
             val credentials = pairedWith()
             val repository = repository(this, credentials)
@@ -85,18 +130,21 @@ class ListRefreshTest {
 
             credentials.value = BridgeCredentials("https://other.example.ts.net", "other-token")
             runCurrent()
+            credentials.value = pairedWith().value
+            runCurrent()
 
-            assertNull(repository.listUpdatedAtMs.value)
             assertNull(repository.latestSummaries.value)
+            assertNull(repository.listUpdatedAtMs.value)
         }
 
     private fun repository(
         scope: TestScope,
         credentials: MutableStateFlow<BridgeCredentials?> = pairedWith(),
+        store: EventStore = InMemoryEventStore(),
     ) = SyncingSessionRepository(
         http = bridge,
         source = { _, _ -> flow { throw IOException("No sockets in this test.") } },
-        store = InMemoryEventStore(),
+        store = store,
         conditions = FakeConditions(),
         credentials = credentials,
         scope = scope.backgroundScope,
@@ -107,6 +155,8 @@ class ListRefreshTest {
 
     private fun List<SessionListItem>.titles() = map { it.session.title }
 
+    private fun PolledSummaries.ids() = summaries.map { it.session.id }
+
     private fun summary(name: String) =
         SessionSummary(
             // Newer names sort first: "docs-site" is updated after "weather-app".
@@ -115,18 +165,26 @@ class ListRefreshTest {
         )
 }
 
-/** `GET /sessions/summaries` answering [answer], or no connection while [down]. */
+/**
+ * `GET /sessions/summaries` answering [answer] as it was when the request arrived, or no connection while [down].
+ * A request taken by [holdNext] answers only once its gate completes.
+ */
 private class FakeSummaries(
     vararg initial: SessionSummary,
 ) : HttpTransport {
     var answer = initial.toList()
     var down = false
     var requests = 0
+    private val gates = ArrayDeque<CompletableDeferred<Unit>>()
+
+    fun holdNext(): CompletableDeferred<Unit> = CompletableDeferred<Unit>().also(gates::addLast)
 
     override suspend fun execute(request: HttpRequest): HttpResponse {
         check(request.url.endsWith("/sessions/summaries")) { "Unexpected request $request" }
         requests++
+        val body = protocolJson.encodeToString(ListSerializer(SessionSummary.serializer()), answer)
+        gates.removeFirstOrNull()?.await()
         if (down) throw IOException("Network is unreachable")
-        return HttpResponse(200, protocolJson.encodeToString(ListSerializer(SessionSummary.serializer()), answer))
+        return HttpResponse(200, body)
     }
 }

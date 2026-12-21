@@ -37,7 +37,9 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -88,8 +90,12 @@ class SyncingSessionRepository(
     // While a socket is open or retrying it speaks for the link, and the list poll stays quiet.
     private val openSockets = AtomicInteger(0)
 
-    // The newest summaries answer, kept with the pairing that fetched it, so a new pairing never sees the old list.
+    // The newest summaries answer, kept with the pairing that fetched it. It is cleared when the pairing changes, so
+    // pairing away and back never brings back a list from before, and it is read only while that pairing is current.
     private val fetched = MutableStateFlow<FetchedSummaries?>(null)
+
+    // One summaries request at a time, so an older answer can never land after a newer one.
+    private val fetchLock = Mutex()
 
     // The first value is worked out here, not by the coroutine that keeps it current: the first screen
     // reads it before that coroutine runs, and a paired app must never look unpaired, even for a frame.
@@ -103,12 +109,17 @@ class SyncingSessionRepository(
      * collected and by [refresh].
      */
     val latestSummaries: StateFlow<PolledSummaries?> =
-        combine(fetched, credentials) { answer, paired -> answer?.takeIf { it.paired == paired }?.polled }
+        combine(fetched, credentials) { answer, paired -> answer?.takeIf { it.paired === paired }?.polled }
             .stateIn(scope, SharingStarted.Eagerly, null)
 
     override val listUpdatedAtMs: StateFlow<Long?> =
-        combine(fetched, credentials) { answer, paired -> answer?.takeIf { it.paired == paired }?.polled?.fetchedAtMs }
+        latestSummaries
+            .map { it?.fetchedAtMs }
             .stateIn(scope, SharingStarted.Eagerly, null)
+
+    init {
+        scope.launch { credentials.drop(1).collect { fetched.value = null } }
+    }
 
     override fun sessions(): Flow<List<SessionListItem>> =
         channelFlow {
@@ -117,7 +128,7 @@ class SyncingSessionRepository(
             launch {
                 fetched.collect { answer ->
                     if (answer != null &&
-                        answer.paired == credentials.value
+                        answer.paired === credentials.value
                     ) {
                         send(answer.polled.summaries.toListItems())
                     }
@@ -332,8 +343,13 @@ class SyncingSessionRepository(
             .collectLatest { paired -> if (paired != null) block(paired) }
     }
 
-    /** Fetches the summaries once, caches them and passes them on through [fetched]. */
-    private suspend fun pollOnce(): CommandResult<List<SessionSummary>> {
+    /**
+     * Fetches the summaries once, caches them and passes them on through [fetched]. The poll and [refresh] take turns,
+     * and an answer that arrives after the pairing changed is dropped.
+     */
+    private suspend fun pollOnce(): CommandResult<List<SessionSummary>> = fetchLock.withLock { fetchOnce() }
+
+    private suspend fun fetchOnce(): CommandResult<List<SessionSummary>> {
         val paired = credentials.value
         val result = api.summaries()
         if (openSockets.get() == 0) {
@@ -352,7 +368,7 @@ class SyncingSessionRepository(
                 }
             }
         }
-        if (result is CommandResult.Ok && paired != null && paired == credentials.value) {
+        if (result is CommandResult.Ok && paired != null && paired === credentials.value) {
             store.replaceSummaries(result.value)
             fetched.value = FetchedSummaries(paired, PolledSummaries(result.value, nowMs()))
         }

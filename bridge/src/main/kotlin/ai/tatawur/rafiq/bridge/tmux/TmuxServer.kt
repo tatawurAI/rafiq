@@ -19,6 +19,8 @@ data class TmuxSession(
     val attached: Int = 0,
     /** When tmux started it, in seconds since the Unix epoch, or 0 when tmux did not say. */
     val createdAtS: Long = 0,
+    /** The pid of the tmux server that holds it, or 0 when tmux did not say. A new server starts its ids again. */
+    val serverPid: Long = 0,
 )
 
 /** One pane of a tmux session. */
@@ -74,20 +76,24 @@ class TmuxServer(
      */
     suspend fun sessions(): List<TmuxSession> =
         // The name comes last, so nothing it holds can shift the fields before it.
-        listing("list-sessions", "-F", "#{session_id}\t#{session_attached}\t#{session_created}\t#{session_name}")
-            .mapNotNull { line ->
-                val parts = line.split('\t', limit = SESSION_FIELDS)
-                if (parts.size == SESSION_FIELDS && parts[0].startsWith("$")) {
-                    TmuxSession(
-                        id = parts[0],
-                        name = parts[SESSION_NAME],
-                        attached = parts[ATTACHED].toIntOrNull() ?: 0,
-                        createdAtS = parts[CREATED].toLongOrNull() ?: 0,
-                    )
-                } else {
-                    null
-                }
+        listing(
+            "list-sessions",
+            "-F",
+            "#{session_id}\t#{session_attached}\t#{session_created}\t#{pid}\t#{session_name}",
+        ).mapNotNull { line ->
+            val parts = line.split('\t', limit = SESSION_FIELDS)
+            if (parts.size == SESSION_FIELDS && parts[0].startsWith("$")) {
+                TmuxSession(
+                    id = parts[0],
+                    name = parts[SESSION_NAME],
+                    attached = parts[ATTACHED].toIntOrNull() ?: 0,
+                    createdAtS = parts[CREATED].toLongOrNull() ?: 0,
+                    serverPid = parts[SERVER_PID].toLongOrNull() ?: 0,
+                )
+            } else {
+                null
             }
+        }
 
     /** The session whose name is exactly [name]. A name that merely starts with it does not count. */
     suspend fun session(name: String): TmuxSession? = sessions().firstOrNull { it.name == name }
@@ -183,10 +189,11 @@ class TmuxServer(
 
         private const val EXEC_TIMEOUT_SECONDS = 5L
         private const val PANE_FIELDS = 6
-        private const val SESSION_FIELDS = 4
+        private const val SESSION_FIELDS = 5
         private const val ATTACHED = 1
         private const val CREATED = 2
-        private const val SESSION_NAME = 3
+        private const val SERVER_PID = 3
+        private const val SESSION_NAME = 4
         private const val PID = 2
         private const val WINDOW_ACTIVE = 3
         private const val PANE_ACTIVE = 4

@@ -29,7 +29,8 @@ import kotlin.time.Duration.Companion.seconds
  * if it was shown as working or waiting on you, it becomes done, so no later reader of the log sees a stale
  * "Waiting on you".
  *
- * The log keeps the tmux session each id was last seen as: tmux's own session id and the second it was created.
+ * The log keeps the tmux session each id was last seen as: tmux's own session id, its server's pid and the
+ * second it was created.
  * When a name turns up as a different tmux session, it was killed and started again, while the bridge watched or
  * while it was down. The id stays `tmux-<name>` (ADR 0013), but the session is marked as updated now, so it moves
  * to the top of the list as a new one would, and it starts out done, like a session listed for the first time.
@@ -259,10 +260,10 @@ class TmuxSessionSource(
         const val GONE_REF = "tmux:gone"
 
         /**
-         * Names one tmux session for as long as it lives: tmux's id is unique while its server runs, and the second
-         * it was created tells two servers' sessions apart.
+         * Names one tmux session for as long as it lives: tmux's id is unique while its server runs, a new server
+         * has a new pid, and the second it was created tells apart two servers that happen to share a pid.
          */
-        fun sessionRef(session: TmuxSession): String = "tmux:${session.id}:${session.createdAtS}"
+        fun sessionRef(session: TmuxSession): String = "tmux:${session.serverPid}:${session.id}:${session.createdAtS}"
 
         const val ENDED_DETAIL = "The tmux session ended."
         val logger = LoggerFactory.getLogger(TmuxSessionSource::class.java)

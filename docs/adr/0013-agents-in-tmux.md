@@ -4,6 +4,8 @@
 
 Proposed, 2026-11-22. Amends the "Chat, not terminal" principle and the terminal emulator non-goal in [docs/architecture.md](../architecture.md), and corrects one consequence line of [ADR 0012](0012-https-through-tailscale-serve.md) (see "Security guards"). It does not supersede either ADR. [ADR 0015](0015-sign-in-relay-and-live-previews.md) amends the statement that pane text is used only to check the input box. [ADR 0016](0016-a-wildcard-for-tmux-sessions.md) amends guard 3 with an opt-in `*`. [ADR 0018](0018-busy-between-turns.md) amends guard 8 and the status rules: `busy` with no turn open by the hooks counts as ready when the screen shows no turn running, and the screen tells background work from a running turn.
 
+Sessions, a note added later: a tmux session started again under the same name keeps its id `tmux-<name>` and moves to the top of the session list. Its old chat folds away when a new conversation starts in it, as ADR 0021 (pull request #148) describes.
+
 ## Context
 
 Today the app shows only sessions the bridge starts itself, over ACP (see [ADR 0004](0004-the-app-knows-only-generic-sessions-threads-and-events.md)). Many people run Claude Code and Codex natively in tmux on their server, at a desk, and want to carry on the same session from their phone and switch back at any moment. Nothing about the desk workflow may change.

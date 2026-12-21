@@ -492,11 +492,12 @@ class TmuxSessionSourceTest {
     fun a_session_from_before_the_upgrade_that_has_ended_is_new_when_its_name_comes_back() {
         memoryLog().use { log ->
             val id = "tmux-weather-app"
+            // It ended in an error, which the bridge does not settle when a session goes, so only a recreate resets it.
             runBlocking {
                 log.createSession(
-                    Session(id, "terminal", "/", "weather-app", AgentState.WAITING_ON_YOU, 0, 0, terminal = true),
+                    Session(id, "terminal", "/", "weather-app", AgentState.ERROR, 0, 0, terminal = true),
                     "tmux",
-                    AgentThread("main", id, null, ThreadKind.MAIN, "weather-app", AgentState.WAITING_ON_YOU),
+                    AgentThread("main", id, null, ThreadKind.MAIN, "weather-app", AgentState.ERROR),
                 )
             }
             tmux.newSession("docs-site")
@@ -508,7 +509,7 @@ class TmuxSessionSourceTest {
             source.scan()
 
             assertEquals(AgentState.DONE, log.stored(id).status)
-            assertEquals(clock.millis(), log.stored(id).updatedAtMs)
+            assertEquals(listOf(AgentState.DONE), log.threadStates(id))
         }
     }
 }

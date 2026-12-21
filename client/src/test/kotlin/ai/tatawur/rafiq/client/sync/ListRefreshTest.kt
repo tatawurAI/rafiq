@@ -63,6 +63,8 @@ class ListRefreshTest {
             val shown = mutableListOf<List<String>>()
             backgroundScope.launch { repository.sessions().collect { shown += it.titles() } }
             runCurrent()
+            val sentAtMs = testScheduler.currentTime
+            testScheduler.advanceTimeBy(1.seconds)
             val refreshing = async { repository.refresh() }
             runCurrent()
             assertEquals(1, bridge.requests, "the pull sent a second request behind the poll")
@@ -74,7 +76,8 @@ class ListRefreshTest {
             runCurrent()
             assertEquals(1, bridge.requests)
             assertEquals(listOf("weather-app"), shown.last())
-            assertEquals(testScheduler.currentTime, repository.listUpdatedAtMs.value)
+            // The answer may be from before the pull, so the list says when its request left, not when it came back.
+            assertEquals(sentAtMs, repository.listUpdatedAtMs.value)
         }
 
     @Test

@@ -33,8 +33,9 @@ interface SessionRepository {
     fun sessions(): Flow<List<SessionListItem>>
 
     /**
-     * When [sessions] last had the list from your server, in milliseconds since the Unix epoch. Null until the
-     * first answer since the app started or was paired again, so the screen can leave out a time it does not have.
+     * When the list [sessions] last had from your server was asked for, in milliseconds since the Unix epoch. Null
+     * until the first answer since the app started or was paired again, so the screen can leave out a time it does
+     * not have.
      */
     val listUpdatedAtMs: StateFlow<Long?>
         get() = NEVER_UPDATED

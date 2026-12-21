@@ -373,6 +373,8 @@ class SyncingSessionRepository(
 
     private suspend fun fetchOnce(): CommandResult<List<SessionSummary>> {
         val paired = credentials.value
+        // A pull can join this request after it left, so the list is only known to be as new as the asking.
+        val askedAtMs = nowMs()
         val result = api.summaries()
         // An answer from a server that is no longer paired says nothing about the link or the list.
         if (paired == null || paired.baseUrl != credentials.value?.baseUrl) return result
@@ -394,7 +396,7 @@ class SyncingSessionRepository(
         }
         if (result is CommandResult.Ok) {
             store.replaceSummaries(result.value)
-            fetched.value = FetchedSummaries(paired.baseUrl, PolledSummaries(result.value, nowMs()))
+            fetched.value = FetchedSummaries(paired.baseUrl, PolledSummaries(result.value, askedAtMs))
         }
         return result
     }
@@ -673,7 +675,8 @@ internal fun eventsUrl(
  * One `GET /sessions/summaries` answer, as [SyncingSessionRepository.latestSummaries] holds it.
  *
  * @property summaries every session your server lists, with its `last_seq` and `updated_at_ms`.
- * @property fetchedAtMs when the answer arrived, in milliseconds since the Unix epoch.
+ * @property fetchedAtMs when the request for this answer was sent, in milliseconds since the Unix epoch. The list
+ *   is at least this new.
  */
 data class PolledSummaries(
     val summaries: List<SessionSummary>,

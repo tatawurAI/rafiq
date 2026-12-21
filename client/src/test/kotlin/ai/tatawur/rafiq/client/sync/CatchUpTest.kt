@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.transformWhile
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import java.io.IOException
@@ -195,6 +196,7 @@ class CatchUpTest {
             conditions = FakeConditions(),
             credentials = pairedWith(),
             scope = backgroundScope,
+            work = StandardTestDispatcher(testScheduler),
             nowMs = { testScheduler.currentTime },
             random = Random(seed = 1),
         )

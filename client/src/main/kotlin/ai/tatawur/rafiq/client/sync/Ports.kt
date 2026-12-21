@@ -29,6 +29,12 @@ interface EventStore {
     /** Every cached event of [sessionId], in `seq` order. */
     suspend fun events(sessionId: String): List<Event>
 
+    /** The cached events of [sessionId] after [afterSeq], in `seq` order. */
+    suspend fun eventsAfter(
+        sessionId: String,
+        afterSeq: Long,
+    ): List<Event> = events(sessionId).filter { it.seq > afterSeq }
+
     /** Caches [event]. Storing the same `(session, seq)` again replaces it, so a replay is harmless. */
     suspend fun append(event: Event)
 

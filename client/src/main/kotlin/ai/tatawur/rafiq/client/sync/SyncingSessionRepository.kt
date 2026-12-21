@@ -26,8 +26,10 @@ import ai.tatawur.rafiq.protocol.api.UploadedImage
 import ai.tatawur.rafiq.protocol.protocolJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.ProducerScope
 import kotlinx.coroutines.completeWith
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -39,7 +41,9 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -65,7 +69,9 @@ import kotlin.time.Duration.Companion.seconds
  * - [sessions] shows the cached list, then polls `GET /sessions/summaries` while the app is in the
  *   foreground. [refresh] asks once more at once, and [latestSummaries] holds the newest answer.
  *
- * @param scope lives as long as the app. It only keeps [connection] up to date.
+ * @param scope lives as long as the app. It keeps [connection] up to date and loads, in the background, the history
+ *   of the sessions you are likely to open next.
+ * @param work runs the folding and decoding, which takes a while for a long history, off the screen's thread.
  * @param nowMs the wall clock in milliseconds since the Unix epoch, for [ConnectionState.Offline.retryAtMs].
  * @param onApplied called with each event once it is cached and applied, for debug logging.
  * @param onRejected called with the HTTP status when the bridge refuses a socket handshake for a reason
@@ -79,6 +85,7 @@ class SyncingSessionRepository(
     private val conditions: AppConditions,
     private val credentials: StateFlow<BridgeCredentials?>,
     private val scope: CoroutineScope,
+    private val work: CoroutineDispatcher,
     private val nowMs: () -> Long,
     random: Random = Random.Default,
     private val pollInterval: Duration = 5.seconds,
@@ -88,6 +95,10 @@ class SyncingSessionRepository(
     private val api = BridgeApi(http) { credentials.value }
     private val backoff = Backoff(random)
     private val link = MutableStateFlow<ConnectionState>(ConnectionState.Connecting)
+    private val folds = SessionFolds(store)
+    private val opening = OpenSessions()
+    private val prefetcher =
+        BacklogPrefetcher(folds, opening, load = { start -> loadBacklog(start, quiet = true) { folds.put(it) } })
 
     // While a socket is open or retrying it speaks for the link, and the list poll stays quiet.
     private val openSockets = AtomicInteger(0)
@@ -128,6 +139,11 @@ class SyncingSessionRepository(
                 fetched.update { answer -> answer?.takeIf { it.baseUrl == paired?.baseUrl } }
             }
         }
+        // Folds hold what this pairing's bridge sent. A new pairing starts from nothing.
+        scope.launch { credentials.collect { folds.clear() } }
+        scope.launch(work) {
+            whileAllowed { _ -> latestSummaries.filterNotNull().collect { prefetcher.prefetch(it.summaries) } }
+        }
     }
 
     override fun sessions(): Flow<List<SessionListItem>> =
@@ -159,74 +175,96 @@ class SyncingSessionRepository(
         }
     }
 
+    override fun readySession(sessionId: String): SessionScreenState? = folds.peek(sessionId)?.takeIf(::isCurrent)
+
     override fun session(sessionId: String): Flow<SessionScreenState> =
         channelFlow {
-            var state = SessionReducer.fold(sessionId, store.events(sessionId))
+            var state = folds.current(sessionId)
             send(state)
             whileAllowed { paired ->
                 counted {
                     stream(paired, { state }, SocketWatch.None) { next ->
                         state = next
+                        folds.put(next)
                         send(next)
                     }
                 }
             }
-        }
+        }.flowOn(work)
 
     /**
-     * [session] behind a [CatchUpHold], for the session's view (ADR 0020). It loads the history after the cached
-     * `seq` with `GET /sessions/{id}/events`, caches and folds it, shows it once, and only then opens the socket
-     * for what comes next. Without the history in hand, because the bridge predates the route or could not be
-     * reached, the socket replays it instead and the view still sees one state: when the socket has been quiet
-     * for [QUIET_SOCKET], or when the link goes down and the cache is all there is.
+     * [session] behind a [CatchUpHold], for the session's view (ADR 0020, ADR 0022). It starts from the session's
+     * kept fold, so the cached history is not folded again. When that fold already reaches the session's newest
+     * `seq` from a recent list poll, it is shown at once and the socket opens after it. Otherwise it loads the
+     * history after the cached `seq` with `GET /sessions/{id}/events`, caches and folds it, shows it once, and only
+     * then opens the socket for what comes next. Without the history in hand, because the bridge predates the
+     * route or could not be reached, the socket replays it instead and the view still sees one state: when the
+     * socket has been quiet for [QUIET_SOCKET], or when the link goes down and the cache is all there is.
      */
     override fun openSession(sessionId: String): Flow<SessionLoad> =
         channelFlow {
-            var state = SessionReducer.fold(sessionId, store.events(sessionId))
-            val hold = CatchUpHold(state)
-            // The socket loop and the quiet timer both report to the hold.
-            val lock = Mutex()
-
-            suspend fun show(next: SessionLoad?) {
-                if (next != null) send(next)
+            opening.enter(sessionId)
+            try {
+                showSession(sessionId)
+            } finally {
+                opening.leave(sessionId)
             }
-            show(hold.first())
-            if (credentials.value == null) show(hold.release())
-            var quiet: Job? = null
-            val watch =
-                object : SocketWatch {
-                    override fun heard() {
-                        quiet?.cancel()
-                        if (!hold.holding) return
-                        quiet =
-                            launch {
-                                delay(QUIET_SOCKET)
-                                lock.withLock { show(hold.release()) }
-                            }
-                    }
+        }.flowOn(work)
 
-                    override fun closed() {
-                        quiet?.cancel()
-                    }
+    @Suppress("LongMethod") // One session view's load and socket, kept in one place so their order reads plainly.
+    private suspend fun ProducerScope<SessionLoad>.showSession(sessionId: String) {
+        var state = folds.current(sessionId)
+        val hold = CatchUpHold(state)
+        // The socket loop and the quiet timer both report to the hold.
+        val lock = Mutex()
 
-                    override suspend fun down() {
-                        lock.withLock { show(hold.release()) }
-                    }
+        suspend fun show(next: SessionLoad?) {
+            if (next != null) send(next)
+        }
+        if (credentials.value == null || isCurrent(state)) show(hold.release()) else show(hold.first())
+        var quiet: Job? = null
+        val watch =
+            object : SocketWatch {
+                override fun heard() {
+                    quiet?.cancel()
+                    if (!hold.holding) return
+                    quiet =
+                        launch {
+                            delay(QUIET_SOCKET)
+                            lock.withLock { show(hold.release()) }
+                        }
                 }
-            whileAllowed { paired ->
-                counted {
-                    val commit: suspend (SessionScreenState) -> Unit = { next ->
-                        state = next
-                        lock.withLock { show(hold.applied(next)) }
-                    }
-                    if (hold.holding) {
-                        link.value = ConnectionState.Connecting
-                        if (loadBacklog(state, commit)) lock.withLock { show(hold.release()) }
-                    }
-                    stream(paired, { state }, watch, commit)
+
+                override fun closed() {
+                    quiet?.cancel()
                 }
+
+                override suspend fun down() {
+                    lock.withLock { show(hold.release()) }
+                }
+            }
+        whileAllowed { paired ->
+            counted {
+                val commit: suspend (SessionScreenState) -> Unit = { next ->
+                    state = next
+                    folds.put(next)
+                    lock.withLock { show(hold.applied(next)) }
+                }
+                if (hold.holding) {
+                    link.value = ConnectionState.Connecting
+                    val complete =
+                        folds.loading(sessionId) {
+                            // A background load may have brought part of the history while this view waited.
+                            val loaded = folds.current(sessionId)
+                            if (loaded.lastSeq > state.lastSeq) commit(loaded)
+                            loadBacklog(state, commit = commit)
+                        }
+                    if (complete) lock.withLock { show(hold.release()) }
+                }
+                stream(paired, { state }, watch, commit)
             }
         }
+    }
 
     /**
      * Loads the history after [start] in as few requests as the bridge allows. Each answer is folded, cached in one
@@ -237,13 +275,15 @@ class SyncingSessionRepository(
      */
     private suspend fun loadBacklog(
         start: SessionScreenState,
+        quiet: Boolean = false,
         commit: suspend (SessionScreenState) -> Unit,
     ): Boolean {
         var state = start
         var complete = false
         var more = true
         while (more) {
-            val page = (api.backlog(start.sessionId, state.lastSeq).noting() as? CommandResult.Ok)?.value ?: break
+            val answer = api.backlog(start.sessionId, state.lastSeq).let { if (quiet) it else it.noting() }
+            val page = (answer as? CommandResult.Ok)?.value ?: break
             val folded = foldAnswer(state, page.events)
             store.appendAll(folded.applied)
             folded.applied.forEach(onApplied)
@@ -400,6 +440,17 @@ class SyncingSessionRepository(
         }
         return result
     }
+
+    /**
+     * True when [state] reaches its session's `last_seq` in a summaries answer of the last [FRESH_POLLS] poll
+     * intervals, from the poll or a refresh. Anything older says nothing about what is current (ADR 0022).
+     */
+    private fun isCurrent(state: SessionScreenState): Boolean =
+        latestSummaries.value
+            ?.takeIf { nowMs() - it.fetchedAtMs <= (pollInterval * FRESH_POLLS).inWholeMilliseconds }
+            ?.summaries
+            ?.firstOrNull { it.session.id == state.sessionId }
+            ?.let { state.lastSeq >= it.lastSeq } == true
 
     /** Runs [block] as one of [openSockets], so the list poll leaves the link state to it. */
     private suspend fun counted(block: suspend () -> Unit) {
@@ -661,6 +712,10 @@ class SyncingSessionRepository(
         // half of silence on an open socket most likely means the replay is over. Best effort: a slow link can
         // pause longer, and the rest then arrives live.
         val QUIET_SOCKET = 1_500.milliseconds
+
+        // A list poll this many poll intervals old still says what is current. Opening a session from the list
+        // follows a poll by at most one interval; anything older loads before it shows (ADR 0022).
+        const val FRESH_POLLS = 3
     }
 }
 

@@ -10,8 +10,15 @@ import ai.tatawur.rafiq.protocol.protocolJson
 class RoomEventStore(
     private val dao: CacheDao,
 ) : EventStore {
-    override suspend fun events(sessionId: String): List<Event> =
-        dao.events(sessionId).mapNotNull { row ->
+    override suspend fun events(sessionId: String): List<Event> = dao.events(sessionId).decoded()
+
+    override suspend fun eventsAfter(
+        sessionId: String,
+        afterSeq: Long,
+    ): List<Event> = dao.eventsAfter(sessionId, afterSeq).decoded()
+
+    private fun List<EventRow>.decoded(): List<Event> =
+        mapNotNull { row ->
             decodeOrNull(row.payloadJson) {
                 Event(
                     row.sessionId,

@@ -125,6 +125,7 @@ class AppContainer(
             conditions = conditions,
             credentials = storedPairing.credentials,
             scope = scope,
+            work = Dispatchers.Default,
             nowMs = System::currentTimeMillis,
             onApplied = if (application.isDebuggable()) { event -> logApplied(event) } else { _ -> },
             onRejected = if (application.isDebuggable()) { status -> logRejected(status) } else { _ -> },

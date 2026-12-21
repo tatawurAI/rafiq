@@ -10,8 +10,10 @@ import kotlinx.coroutines.flow.StateFlow
 
 internal class FakeConditions(
     network: Boolean = true,
+    foreground: Boolean = true,
 ) : AppConditions {
-    override val foreground: StateFlow<Boolean> = MutableStateFlow(true)
+    val visible = MutableStateFlow(foreground)
+    override val foreground: StateFlow<Boolean> = visible
     val network = MutableStateFlow(network)
     override val networkAvailable: StateFlow<Boolean> = this.network
 }

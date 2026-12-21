@@ -1,0 +1,1 @@
+A session you opened recently, or one of the five most recently updated, now opens at once: its chat loads in the background while the session list is on screen. A session that is behind still shows the loading state, now with a spinner, and then the whole chat once.

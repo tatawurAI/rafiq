@@ -196,7 +196,28 @@ class SessionViewModel(
     private var lastReady: SessionScreenState? = null
 
     val state: StateFlow<SessionUiState> =
-        combine(repository.openSession(sessionId), local, repository.connection) { load, local, connection ->
+        combine(repository.openSession(sessionId), local, repository.connection, ::present).stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            firstState(),
+        )
+
+    /**
+     * A chat already current in memory, drawn in the view's first frame with no loading state in between, or the
+     * loading state.
+     */
+    private fun firstState(): SessionUiState {
+        val ready = repository.readySession(sessionId) ?: return SessionUiState(screen = SessionScreenState(sessionId))
+        return present(SessionLoad.Ready(ready), local.value, repository.connection.value)
+    }
+
+    /** What the view shows for the session's latest [load], your [local] choices and the link. */
+    private fun present(
+        load: SessionLoad,
+        local: Local,
+        connection: ConnectionState,
+    ): SessionUiState =
+        run {
             val ready = (load as? SessionLoad.Ready)?.state?.also { lastReady = it } ?: lastReady
             val screen = ready ?: SessionScreenState(sessionId, session = (load as? SessionLoad.Loading)?.session)
             val selected =
@@ -236,11 +257,7 @@ class SessionViewModel(
                 closePrompt = local.closePrompt,
                 previews = local.previews,
             )
-        }.stateIn(
-            viewModelScope,
-            SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            SessionUiState(screen = SessionScreenState(sessionId)),
-        )
+        }
 
     init {
         viewModelScope.launch { markQueuedOnReconnect() }

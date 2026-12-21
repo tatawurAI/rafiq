@@ -98,15 +98,16 @@ class SyncingSessionRepository(
             .stateIn(scope, SharingStarted.Eagerly, connectionFor(credentials.value, link.value))
 
     /**
-     * The newest `GET /sessions/summaries` answer from the current pairing, with each session's `last_seq`, or null
-     * before the first one. Kept current while [sessions] is collected and by [refresh].
+     * The newest `GET /sessions/summaries` answer this process fetched from the current pairing, never the cache from
+     * an earlier run, or null before the first one and after the pairing changes. Kept current while [sessions] is
+     * collected and by [refresh].
      */
-    val latestSummaries: StateFlow<List<SessionSummary>?> =
-        combine(fetched, credentials) { answer, paired -> answer?.takeIf { it.paired == paired }?.summaries }
+    val latestSummaries: StateFlow<PolledSummaries?> =
+        combine(fetched, credentials) { answer, paired -> answer?.takeIf { it.paired == paired }?.polled }
             .stateIn(scope, SharingStarted.Eagerly, null)
 
     override val listUpdatedAtMs: StateFlow<Long?> =
-        combine(fetched, credentials) { answer, paired -> answer?.takeIf { it.paired == paired }?.atMs }
+        combine(fetched, credentials) { answer, paired -> answer?.takeIf { it.paired == paired }?.polled?.fetchedAtMs }
             .stateIn(scope, SharingStarted.Eagerly, null)
 
     override fun sessions(): Flow<List<SessionListItem>> =
@@ -115,7 +116,11 @@ class SyncingSessionRepository(
             // Every answer reaches the list, the poll's below and any refresh's.
             launch {
                 fetched.collect { answer ->
-                    if (answer != null && answer.paired == credentials.value) send(answer.summaries.toListItems())
+                    if (answer != null &&
+                        answer.paired == credentials.value
+                    ) {
+                        send(answer.polled.summaries.toListItems())
+                    }
                 }
             }
             whileAllowed { _ ->
@@ -349,7 +354,7 @@ class SyncingSessionRepository(
         }
         if (result is CommandResult.Ok && paired != null && paired == credentials.value) {
             store.replaceSummaries(result.value)
-            fetched.value = FetchedSummaries(paired, result.value, nowMs())
+            fetched.value = FetchedSummaries(paired, PolledSummaries(result.value, nowMs()))
         }
         return result
     }
@@ -561,8 +566,7 @@ class SyncingSessionRepository(
 
     private class FetchedSummaries(
         val paired: BridgeCredentials,
-        val summaries: List<SessionSummary>,
-        val atMs: Long,
+        val polled: PolledSummaries,
     )
 
     private enum class StreamEnd { DROPPED, GAP, REFUSED, REJECTED, IDENTITY }
@@ -619,3 +623,14 @@ internal fun eventsUrl(
     sessionId: String,
     afterSeq: Long,
 ): String = baseUrl.replaceFirst("https://", "wss://") + "/events?session=${segment(sessionId)}&after=$afterSeq"
+
+/**
+ * One `GET /sessions/summaries` answer, as [SyncingSessionRepository.latestSummaries] holds it.
+ *
+ * @property summaries every session your server lists, with its `last_seq` and `updated_at_ms`.
+ * @property fetchedAtMs when the answer arrived, in milliseconds since the Unix epoch.
+ */
+data class PolledSummaries(
+    val summaries: List<SessionSummary>,
+    val fetchedAtMs: Long,
+)

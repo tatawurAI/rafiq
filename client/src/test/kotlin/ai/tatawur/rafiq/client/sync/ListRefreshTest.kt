@@ -46,7 +46,12 @@ class ListRefreshTest {
             assertEquals(2, bridge.requests, "the poll waits an hour, so only refresh asked")
             assertEquals(listOf("docs-site", "weather-app"), shown.last())
             assertEquals(testScheduler.currentTime, repository.listUpdatedAtMs.value)
-            assertEquals(listOf(2L, 2L), repository.latestSummaries.value?.map { it.lastSeq })
+            assertEquals(
+                listOf(2L, 2L),
+                repository.latestSummaries.value
+                    ?.summaries
+                    ?.map { it.lastSeq },
+            )
         }
 
     @Test

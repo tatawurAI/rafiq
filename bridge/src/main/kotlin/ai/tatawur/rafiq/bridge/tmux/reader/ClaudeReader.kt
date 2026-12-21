@@ -200,6 +200,14 @@ class ClaudeReader(
         }
     }
 
+    /**
+     * The tmux session [tmuxSessionName] was started again and the tmux source reset its status. A hook from the
+     * new session may have come first, so the reader writes its state again instead of trusting what it wrote.
+     */
+    fun onRecreated(tmuxSessionName: String) {
+        sessions[tmuxSessionName]?.onRecreated()
+    }
+
     /** Ends every session's Chat. Pending approvals go back to the desk. */
     suspend fun close() {
         sessions.values.forEach { it.close() }

@@ -69,6 +69,7 @@ internal fun claudeReaderFor(
             signIns = signIns,
         )
     terminal.source.onScan = reader::onScan
+    terminal.source.onRecreated = reader::onRecreated
     terminal.source.permissionModeOf = reader::permissionMode
     return reader
 }

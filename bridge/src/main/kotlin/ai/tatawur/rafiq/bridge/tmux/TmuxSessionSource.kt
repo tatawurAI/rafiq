@@ -58,6 +58,14 @@ class TmuxSessionSource(
     var onScan: (suspend (panes: List<PaneInfo>, processes: Map<Int, Pair<Int, String>>) -> Unit)? = null
 
     /**
+     * Called after [onScan] with each tmux session this scan found started again, once its reset is in the log, so
+     * the Claude reader writes again what a hook in the new session told it before the reset. Set once, before
+     * [start].
+     */
+    @Volatile
+    var onRecreated: (suspend (tmuxSessionName: String) -> Unit)? = null
+
+    /**
      * The agent's permission mode per session, from the Claude reader. Like `terminalAllowed`, it is not stored
      * in the log, so every session this source shows or announces carries it. Set once, before [start].
      */
@@ -136,27 +144,31 @@ class TmuxSessionSource(
             val processes = if (panes.isEmpty()) emptyMap() else AgentDetector.processTable()
             val detected = if (panes.isEmpty()) emptyMap() else agents.detect(panes, processes)
             val opens = mutableSetOf<String>()
+            val recreated = mutableListOf<String>()
             for (session in allowed) {
                 val found = detected[session.name] ?: DetectedAgent(AgentDetector.TERMINAL, null)
                 val terminalAllowed = settings.access(session.name, found.agent != AgentDetector.TERMINAL).terminal
                 if (terminalAllowed) opens += session.name
-                show(session, found, terminalAllowed)
+                if (show(session, found, terminalAllowed)) recreated += session.name
             }
             settleGone(existing.map { it.name }.toSet())
             visible = names.map { TMUX_SESSION_PREFIX + it }.toSet()
             gate.updateOpenable(opens)
             onScan?.invoke(panes, processes)
+            recreated.forEach { onRecreated?.invoke(it) }
         }
 
+    /** Lists or updates one tmux session. True when it was started again under a name the log already had. */
     private suspend fun show(
         tmuxSession: TmuxSession,
         found: DetectedAgent,
         terminalAllowed: Boolean,
-    ) {
+    ): Boolean {
         val name = tmuxSession.name
         val id = TMUX_SESSION_PREFIX + name
         val ref = sessionRef(tmuxSession)
         val stored = log.session(id)
+        val recreated = stored != null && showAgain(name, stored, ref, found, terminalAllowed)
         if (stored == null) {
             val now = clock.millis()
             val session =
@@ -173,20 +185,22 @@ class TmuxSessionSource(
                 )
             val main = AgentThread(MAIN_THREAD, id, null, ThreadKind.MAIN, name, AgentState.DONE)
             log.createSession(session, ref, main)
-        } else {
-            showAgain(name, stored, ref, found, terminalAllowed)
         }
         announced[name] = terminalAllowed
+        return recreated
     }
 
-    /** [show] for a session the log already has: a changed agent or folder, a recreate, or a new Terminal answer. */
+    /**
+     * [show] for a session the log already has: a changed agent or folder, a recreate, or a new Terminal answer.
+     * True for a recreate.
+     */
     private suspend fun showAgain(
         name: String,
         stored: StoredSession,
         ref: String,
         found: DetectedAgent,
         terminalAllowed: Boolean,
-    ) {
+    ): Boolean {
         val id = stored.session.id
         // A session first listed as a shell somewhere else gets Claude's folder once Claude runs in it, so the
         // hooks and the record are looked for in the right project.
@@ -209,6 +223,7 @@ class TmuxSessionSource(
         }
         // Written last, so a recreate cut short by a crash is found again on the next scan.
         if (stored.agentSessionRef != ref) log.updateAgentSessionRef(id, ref)
+        return recreated
     }
 
     /** A tmux session tmux no longer has cannot be working or waiting on anything. */

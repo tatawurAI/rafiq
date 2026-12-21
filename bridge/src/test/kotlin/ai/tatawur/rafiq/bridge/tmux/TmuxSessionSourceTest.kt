@@ -344,6 +344,9 @@ class TmuxSessionSourceTest {
     fun a_session_killed_and_started_again_between_two_polls_moves_to_the_top_and_starts_done() {
         memoryLog().use { log ->
             val source = source(log, "weather-app", "docs-site")
+            // The reader is told after the reset is in the log, so what it writes again lands on top of it.
+            val toldReader = mutableListOf<Pair<String, AgentState>>()
+            source.onRecreated = { name -> toldReader += name to log.stored("tmux-$name").status }
             tmux.newSession("weather-app")
             tmux.newSession("docs-site")
             source.scan()
@@ -368,6 +371,7 @@ class TmuxSessionSourceTest {
             clock.advance(1.minutes)
             source.scan()
             assertEquals(started.updatedAtMs, log.stored("tmux-weather-app").updatedAtMs, "a quiet poll moved it")
+            assertEquals(listOf("weather-app" to AgentState.DONE), toldReader)
         }
     }
 

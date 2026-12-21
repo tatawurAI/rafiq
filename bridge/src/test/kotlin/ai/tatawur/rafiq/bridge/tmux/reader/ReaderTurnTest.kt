@@ -287,4 +287,31 @@ class ReaderTurnTest {
                 log.all<EventPayload.StatusChanged>().last(),
             )
         }
+
+    @Test
+    fun a_turn_the_new_session_started_before_the_scan_reset_it_still_shows_as_working() =
+        runTest {
+            val io = FakePaneIo()
+            var running = mapOf(PID to AgentStatus(PID, AgentStatus.BUSY))
+            val reader = reader(log, projectsDir = dir, io = io, statuses = { running })
+            reader.onScan(io.paneList, mapOf(4242 to (100 to "claude")))
+            reader.onEvent(hook(event("UserPromptSubmit", "prompt" to "check the build")))
+            settle(1_000)
+
+            // The tmux session is killed and started again under its name, and Claude in it starts a turn
+            // before the tmux source's next scan.
+            val newPane = PaneInfo("weather-app", "%7", 200, "/work/weather-app", true)
+            io.paneList = listOf(newPane)
+            running = mapOf(4343L to AgentStatus(4343, AgentStatus.BUSY))
+            reader.onEvent(hook(event("UserPromptSubmit", "prompt" to "run the tests"), pane = "%7", pid = 4343))
+            settle(1_000)
+
+            // The scan sees the new tmux session and resets it, as TmuxSessionSource does, then tells the reader.
+            log.append(SESSION, EventPayload.StatusChanged("main", AgentState.DONE, null))
+            reader.onScan(io.paneList, mapOf(4343 to (200 to "claude")))
+            reader.onRecreated("weather-app")
+            settle(1_000)
+
+            assertEquals(AgentState.WORKING, log.all<EventPayload.StatusChanged>().last { it.threadId == "main" }.state)
+        }
 }

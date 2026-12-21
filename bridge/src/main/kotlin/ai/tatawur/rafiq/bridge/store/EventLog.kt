@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonPrimitive
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -418,6 +419,29 @@ class EventLog(
                         }
                     }
             }
+        }
+
+    /**
+     * True when the session's log holds a message or a tool call on [threadId], that is, the thread has chat. Matched
+     * on the stored JSON, whose `type` field comes first. Quotes inside a string value are escaped, so message text
+     * cannot fake the `thread_id` match.
+     */
+    suspend fun hasChat(
+        sessionId: String,
+        threadId: String,
+    ): Boolean =
+        onDispatcher {
+            connection
+                .prepareStatement(
+                    "SELECT 1 FROM events WHERE session_id = ? AND " +
+                        "(payload LIKE '{\"type\":\"message\",%' OR payload LIKE '{\"type\":\"tool_call\",%') " +
+                        "AND payload LIKE ? ESCAPE '\\' LIMIT 1",
+                ).use {
+                    val field = "\"thread_id\":" + JsonPrimitive(threadId)
+                    it.setString(1, sessionId)
+                    it.setString(2, "%" + field.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
+                    it.executeQuery().use { rows -> rows.next() }
+                }
         }
 
     /** The session's threads, oldest first. */

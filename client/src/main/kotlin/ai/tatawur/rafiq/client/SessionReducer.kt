@@ -3,6 +3,7 @@
 package ai.tatawur.rafiq.client
 
 import ai.tatawur.rafiq.client.web.WebUrl
+import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.AgentThread
 import ai.tatawur.rafiq.protocol.ApprovalOutcome
 import ai.tatawur.rafiq.protocol.ContentBlock
@@ -306,8 +307,14 @@ private fun SessionScreenState.upsertThread(thread: AgentThread): SessionScreenS
         )
     val index = threads.indexOfFirst { it.id == thread.id }
     val updated = if (index < 0) threads + tab else threads.replaceAt(index, tab)
+    // A subagent of an ended conversation that works again, such as a resumed one or a reused id, is current again.
+    val active = thread.status == AgentState.WORKING || thread.status == AgentState.WAITING_ON_YOU
     // sortedBy is stable, so the other threads keep the order they first appeared in.
-    val next = copy(threads = updated.sortedBy { if (it.kind == ThreadKind.MAIN) 0 else 1 })
+    val next =
+        copy(
+            threads = updated.sortedBy { if (it.kind == ThreadKind.MAIN) 0 else 1 },
+            earlierThreads = if (active) earlierThreads - thread.id else earlierThreads,
+        )
     return if (thread.kind == ThreadKind.MAIN) next.adoptOrphans(thread.id).mirrorMain(thread.id) else next
 }
 

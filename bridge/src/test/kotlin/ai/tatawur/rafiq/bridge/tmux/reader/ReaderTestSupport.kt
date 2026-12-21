@@ -55,6 +55,15 @@ class FakeReaderLog : ReaderLog {
             .filter { it.role == ai.tatawur.rafiq.protocol.MessageRole.AGENT && !it.isStreaming }
             .map { it.id to (it.content.single() as ai.tatawur.rafiq.protocol.ContentBlock.Markdown).markdown }
 
+    override suspend fun hasChat(
+        sessionId: String,
+        threadId: String,
+    ): Boolean =
+        events.any {
+            (it is EventPayload.Message && it.threadId == threadId) ||
+                (it is EventPayload.ToolCall && it.threadId == threadId)
+        }
+
     inline fun <reified T : EventPayload> all(): List<T> = events.filterIsInstance<T>()
 }
 

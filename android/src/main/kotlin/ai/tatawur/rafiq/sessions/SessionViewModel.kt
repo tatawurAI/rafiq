@@ -13,11 +13,13 @@ import ai.tatawur.rafiq.client.SessionScreenState
 import ai.tatawur.rafiq.client.ThreadTab
 import ai.tatawur.rafiq.client.TimelineItem
 import ai.tatawur.rafiq.client.chatTimeline
+import ai.tatawur.rafiq.client.earlierExpanded
 import ai.tatawur.rafiq.client.hiddenThreads
 import ai.tatawur.rafiq.client.promptEchoes
 import ai.tatawur.rafiq.client.serverNowMs
 import ai.tatawur.rafiq.client.terminal.Scrollback
 import ai.tatawur.rafiq.client.threadTabRow
+import ai.tatawur.rafiq.client.toggleEarlier
 import ai.tatawur.rafiq.client.web.LinkOpener
 import ai.tatawur.rafiq.client.web.PreviewAddress
 import ai.tatawur.rafiq.client.web.ROOT_PATH
@@ -229,12 +231,8 @@ class SessionViewModel(
                 earlierTabs = tabRow.earlier,
                 timeline =
                     selected
-                        ?.let {
-                            screen.chatTimeline(
-                                it.id,
-                                local.expandedEarlier[it.id] == screen.conversationStarts[it.id],
-                            )
-                        }.orEmpty(),
+                        ?.let { screen.chatTimeline(it.id, screen.earlierExpanded(it.id, local.expandedEarlier)) }
+                        .orEmpty(),
                 pinned = screen.openApprovals.lastOrNull(),
                 draft = local.draft,
                 draftVersion = local.draftVersion,
@@ -306,19 +304,8 @@ class SessionViewModel(
      * again. A conversation that starts later folds it once more.
      */
     fun toggleEarlierConversation(threadId: String) {
-        val start = state.value.screen.conversationStarts[threadId] ?: return
-        local.update {
-            val open = it.expandedEarlier[threadId] == start
-            it.copy(
-                expandedEarlier =
-                    if (open) {
-                        it.expandedEarlier - threadId
-                    } else {
-                        it.expandedEarlier +
-                            (threadId to start)
-                    },
-            )
-        }
+        val screen = state.value.screen
+        local.update { it.copy(expandedEarlier = screen.toggleEarlier(threadId, it.expandedEarlier)) }
     }
 
     fun updateDraft(text: String) {

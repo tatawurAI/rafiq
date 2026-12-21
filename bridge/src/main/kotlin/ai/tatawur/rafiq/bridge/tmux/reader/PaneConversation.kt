@@ -37,6 +37,19 @@ internal class PaneConversation(
     val subagents = PaneSubagents(sessionId, { threadId }, storedThread, out)
 
     var claudeSessionId: String? = null
+
+    /** Agent sessions this pane has moved on from, newest last. A late hook from one of them never rebinds it. */
+    val retiredSessionIds: Set<String> get() = retired
+
+    private val retired = LinkedHashSet<String>()
+
+    /** Remembers [sessionId] as one the pane has left, keeping only the most recent few. */
+    fun retire(sessionId: String) {
+        retired.remove(sessionId)
+        retired.add(sessionId)
+        while (retired.size > MAX_RETIRED) retired.remove(retired.first())
+    }
+
     var agentPid: Long? = null
 
     /** The agent pid the hooks last reported. The scan may see other `claude` processes in the pane. */
@@ -612,6 +625,9 @@ internal class PaneConversation(
     }
 
     companion object {
+        /** How many left agent sessions a pane remembers. A late hook comes from the one just left. */
+        private const val MAX_RETIRED = 8
+
         private const val FILL_PREFIX = "claude:fill:"
 
         // Bytes of the note digest kept in an id: 64 bits, plenty for the notes of one session.

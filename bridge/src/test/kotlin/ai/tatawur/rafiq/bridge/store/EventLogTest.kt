@@ -55,6 +55,27 @@ class EventLogTest {
             assertEquals((1L..102L).toList(), log.after("ses_1", 0, 1000).map { it.seq })
         }
 
+    // After a restart the reader asks this before it marks a new conversation, so a thread with no chat gets none.
+    @Test
+    fun has_chat_finds_messages_and_steps_by_thread_and_is_not_fooled_by_text_that_names_a_thread() =
+        runBlocking {
+            val log = open()
+            log.seed()
+            val quoted = "see {\"thread_id\":\"pane-1\"} and pane_1"
+            log.append(
+                "ses_1",
+                EventPayload.Message("m-1", "main", MessageRole.AGENT, listOf(ContentBlock.Markdown(quoted))),
+            )
+            log.append("ses_1", EventPayload.StatusChanged(threadId = "pane-2", state = AgentState.WORKING))
+
+            assertEquals(true, log.hasChat("ses_1", "main"))
+            assertEquals(false, log.hasChat("ses_1", "pane-1"))
+            assertEquals(false, log.hasChat("ses_1", "pane_1"))
+            assertEquals(false, log.hasChat("ses_1", "pane-2"))
+            log.append("ses_1", EventPayload.ToolCall("t-1", "pane-2", inputSummary = "Bash: ls"))
+            assertEquals(true, log.hasChat("ses_1", "pane-2"))
+        }
+
     @Test
     fun events_sessions_and_threads_survive_a_restart_and_seq_carries_on() =
         runBlocking {

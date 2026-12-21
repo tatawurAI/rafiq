@@ -195,16 +195,15 @@ class TmuxSessionSource(
         val changed = stored.session.agent != found.agent || stored.session.projectPath != project
         // A row from before the log kept the tmux session has nothing to compare with: it is taken as this one.
         val recreated = stored.agentSessionRef != ref && stored.agentSessionRef != LEGACY_SESSION_REF
-        // With Claude in the new session, its reader owns the main thread's status and may already have
-        // written it, so only what the old session left behind is settled.
-        val readerOwnsStatus = found.agent == AgentDetector.CLAUDE_CODE
-        if (recreated) log.settleThreads(id, keepMain = readerOwnsStatus)
+        // A new session starts done, Claude or not: a new conversation's start writes no status, so whatever is
+        // stored is the old session's, and the reader takes over from the next hook.
+        if (recreated) log.settleThreads(id)
         // Any event moves the stored update time to now, and with it the session to the top of the list.
         if (changed || recreated || announced[name] != terminalAllowed) {
             if (stored.session.agent != found.agent) log.updateAgent(id, found.agent)
             if (stored.session.projectPath != project) log.updateProject(id, project)
             val current = if (recreated) log.session(id)?.session ?: stored.session else stored.session
-            val fresh = if (recreated) current.startedAgain(readerOwnsStatus, clock.millis()) else current
+            val fresh = if (recreated) current.copy(status = AgentState.DONE, updatedAtMs = clock.millis()) else current
             val updated = withExtras(fresh.copy(agent = found.agent, projectPath = project), terminalAllowed)
             log.append(id, EventPayload.SessionUpdated(updated))
         }
@@ -265,24 +264,10 @@ private fun AgentState.isRunning() = this == AgentState.WORKING || this == Agent
 
 /**
  * A new tmux session under an old name starts with nothing running: every thread the old one left working,
- * waiting or failed is done, as the main thread of a session listed for the first time is. With [keepMain]
- * the main thread is left to the reader.
+ * waiting or failed is done, as the main thread of a session listed for the first time is.
  */
-private suspend fun EventLog.settleThreads(
-    sessionId: String,
-    keepMain: Boolean,
-) {
-    val leftover = threads(sessionId).filter { it.status != AgentState.DONE }
-    for (thread in leftover.filterNot { keepMain && it.kind == ThreadKind.MAIN }) {
+private suspend fun EventLog.settleThreads(sessionId: String) {
+    for (thread in threads(sessionId).filter { it.status != AgentState.DONE }) {
         append(sessionId, EventPayload.StatusChanged(thread.id, AgentState.DONE, null))
     }
 }
-
-/**
- * A session the tmux session under its name replaced: updated at [nowMs], so it moves to the top of the list, and
- * done unless [readerOwnsStatus], when Claude runs in it and its reader gives the status.
- */
-private fun Session.startedAgain(
-    readerOwnsStatus: Boolean,
-    nowMs: Long,
-): Session = if (readerOwnsStatus) copy(updatedAtMs = nowMs) else copy(status = AgentState.DONE, updatedAtMs = nowMs)

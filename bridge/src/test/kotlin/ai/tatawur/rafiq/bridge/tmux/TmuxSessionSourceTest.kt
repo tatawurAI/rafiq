@@ -441,21 +441,24 @@ class TmuxSessionSourceTest {
     }
 
     @Test
-    fun a_session_started_again_with_claude_working_in_it_keeps_the_readers_status_and_settles_old_subagents() {
+    fun a_session_started_again_with_claude_in_it_starts_done_whatever_the_old_one_left() {
         val bin = Files.createDirectory(dir.resolve("bin"))
         // The process list names a program by the name it was started under, so a link to sleep is a "claude".
         val claude = bin.resolve("claude")
         Files.createSymbolicLink(claude, Path.of("/bin/sleep"))
         memoryLog().use { log ->
-            val source = source(log, "weather-app")
-            tmux.newSession("weather-app", "$claude 1000")
+            val names = listOf("weather-app", "docs-site")
+            val source = source(log, *names.toTypedArray())
+            names.forEach { tmux.newSession(it, "$claude 1000") }
             val panePid = tmux.tmux("display-message", "-p", "-t", "=weather-app:", "#{pane_pid}").trim().toInt()
             assumeTrue(
                 AgentDetector.claudeProcessesUnder(panePid, runBlocking { AgentDetector.processTable() }).isNotEmpty(),
                 "this system does not report the linked program under the name claude",
             )
             source.scan()
+            // The old sessions' readers left one mid-turn with a subagent at work, and the other failed.
             runBlocking {
+                log.append("tmux-weather-app", EventPayload.StatusChanged("main", AgentState.WORKING, null))
                 log.append(
                     "tmux-weather-app",
                     EventPayload.ThreadUpdated(
@@ -469,22 +472,25 @@ class TmuxSessionSourceTest {
                         ),
                     ),
                 )
+                log.append("tmux-docs-site", EventPayload.StatusChanged("main", AgentState.ERROR, null))
             }
 
-            tmux.tmux("kill-session", "-t", "=weather-app")
-            tmux.newSession("weather-app", "$claude 1000")
-            // The reader saw the new conversation start before the next scan, and wrote that the turn runs.
-            runBlocking {
-                log.append("tmux-weather-app", EventPayload.StatusChanged("main", AgentState.WORKING, null))
+            names.forEach {
+                tmux.tmux("kill-session", "-t", "=$it")
+                tmux.newSession(it, "$claude 1000")
             }
             clock.advance(1.minutes)
             source.scan()
 
-            assertEquals(AgentState.WORKING, log.stored("tmux-weather-app").status)
+            // A new conversation's start writes no status, so the session starts as one listed for the first time
+            // does, and the reader takes over from the next hook.
+            for (id in listOf("tmux-weather-app", "tmux-docs-site")) {
+                assertEquals(AgentState.DONE, log.stored(id).status, id)
+                assertEquals(clock.millis(), log.stored(id).updatedAtMs, id)
+            }
             val threads = runBlocking { log.threads("tmux-weather-app") }.associate { it.id to it.status }
-            assertEquals(mapOf("main" to AgentState.WORKING, "sub-1" to AgentState.DONE), threads)
-            assertEquals(listOf("tmux-weather-app"), log.newestFirst())
-            assertEquals(clock.millis(), log.stored("tmux-weather-app").updatedAtMs)
+            assertEquals(mapOf("main" to AgentState.DONE, "sub-1" to AgentState.DONE), threads)
+            assertEquals(listOf(AgentState.DONE), log.threadStates("tmux-docs-site"))
         }
     }
 

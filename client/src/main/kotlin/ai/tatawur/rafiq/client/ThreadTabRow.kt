@@ -24,6 +24,8 @@ const val RECENT_THREAD_MS: Long = 10 * 60_000L
  * @param activityMs each thread's last activity, from [SessionScreenState.threadActivityMs]. A thread with none
  *   counts as not recent.
  * @param nowMs now on your server's clock, [SessionScreenState.serverNowMs], since activity times are on it too.
+ * @param hidden threads that get no tab at all, not even behind "earlier", unless one is the tab you have open:
+ *   the subagents of a conversation that ended, from [SessionScreenState.hiddenThreads].
  */
 fun threadTabRow(
     threads: List<ThreadTab>,
@@ -31,16 +33,18 @@ fun threadTabRow(
     selectedId: String?,
     nowMs: Long,
     showEarlier: Boolean = false,
+    hidden: Set<String> = emptySet(),
 ): ThreadTabRow {
-    if (showEarlier) return ThreadTabRow(threads, earlier = 0)
+    val candidates = threads.filter { it.id !in hidden || it.id == selectedId }
+    if (showEarlier) return ThreadTabRow(candidates, earlier = 0)
     val shown =
-        threads.filter { thread ->
+        candidates.filter { thread ->
             thread.kind == ThreadKind.MAIN ||
                 thread.isActive() ||
                 thread.id == selectedId ||
                 activityMs[thread.id]?.let { nowMs - it <= RECENT_THREAD_MS } == true
         }
-    return ThreadTabRow(shown, earlier = threads.size - shown.size)
+    return ThreadTabRow(shown, earlier = candidates.size - shown.size)
 }
 
 /** Now on your server's clock, as the newest activity it stamped: your phone's clock may be off by any amount. */

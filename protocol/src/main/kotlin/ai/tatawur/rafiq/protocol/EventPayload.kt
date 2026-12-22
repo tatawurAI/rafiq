@@ -288,6 +288,23 @@ sealed interface EventPayload {
         @SerialName("thread_id") val threadId: String,
         @SerialName("reason") val reason: String,
     ) : Known
+
+    /**
+     * A new conversation began on a thread that already had one, for example after `/clear`, a fresh start of the
+     * agent in the same terminal pane, or a resume of another conversation. Everything the thread showed before
+     * this event belongs to the conversation that ended. The app folds it into one "earlier conversation" row and
+     * hides that conversation's subagent threads. Nothing is deleted: the earlier items stay in the log and in the
+     * app, one tap away.
+     *
+     * @property threadId the thread whose conversation changed: the main thread or the pane's own thread.
+     * @property reason how the new conversation began, for the row's wording only.
+     */
+    @Serializable
+    @SerialName("conversation_started")
+    data class ConversationStarted(
+        @SerialName("thread_id") val threadId: String,
+        @SerialName("reason") val reason: ConversationStartReason = ConversationStartReason.UNKNOWN,
+    ) : Known
 }
 
 internal object EventPayloadSerializer :

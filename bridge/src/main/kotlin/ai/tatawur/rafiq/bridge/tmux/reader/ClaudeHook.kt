@@ -31,6 +31,18 @@ internal object ClaudeHook {
 
     /** `SessionEnd.reason` for `/clear`, which is followed at once by a new session in the same process. */
     const val END_REASON_CLEAR = "clear"
+
+    /** `SessionStart.source` when Claude Code starts with a new conversation. */
+    const val SOURCE_STARTUP = "startup"
+
+    /** `SessionStart.source` after `/clear`. */
+    const val SOURCE_CLEAR = "clear"
+
+    /** `SessionStart.source` when Claude Code resumes or forks an earlier conversation. */
+    const val SOURCE_RESUME = "resume"
+
+    /** `SessionStart.source` after a compaction, which carries on the same conversation. */
+    const val SOURCE_COMPACT = "compact"
 }
 
 internal fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content

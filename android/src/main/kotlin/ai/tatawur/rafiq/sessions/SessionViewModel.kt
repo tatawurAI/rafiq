@@ -12,10 +12,14 @@ import ai.tatawur.rafiq.client.SessionRepository
 import ai.tatawur.rafiq.client.SessionScreenState
 import ai.tatawur.rafiq.client.ThreadTab
 import ai.tatawur.rafiq.client.TimelineItem
+import ai.tatawur.rafiq.client.chatTimeline
+import ai.tatawur.rafiq.client.earlierExpanded
+import ai.tatawur.rafiq.client.hiddenThreads
 import ai.tatawur.rafiq.client.promptEchoes
 import ai.tatawur.rafiq.client.serverNowMs
 import ai.tatawur.rafiq.client.terminal.Scrollback
 import ai.tatawur.rafiq.client.threadTabRow
+import ai.tatawur.rafiq.client.toggleEarlier
 import ai.tatawur.rafiq.client.web.LinkOpener
 import ai.tatawur.rafiq.client.web.PreviewAddress
 import ai.tatawur.rafiq.client.web.ROOT_PATH
@@ -52,7 +56,8 @@ import kotlin.time.Duration.Companion.seconds
  * @property selectedThread the open tab: the one you picked while it exists, otherwise the main thread.
  * @property tabs the thread tabs the row shows, by [threadTabRow]: active, open or recent threads.
  * @property earlierTabs how many threads wait behind the "earlier" tab, or zero for no such tab.
- * @property timeline the selected thread's items, oldest first.
+ * @property timeline the selected thread's items, oldest first, with its earlier conversations folded into one row
+ *   by [chatTimeline].
  * @property pinned the newest open approval, pinned above the composer.
  * @property sending true while a prompt is on its way. The draft stays until the bridge takes it.
  * @property scrollToKey a timeline item the list should bring into view once, after "Jump to it".
@@ -167,6 +172,8 @@ class SessionViewModel(
     private data class Local(
         val selectedThreadId: String? = null,
         val showEarlierTabs: Boolean = false,
+        // Threads whose earlier conversation you opened, with the conversation start they had then.
+        val expandedEarlier: Map<String, Long> = emptyMap(),
         val draft: String = "",
         val draftVersion: Int = 0,
         val sending: Boolean = false,
@@ -213,6 +220,7 @@ class SessionViewModel(
                     selected?.id,
                     screen.serverNowMs,
                     local.showEarlierTabs,
+                    screen.hiddenThreads(local.expandedEarlier),
                 )
             SessionUiState(
                 screen = screen,
@@ -221,7 +229,10 @@ class SessionViewModel(
                 selectedThread = selected,
                 tabs = tabRow.shown,
                 earlierTabs = tabRow.earlier,
-                timeline = selected?.let { screen.timelines[it.id] }.orEmpty(),
+                timeline =
+                    selected
+                        ?.let { screen.chatTimeline(it.id, screen.earlierExpanded(it.id, local.expandedEarlier)) }
+                        .orEmpty(),
                 pinned = screen.openApprovals.lastOrNull(),
                 draft = local.draft,
                 draftVersion = local.draftVersion,
@@ -286,6 +297,15 @@ class SessionViewModel(
     /** You tapped the "earlier" tab: every thread shows until you leave the session. */
     fun showEarlierTabs() {
         local.update { it.copy(showEarlierTabs = true) }
+    }
+
+    /**
+     * You tapped a thread's "earlier conversation" row: it opens, with that conversation's subagent tabs, or folds
+     * again. A conversation that starts later folds it once more.
+     */
+    fun toggleEarlierConversation(threadId: String) {
+        val screen = state.value.screen
+        local.update { it.copy(expandedEarlier = screen.toggleEarlier(threadId, it.expandedEarlier)) }
     }
 
     fun updateDraft(text: String) {

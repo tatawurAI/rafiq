@@ -95,6 +95,13 @@
   </plurals>
   <string name="subagents_working_open">Open the subagent</string>
   <string name="thread_empty">Nothing in this thread yet.</string>
+  <!-- The row at the top of a thread that holds its earlier conversations, before a /clear or a new start. -->
+  <plurals name="earlier_conversation">
+    <item quantity="one">Earlier conversation (%1$d message)</item>
+    <item quantity="other">Earlier conversation (%1$d messages)</item>
+  </plurals>
+  <string name="earlier_conversation_show">Show the earlier conversation</string>
+  <string name="earlier_conversation_hide">Hide the earlier conversation</string>
   <string name="cancel_turn">Stop this thread</string>
   <string name="jump_to_latest">Jump to latest</string>
   <string name="new_messages">New messages</string>

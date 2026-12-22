@@ -125,6 +125,21 @@ class EventSerializationTest {
         )
     }
 
+    // The app folds a thread's earlier conversation on this kind, so its wire shape is pinned.
+    @Test
+    fun a_new_conversation_has_the_documented_wire_shape_and_an_unknown_reason_still_decodes() {
+        val started = EventPayload.ConversationStarted(threadId = "main", reason = ConversationStartReason.CLEAR)
+        val json =
+            """{"session_id":"s-1","seq":7,"ts_ms":1767225600000,""" +
+                """"payload":{"type":"conversation_started","thread_id":"main","reason":"clear"}}"""
+
+        assertEquals(json, encode(event(started)))
+        assertEquals(
+            EventPayload.ConversationStarted("main", ConversationStartReason.UNKNOWN),
+            decode(json.replace("\"clear\"", "\"rewind\"")).payload,
+        )
+    }
+
     @Test
     fun a_sign_in_from_an_older_bridge_has_no_callback_port() {
         val older =
@@ -233,6 +248,7 @@ class EventSerializationTest {
                 message = "There is half-typed text in the terminal.",
             ),
             EventPayload.ChatIncomplete(threadId = "t-1", reason = "reply_mismatch"),
+            EventPayload.ConversationStarted(threadId = "t-1", reason = ConversationStartReason.CLEAR),
         )
 
     // A kind missing from the known set, or a changed wire name, would decode to Unknown here

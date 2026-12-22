@@ -15,6 +15,7 @@ import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.AgentThread
 import ai.tatawur.rafiq.protocol.ApprovalOutcome
 import ai.tatawur.rafiq.protocol.AuthOutcome
+import ai.tatawur.rafiq.protocol.ConversationStartReason
 import ai.tatawur.rafiq.protocol.DeliveryState
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
@@ -123,7 +124,22 @@ internal class TmuxChatSession(
     val sessionId: String,
     context: ReaderContext,
 ) {
-    private val log = context.log
+    // The threads known to have chat, from this run or the log, so a new conversation knows whether it has one to
+    // fold, and the threads the log was already asked about.
+    private val threadsWithChat = HashSet<String>()
+    private val threadsAskedOfLog = HashSet<String>()
+
+    // Every event the reader writes goes through here, which notes the threads that have chat.
+    private val log: ReaderLog =
+        object : ReaderLog by context.log {
+            override suspend fun append(
+                sessionId: String,
+                payload: EventPayload,
+            ) {
+                chatThreadOf(payload)?.let(threadsWithChat::add)
+                context.log.append(sessionId, payload)
+            }
+        }
     private val present = context.present
     private val guard = context.guard
     private val statuses = context.statuses
@@ -484,7 +500,10 @@ internal class TmuxChatSession(
             pane.agentPid = it
             pane.hookPid = it
         }
-        bindRecord(pane, event.str("session_id"), event.str("transcript_path"), event.str("source"), name)
+        // A session's end says nothing about what the pane runs next, and can arrive after the next one's start.
+        if (name != ClaudeHook.SESSION_END) {
+            bindRecord(pane, event.str("session_id"), event.str("transcript_path"), event.str("source"), name)
+        }
         event.str("permission_mode")?.let { updatePermissionMode(pane, it) }
         updateMainTarget()
         learnSubagents(pane, event)
@@ -750,6 +769,12 @@ internal class TmuxChatSession(
         val event = envelope.event
         val pane = paneFor(envelope.pane)
         pane.lastHookAtMs = envelope.receivedAtMs
+        // A permission request comes from the Claude in the pane, so it says which process that is, as any hook does.
+        envelope.agentPid?.let {
+            pane.agentPid = it
+            pane.hookPid = it
+        }
+        updateMainTarget()
         val name = event.str("tool_name").orEmpty()
         val input = event.obj("tool_input") ?: EMPTY_OBJECT
         val toolCallId = pane.matchOpenTool(name, input)
@@ -1054,9 +1079,11 @@ internal class TmuxChatSession(
         val byId = found.associateBy(FoundPane::paneId)
         for (pane in found) {
             val conversation = paneFor(pane.paneId)
+            val before = conversation.agentPid
             conversation.agentPid = conversation.hookPid?.takeIf { it in pane.candidates } ?: pane.agentPid
             if (pane.claudeSessionId != null) {
-                bindRecord(conversation, pane.claudeSessionId, pane.recordPath?.toString(), null, null)
+                val newProcess = before != conversation.agentPid
+                bindRecord(conversation, pane.claudeSessionId, pane.recordPath?.toString(), null, null, newProcess)
             }
         }
         for (conversation in panes.values.filter { it.agentPid != null && it.paneId !in byId }) {
@@ -1065,19 +1092,28 @@ internal class TmuxChatSession(
             }
             conversation.settleSubagents()
             conversation.agentPid = null
+            conversation.seenEmpty = true
         }
         promoteMain(found)
         updateMainTarget()
     }
 
-    /** When the main pane has no Claude any more and another pane does, that pane becomes the main thread. */
-    private fun promoteMain(found: List<FoundPane>) {
+    /**
+     * When the main pane has no Claude any more and another pane does, that pane becomes the main thread. Its
+     * conversation is not the one the main thread showed, so the main thread marks a new conversation.
+     */
+    private suspend fun promoteMain(found: List<FoundPane>) {
         val main = panes.values.firstOrNull { it.threadId == MAIN_THREAD }
-        if (main?.agentPid != null) return
         val next =
-            found.sortedByDescending(FoundPane::isCurrent).firstNotNullOfOrNull { panes[it.paneId] } ?: return
+            found
+                .sortedByDescending(FoundPane::isCurrent)
+                .firstNotNullOfOrNull { panes[it.paneId] }
+                ?.takeIf { main?.agentPid == null && it !== main } ?: return
         main?.threadId = next.threadId
         next.threadId = MAIN_THREAD
+        if (main != null && hasChat(MAIN_THREAD)) {
+            log.append(sessionId, EventPayload.ConversationStarted(MAIN_THREAD, ConversationStartReason.OTHER))
+        }
     }
 
     private fun updateMainTarget() {
@@ -1087,28 +1123,44 @@ internal class TmuxChatSession(
     }
 
     private suspend fun paneFor(paneId: String): PaneConversation {
-        panes[paneId]?.let { return it }
-        val main = panes.values.none { it.threadId == MAIN_THREAD }
-        val threadId = if (main) MAIN_THREAD else "pane-" + nextWorker++
-        val pane = PaneConversation(paneId, threadId, sessionId, storedSubagents::get) { log.append(sessionId, it) }
-        panes[paneId] = pane
-        storedSubagents.values.filter { it.parentThreadId == threadId }.forEach(pane.subagents::resume)
-        if (!main) {
-            log.append(
-                sessionId,
-                EventPayload.ThreadUpdated(
-                    AgentThread(
-                        id = threadId,
-                        sessionId = sessionId,
-                        parentThreadId = MAIN_THREAD,
-                        kind = ThreadKind.WORKER,
-                        title = "Claude in pane $paneId",
-                        status = AgentState.DONE,
-                    ),
-                ),
-            )
+        panes[paneId]?.let { return it.also { announce(it) } }
+        val current = panes.values.firstOrNull { it.threadId == MAIN_THREAD }
+        // A new pane takes the main thread from a main pane that a scan found with no Claude in it, as the scan's
+        // promotion would, and the two swap threads. That is the case of a tmux session killed and made again under
+        // the same name. The old pane keeps its state, on a worker thread announced once it is heard from again.
+        val takesOver = current != null && current.seenEmpty
+        if (current != null && takesOver) {
+            current.threadId = "pane-" + nextWorker++
+            current.announced = false
         }
+        val threadId = if (current == null || takesOver) MAIN_THREAD else "pane-" + nextWorker++
+        val pane = PaneConversation(paneId, threadId, sessionId, storedSubagents::get) { log.append(sessionId, it) }
+        pane.inheritsChat = takesOver
+        panes[paneId] = pane
+        // What an earlier run stored belongs to the pane that ran it, not to one that takes its thread over.
+        if (!takesOver) storedSubagents.values.filter { it.parentThreadId == threadId }.forEach(pane.subagents::resume)
+        announce(pane)
         return pane
+    }
+
+    /** Announces the pane's worker thread the first time it is needed. The main thread needs no announcement. */
+    private suspend fun announce(pane: PaneConversation) {
+        if (pane.announced) return
+        pane.announced = true
+        if (pane.threadId == MAIN_THREAD) return
+        log.append(
+            sessionId,
+            EventPayload.ThreadUpdated(
+                AgentThread(
+                    id = pane.threadId,
+                    sessionId = sessionId,
+                    parentThreadId = MAIN_THREAD,
+                    kind = ThreadKind.WORKER,
+                    title = "Claude in pane ${pane.paneId}",
+                    status = AgentState.DONE,
+                ),
+            ),
+        )
     }
 
     /**
@@ -1123,10 +1175,15 @@ internal class TmuxChatSession(
         recordPath: String?,
         source: String?,
         eventName: String?,
+        newProcess: Boolean = false,
     ) {
-        if (claudeSessionId == null || claudeSessionId == pane.claudeSessionId) return
-        endAgentSession(pane, eventName)
+        if (claudeSessionId == null || !movesTo(pane, claudeSessionId, eventName, newProcess)) return
+        val previous = pane.claudeSessionId
+        endAgentSession(pane, previous, eventName, source)
+        previous?.let(pane::retire)
         pane.claudeSessionId = claudeSessionId
+        // Before any backfill, which belongs to the new conversation.
+        markNewConversation(pane, previous, source, eventName)
         val path = recordPath?.let { SessionRecord.safePath(it, recordRoot, homeDir) }
         if (path == null) {
             if (recordPath != null && warnedOutside.compareAndSet(false, true)) {
@@ -1150,14 +1207,99 @@ internal class TmuxChatSession(
         if (!fresh) pane.backfill(readRecord(pane))
     }
 
-    /** The pane moved on to another agent session: what the last one left running ends with it. */
+    /**
+     * Whether the pane now runs [claudeSessionId]. A late hook or a stale scan of a session the pane has left never
+     * takes the pane back. A start hook can, and so can a scan that found a new process running it: both are a
+     * resume of that session in this pane.
+     */
+    private fun movesTo(
+        pane: PaneConversation,
+        claudeSessionId: String,
+        eventName: String?,
+        newProcess: Boolean,
+    ): Boolean {
+        val retired =
+            claudeSessionId in pane.retiredSessionIds && eventName != ClaudeHook.SESSION_START && !newProcess
+        return claudeSessionId != pane.claudeSessionId && !retired
+    }
+
+    /**
+     * The pane moved on to another agent session: what the last one left running ends with it. Held step cards and
+     * unfinished replies go out now, so nothing of the old conversation is written after its marker.
+     */
     private suspend fun endAgentSession(
         pane: PaneConversation,
+        previous: String?,
+        eventName: String?,
+        source: String?,
+    ) {
+        val started = eventName == ClaudeHook.SESSION_START
+        // A compaction carries on the same conversation, even mid-turn under a new id: the pane only rebinds.
+        if (started && source == ClaudeHook.SOURCE_COMPACT) return
+        if (previous != null) {
+            // The old agent session is over even when no hook said so, for example after Claude Code was killed
+            // and started again before a scan noticed. Its turn ends and its approvals go back to the desk.
+            if (pane.inTurn) {
+                endTurn(pane, AgentState.DONE, endedDetail(source.takeIf { started }), ApprovalOutcome.ASK_AT_DESK)
+            } else {
+                approvals.withdrawForPane(pane.paneId, ApprovalOutcome.ASK_AT_DESK)
+                pane.endTurn(null)
+            }
+        } else if (pane.inTurn && started) {
+            pane.endTurn(null)
+        }
+        // Subagents belong to the agent session that started them. After a restart, the ones an earlier run left
+        // working end when a new conversation starts in the pane.
+        if (previous != null || (started && source in NEW_CONVERSATION_SOURCES)) pane.settleSubagents()
+    }
+
+    /** What the thread says when a new conversation ends a turn the old one left open, by the start hook's source. */
+    private fun endedDetail(source: String?): String =
+        when (source) {
+            ClaudeHook.SOURCE_CLEAR -> "The conversation was cleared."
+            ClaudeHook.SOURCE_STARTUP -> "Claude Code exited."
+            else -> "Claude Code moved to another conversation."
+        }
+
+    /**
+     * Whether [threadId] has chat to fold. The log is asked at most once per thread in a run: chat written after that
+     * goes through [log] and lands in [threadsWithChat].
+     */
+    private suspend fun hasChat(threadId: String): Boolean {
+        if (threadId !in threadsWithChat && threadsAskedOfLog.add(threadId) && log.hasChat(sessionId, threadId)) {
+            threadsWithChat += threadId
+        }
+        return threadId in threadsWithChat
+    }
+
+    /**
+     * Tells the app that the pane's thread now shows a new conversation, so it folds what came before. A pane that
+     * had one agent session and now has another always counts: `/clear`, a fresh `claude` after the last one
+     * exited, or a resume. With no earlier id, which is how every pane starts after a bridge restart, only a start
+     * hook counts, because then the conversation begins now. A pane first seen mid-conversation gets no marker.
+     * A compaction carries on the same conversation, whatever id it reports. A thread with no chat yet has nothing
+     * to fold and gets no marker, so an app that predates the marker never shows it for a session's first start.
+     */
+    private suspend fun markNewConversation(
+        pane: PaneConversation,
+        previous: String?,
+        source: String?,
         eventName: String?,
     ) {
-        if (pane.inTurn && eventName == ClaudeHook.SESSION_START) pane.endTurn(null)
-        // Subagents belong to the agent session that started them.
-        if (pane.claudeSessionId != null) pane.settleSubagents()
+        val started = eventName == ClaudeHook.SESSION_START
+        val compaction = started && source == ClaudeHook.SOURCE_COMPACT
+        val known = previous != null || pane.inheritsChat || (started && source in NEW_CONVERSATION_SOURCES)
+        pane.inheritsChat = false
+        if (compaction || !known || !hasChat(pane.threadId)) return
+        // From the scan, or from a hook other than the start, the bridge sees the change without being told how.
+        val reason =
+            when (source.takeIf { started }) {
+                ClaudeHook.SOURCE_CLEAR -> ConversationStartReason.CLEAR
+                ClaudeHook.SOURCE_STARTUP -> ConversationStartReason.STARTUP
+                ClaudeHook.SOURCE_RESUME -> ConversationStartReason.RESUME
+                else -> ConversationStartReason.OTHER
+            }
+        log.append(sessionId, EventPayload.ConversationStarted(pane.threadId, reason))
     }
 
     /** Where reading a record the bridge never read starts: at its end when it is new, or near its end. */
@@ -1396,7 +1538,20 @@ internal class TmuxChatSession(
         private val SUBAGENT_EVENTS = setOf(ClaudeHook.SUBAGENT_START, ClaudeHook.SUBAGENT_STOP)
         private const val APPROVAL_DETAIL = "Waiting for your approval"
         private const val DESK_QUESTION = "A question is waiting in Terminal"
-        private val NEW_RECORD_SOURCES = setOf("startup", "clear")
+        private val NEW_RECORD_SOURCES = setOf(ClaudeHook.SOURCE_STARTUP, ClaudeHook.SOURCE_CLEAR)
+
+        /** The thread an event adds chat to: a message or a step. Null for anything else. */
+        fun chatThreadOf(payload: EventPayload): String? =
+            when (payload) {
+                is EventPayload.Message -> payload.threadId
+                is EventPayload.MessageDelta -> payload.threadId
+                is EventPayload.ToolCall -> payload.threadId
+                else -> null
+            }
+
+        /** `SessionStart.source` values that begin a conversation in the pane, as opposed to continuing one. */
+        private val NEW_CONVERSATION_SOURCES =
+            setOf(ClaudeHook.SOURCE_STARTUP, ClaudeHook.SOURCE_CLEAR, ClaudeHook.SOURCE_RESUME)
         private val PASTED = Regex("^<pasted_content[^>]*>(.*)</pasted_content[^>]*>$", RegexOption.DOT_MATCHES_ALL)
         private val logger = LoggerFactory.getLogger(TmuxChatSession::class.java)
 

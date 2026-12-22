@@ -131,7 +131,11 @@ internal fun Timeline(
 
                     is TimelineRow.Single -> {
                         val answerBelow = answersBelow(pinnedAnsweredBelow, row.item, state.pinned?.id)
-                        TimelineEntry(row.item, state.answering, answerBelow, actions)
+                        TimelineEntry(row.item, state.answering, answerBelow, actions) { threadId ->
+                            // Opening or folding history is not new content: the list stays where you are.
+                            scroll.userSettled(atBottom = false)
+                            actions.onToggleEarlierConversation(threadId)
+                        }
                     }
                 }
             }
@@ -153,6 +157,7 @@ private fun TimelineEntry(
     answering: Set<String>,
     answerBelow: Boolean,
     actions: SessionActions,
+    onToggleEarlier: (threadId: String) -> Unit,
 ) {
     when (item) {
         is TimelineItem.Message -> {
@@ -184,6 +189,10 @@ private fun TimelineEntry(
 
         is TimelineItem.PortOpened -> {
             PortOpenedCard(item, onOpen = actions.onOpenPort)
+        }
+
+        is TimelineItem.EarlierConversation -> {
+            EarlierConversationRow(item, onToggle = { onToggleEarlier(item.threadId) })
         }
     }
 }

@@ -39,4 +39,5 @@ Each file here records one decision that shapes Rafiq: what prompted it, what we
 | [0018](0018-busy-between-turns.md) | Busy between turns | Accepted |
 | [0019](0019-preview-paths-and-folder-labels.md) | Preview paths and folder labels | Accepted |
 | [0020](0020-load-a-session-in-one-request.md) | Load a session in one request | Accepted |
+| [0021](0021-a-new-conversation-folds-the-old-chat.md) | A new conversation folds the old chat | Proposed |
 | [0022](0022-open-a-session-quickly.md) | Open a session quickly | Proposed |

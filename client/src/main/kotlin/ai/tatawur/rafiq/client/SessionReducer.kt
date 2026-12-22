@@ -3,6 +3,7 @@
 package ai.tatawur.rafiq.client
 
 import ai.tatawur.rafiq.client.web.WebUrl
+import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.AgentThread
 import ai.tatawur.rafiq.protocol.ApprovalOutcome
 import ai.tatawur.rafiq.protocol.ContentBlock
@@ -115,7 +116,7 @@ private fun SessionScreenState.apply(event: Event): SessionScreenState =
         is EventPayload.StatusChanged -> changeStatus(payload)
         is EventPayload.TurnProgress -> trackProgress(payload)
         is EventPayload.PromptDelivery -> copy(deliveries = deliveries + (payload.clientId to payload))
-        is EventPayload.ChatIncomplete -> putChatIncomplete(payload, event.seq)
+        is EventPayload.ChatIncomplete, is EventPayload.ConversationStarted -> markThread(payload, event.seq)
         is EventPayload.AuthResolved, is EventPayload.PreviewEnded -> settleNotice(payload)
         else -> applyOutsideChat(payload, event.seq)
     }
@@ -188,6 +189,41 @@ private fun SessionScreenState.trackProgress(payload: EventPayload.TurnProgress)
     } else {
         copy(progress = progress + (payload.threadId to payload))
     }
+
+/** What the bridge says about a thread's conversation as a whole, rather than an item in it. */
+private fun SessionScreenState.markThread(
+    payload: EventPayload,
+    seq: Long,
+): SessionScreenState =
+    when (payload) {
+        is EventPayload.ChatIncomplete -> putChatIncomplete(payload, seq)
+        is EventPayload.ConversationStarted -> startConversation(payload, seq)
+        else -> this
+    }
+
+/**
+ * A new conversation on a thread. Its earlier items stay where they are, for [chatTimeline] to fold, and the subagent
+ * threads it has so far, with theirs in turn, belong to the conversation that ended.
+ */
+private fun SessionScreenState.startConversation(
+    payload: EventPayload.ConversationStarted,
+    seq: Long,
+): SessionScreenState {
+    val ended = mutableSetOf<String>()
+    var parents = setOf(payload.threadId)
+    while (parents.isNotEmpty()) {
+        val children =
+            threads
+                .filter { it.kind == ThreadKind.SUBAGENT && it.parentThreadId in parents && it.id !in ended }
+                .mapTo(mutableSetOf()) { it.id }
+        ended += children
+        parents = children
+    }
+    return copy(
+        conversationStarts = conversationStarts + (payload.threadId to seq),
+        earlierThreads = earlierThreads + ended.associateWith { payload.threadId },
+    )
+}
 
 /** One note per turn that may be incomplete, on the thread it is about. */
 private fun SessionScreenState.putChatIncomplete(
@@ -271,8 +307,14 @@ private fun SessionScreenState.upsertThread(thread: AgentThread): SessionScreenS
         )
     val index = threads.indexOfFirst { it.id == thread.id }
     val updated = if (index < 0) threads + tab else threads.replaceAt(index, tab)
+    // A subagent of an ended conversation that works again, such as a resumed one or a reused id, is current again.
+    val active = thread.status == AgentState.WORKING || thread.status == AgentState.WAITING_ON_YOU
     // sortedBy is stable, so the other threads keep the order they first appeared in.
-    val next = copy(threads = updated.sortedBy { if (it.kind == ThreadKind.MAIN) 0 else 1 })
+    val next =
+        copy(
+            threads = updated.sortedBy { if (it.kind == ThreadKind.MAIN) 0 else 1 },
+            earlierThreads = if (active) earlierThreads - thread.id else earlierThreads,
+        )
     return if (thread.kind == ThreadKind.MAIN) next.adoptOrphans(thread.id).mirrorMain(thread.id) else next
 }
 

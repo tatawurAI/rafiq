@@ -36,6 +36,12 @@ interface ReaderLog {
         sessionId: String,
         afterSeq: Long,
     ): List<Pair<String, String>>
+
+    /** True when the log holds a message or a tool call on [threadId], so a new conversation there has one to fold. */
+    suspend fun hasChat(
+        sessionId: String,
+        threadId: String,
+    ): Boolean
 }
 
 /** [ReaderLog] on the bridge's event log. */
@@ -67,6 +73,11 @@ class EventLogReaderLog(
                         message.content.filterIsInstance<ContentBlock.Markdown>().joinToString("") { it.markdown }
                 }
         }
+
+    override suspend fun hasChat(
+        sessionId: String,
+        threadId: String,
+    ): Boolean = log.hasChat(sessionId, threadId)
 
     private companion object {
         const val RECENT_EVENTS = 500

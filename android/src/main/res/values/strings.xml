@@ -8,6 +8,30 @@
   <string name="sessions_empty_filtered">Nothing here right now.</string>
   <string name="sessions_loading">Loading sessions</string>
   <string name="sessions_new">New session</string>
+  <string name="sessions_refresh">Refresh list</string>
+  <string name="sessions_updated_just_now">Updated just now</string>
+  <string name="sessions_updated_seconds">Updated %1$d s ago</string>
+  <string name="sessions_updated_minutes">Updated %1$d min ago</string>
+  <string name="sessions_updated_hours">Updated %1$d h ago</string>
+  <string name="sessions_updated_days">Updated %1$d d ago</string>
+  <string name="feedback_list_not_refreshed">Could not reach your server. The list is from your last update.</string>
+  <!-- What TalkBack reads for the short "Updated 12 s ago" line, with the unit in words. -->
+  <plurals name="sessions_updated_seconds_spoken">
+    <item quantity="one">Updated %1$d second ago</item>
+    <item quantity="other">Updated %1$d seconds ago</item>
+  </plurals>
+  <plurals name="sessions_updated_minutes_spoken">
+    <item quantity="one">Updated %1$d minute ago</item>
+    <item quantity="other">Updated %1$d minutes ago</item>
+  </plurals>
+  <plurals name="sessions_updated_hours_spoken">
+    <item quantity="one">Updated %1$d hour ago</item>
+    <item quantity="other">Updated %1$d hours ago</item>
+  </plurals>
+  <plurals name="sessions_updated_days_spoken">
+    <item quantity="one">Updated %1$d day ago</item>
+    <item quantity="other">Updated %1$d days ago</item>
+  </plurals>
   <string name="filter_all">All %1$d</string>
   <string name="filter_needs_you">Needs you %1$d</string>
   <string name="filter_working">Working %1$d</string>

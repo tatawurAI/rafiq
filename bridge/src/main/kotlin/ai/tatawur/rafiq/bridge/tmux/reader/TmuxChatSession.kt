@@ -181,6 +181,9 @@ internal class TmuxChatSession(
 
         data object Tick : Input
 
+        /** The tmux source reset the session's status. See [onRecreated]. */
+        data object Rewrite : Input
+
         data object DrainDone : Input
 
         /** The first input: settles what an earlier run of the bridge left open. */
@@ -308,6 +311,14 @@ internal class TmuxChatSession(
         }
     }
 
+    /**
+     * The tmux session was started again and its status reset to done. It comes after the scan's [onFound], so a
+     * pane of the old session no longer has an agent, and only the panes that run Claude now write again.
+     */
+    fun onRecreated() {
+        inbox.trySend(Input.Rewrite)
+    }
+
     /** An approval settled, so the pane's status and progress may change. */
     fun onApprovalSettled(paneId: String) {
         inbox.trySend(Input.Refresh(paneId))
@@ -404,6 +415,7 @@ internal class TmuxChatSession(
         }
     }
 
+    @Suppress("CyclomaticComplexMethod") // One branch per input; each hands off to its own function.
     private suspend fun handle(input: Input) {
         when (input) {
             is Input.Hook -> {
@@ -439,6 +451,10 @@ internal class TmuxChatSession(
                 onTick()
             }
 
+            Input.Rewrite -> {
+                rewriteLivePanes()
+            }
+
             Input.DrainDone -> {
                 draining = false
             }
@@ -449,6 +465,13 @@ internal class TmuxChatSession(
         }
         settleSignIn()
         schedulePollIfNeeded()
+    }
+
+    /** Writes again the state and progress of every pane that runs Claude now. See [onRecreated]. */
+    private suspend fun rewriteLivePanes() {
+        for (pane in panes.values.filter { it.agentPid != null }) {
+            pane.rewrite(approvals.hasPendingFor(pane.paneId), nowMs())
+        }
     }
 
     @Suppress("CyclomaticComplexMethod") // One branch per hook event.

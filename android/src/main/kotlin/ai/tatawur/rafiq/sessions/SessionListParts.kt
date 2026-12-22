@@ -16,6 +16,7 @@ import ai.tatawur.rafiq.ui.fold.FoldSplit
 import ai.tatawur.rafiq.ui.fold.Hinge
 import ai.tatawur.rafiq.ui.fold.LocalHinge
 import ai.tatawur.rafiq.ui.theme.RafiqTheme
+import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
@@ -47,6 +48,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -58,6 +60,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.derivedStateOf
@@ -67,9 +72,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /**
@@ -85,12 +97,17 @@ internal fun LazyListScope.sessionListItems(
 ) {
     item(key = "heading") {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = stringResource(R.string.sessions_title),
-                style = MaterialTheme.typography.headlineMedium,
-                color = RafiqTheme.colors.text,
-                modifier = Modifier.weight(1f),
-            )
+            // One node with the refresh action, so TalkBack finds it on the first thing it reads.
+            Column(
+                modifier = Modifier.weight(1f).semantics(mergeDescendants = true) {}.refreshAction(actions.onRefresh),
+            ) {
+                Text(
+                    text = stringResource(R.string.sessions_title),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = RafiqTheme.colors.text,
+                )
+                state.updated?.let { ListUpdatedLine(it) }
+            }
             IconButton(onClick = actions.onOpenSettings) {
                 Icon(
                     painter = painterResource(R.drawable.ic_settings),
@@ -127,6 +144,98 @@ internal fun LazyListScope.sessionListItems(
                 SessionRow(item, state.answering, actions)
             }
         }
+    }
+}
+
+/** How long ago the list came from your server, quiet under the heading, and read with the unit in words. */
+@Composable
+private fun ListUpdatedLine(updated: ListUpdated) {
+    val (shown, spoken) =
+        when (updated) {
+            ListUpdated.JustNow -> {
+                stringResource(R.string.sessions_updated_just_now).let { it to it }
+            }
+
+            is ListUpdated.SecondsAgo -> {
+                stringResource(R.string.sessions_updated_seconds, updated.seconds) to
+                    spokenAgo(R.plurals.sessions_updated_seconds_spoken, updated.seconds)
+            }
+
+            is ListUpdated.MinutesAgo -> {
+                stringResource(R.string.sessions_updated_minutes, updated.minutes) to
+                    spokenAgo(R.plurals.sessions_updated_minutes_spoken, updated.minutes)
+            }
+
+            is ListUpdated.HoursAgo -> {
+                stringResource(R.string.sessions_updated_hours, updated.hours) to
+                    spokenAgo(R.plurals.sessions_updated_hours_spoken, updated.hours)
+            }
+
+            is ListUpdated.DaysAgo -> {
+                stringResource(R.string.sessions_updated_days, updated.days) to
+                    spokenAgo(R.plurals.sessions_updated_days_spoken, updated.days)
+            }
+        }
+    Text(
+        text = shown,
+        style = MaterialTheme.typography.bodySmall,
+        color = RafiqTheme.colors.textMuted,
+        modifier = Modifier.semantics { contentDescription = spoken },
+    )
+}
+
+@Composable
+private fun spokenAgo(
+    @PluralsRes text: Int,
+    count: Long,
+): String = pluralStringResource(text, count.toInt(), count)
+
+/**
+ * The list under a pull-to-refresh: pulling it down calls [onRefresh], and the indicator shows while
+ * [refreshing].
+ *
+ * @param indicatorTop the system bar's height on an edge-to-edge screen, so the indicator comes out below it.
+ */
+@OptIn(ExperimentalMaterial3Api::class) // PullToRefreshBox is still experimental in Material 3.
+@Composable
+internal fun RefreshableList(
+    refreshing: Boolean,
+    onRefresh: () -> Unit,
+    indicatorTop: Dp = 0.dp,
+    content: @Composable () -> Unit,
+) {
+    val pull = rememberPullToRefreshState()
+    PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = onRefresh,
+        modifier = Modifier.fillMaxSize(),
+        state = pull,
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = pull,
+                isRefreshing = refreshing,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = indicatorTop),
+                containerColor = RafiqTheme.colors.surface,
+                color = RafiqTheme.colors.accent,
+            )
+        },
+    ) {
+        content()
+    }
+}
+
+/** Offers "Refresh list" to TalkBack, which cannot pull the list down. */
+@Composable
+internal fun Modifier.refreshAction(onRefresh: () -> Unit): Modifier {
+    val label = stringResource(R.string.sessions_refresh)
+    return semantics {
+        customActions =
+            listOf(
+                CustomAccessibilityAction(label) {
+                    onRefresh()
+                    true
+                },
+            )
     }
 }
 

@@ -508,6 +508,20 @@ internal class PaneConversation(
         out(EventPayload.StatusChanged(threadId = threadId, state = next.first, detail = next.second))
     }
 
+    /**
+     * Writes the state and progress again even when unchanged, after something outside the reader overwrote them:
+     * a recreated tmux session's reset can land after a hook from the new session.
+     */
+    suspend fun rewrite(
+        approvalOpen: Boolean,
+        nowMs: Long,
+    ) {
+        lastState = null
+        lastProgress.clear()
+        restate()
+        progress(approvalOpen, nowMs)
+    }
+
     /** The progress lines of the pane's thread and of each subagent. Written only when they change. */
     suspend fun progress(
         approvalOpen: Boolean,

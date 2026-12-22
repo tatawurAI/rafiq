@@ -1,0 +1,1 @@
+A tmux session you start again under the name of one that ended now moves to the top of the session list and starts out ready, even if your server was restarted in between, instead of staying where the old one was with its old status.

@@ -11,6 +11,7 @@ import ai.tatawur.rafiq.client.SessionRepository
 import ai.tatawur.rafiq.client.SessionScreenState
 import ai.tatawur.rafiq.client.SignInStart
 import ai.tatawur.rafiq.client.toListItems
+import ai.tatawur.rafiq.client.withoutValue
 import ai.tatawur.rafiq.protocol.Event
 import ai.tatawur.rafiq.protocol.Session
 import ai.tatawur.rafiq.protocol.api.AuthCallbackResponse
@@ -19,12 +20,15 @@ import ai.tatawur.rafiq.protocol.api.HookSetupPreview
 import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
 import ai.tatawur.rafiq.protocol.api.ProjectFolderListing
 import ai.tatawur.rafiq.protocol.api.ProjectsOverview
+import ai.tatawur.rafiq.protocol.api.SessionSummary
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
 import ai.tatawur.rafiq.protocol.api.UploadedImage
 import ai.tatawur.rafiq.protocol.protocolJson
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.completeWith
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -36,7 +40,9 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -57,7 +63,7 @@ import kotlin.time.Duration.Companion.seconds
  * - [openSession] is [session] for the session's view: it shows a loading state, loads the history in one
  *   request, shows it in one state, and then opens the socket.
  * - [sessions] shows the cached list, then polls `GET /sessions/summaries` while the app is in the
- *   foreground.
+ *   foreground. [refresh] asks once more at once, and [latestSummaries] holds the newest answer.
  *
  * @param scope lives as long as the app. It only keeps [connection] up to date.
  * @param nowMs the wall clock in milliseconds since the Unix epoch, for [ConnectionState.Offline.retryAtMs].
@@ -72,7 +78,7 @@ class SyncingSessionRepository(
     private val store: EventStore,
     private val conditions: AppConditions,
     private val credentials: StateFlow<BridgeCredentials?>,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     private val nowMs: () -> Long,
     random: Random = Random.Default,
     private val pollInterval: Duration = 5.seconds,
@@ -86,22 +92,72 @@ class SyncingSessionRepository(
     // While a socket is open or retrying it speaks for the link, and the list poll stays quiet.
     private val openSockets = AtomicInteger(0)
 
+    // The newest summaries answer, kept with the server that gave it. It is read only while that server is the paired
+    // one, and dropped when the pairing moves to another server, so pairing away and back never brings back a list
+    // from before. A new token for the same server keeps it.
+    private val fetched = MutableStateFlow<FetchedSummaries?>(null)
+
+    // The summaries request on its way, which the poll and a refresh share, so one never waits behind the other.
+    private val flightLock = Mutex()
+    private var flight: Flight? = null
+
     // The first value is worked out here, not by the coroutine that keeps it current: the first screen
     // reads it before that coroutine runs, and a paired app must never look unpaired, even for a frame.
     override val connection: StateFlow<ConnectionState> =
         combine(credentials, link, ::connectionFor)
             .stateIn(scope, SharingStarted.Eagerly, connectionFor(credentials.value, link.value))
 
+    /**
+     * The newest `GET /sessions/summaries` answer this process fetched from the current pairing, never the cache from
+     * an earlier run, or null before the first one and after the pairing changes. Kept current while [sessions] is
+     * collected and by [refresh].
+     */
+    val latestSummaries: StateFlow<PolledSummaries?> =
+        combine(fetched, credentials) { answer, paired -> answer?.takeIf { it.baseUrl == paired?.baseUrl }?.polled }
+            .stateIn(scope, SharingStarted.Eagerly, null)
+
+    override val listUpdatedAtMs: StateFlow<Long?> =
+        latestSummaries
+            .map { it?.fetchedAtMs }
+            .stateIn(scope, SharingStarted.Eagerly, null)
+
+    init {
+        // Only an answer from another server is dropped, so a newer answer that landed first is kept.
+        scope.launch {
+            credentials.collect { paired ->
+                fetched.update { answer -> answer?.takeIf { it.baseUrl == paired?.baseUrl } }
+            }
+        }
+    }
+
     override fun sessions(): Flow<List<SessionListItem>> =
         channelFlow {
             send(store.summaries().toListItems())
+            // Every answer reaches the list, the poll's below and any refresh's.
+            launch {
+                fetched.collect { answer ->
+                    if (answer != null &&
+                        answer.baseUrl == credentials.value?.baseUrl
+                    ) {
+                        send(answer.polled.summaries.toListItems())
+                    }
+                }
+            }
             whileAllowed { _ ->
                 while (true) {
-                    pollOnce()?.let { send(it) }
+                    pollOnce()
                     delay(pollInterval)
                 }
             }
         }
+
+    override suspend fun refresh(): CommandResult<Unit> {
+        if (credentials.value == null) return CommandResult.Unauthorized
+        return when (val result = pollOnce()) {
+            is CommandResult.Ok -> CommandResult.Ok(Unit)
+            else -> result.withoutValue()
+        }
+    }
 
     override fun session(sessionId: String): Flow<SessionScreenState> =
         channelFlow {
@@ -296,8 +352,32 @@ class SyncingSessionRepository(
             .collectLatest { paired -> if (paired != null) block(paired) }
     }
 
-    private suspend fun pollOnce(): List<SessionListItem>? {
+    /**
+     * Fetches the summaries once, caches them and passes them on through [fetched]. A call while a request to the
+     * same server is on its way waits for that request's answer instead of sending another, so answers land in the
+     * order they were asked for and a pull never waits out two timeouts. The request runs in the repository's
+     * scope, so a caller that gives up does not cancel it for the others.
+     */
+    private suspend fun pollOnce(): CommandResult<List<SessionSummary>> {
+        val baseUrl = credentials.value?.baseUrl
+        val joined =
+            flightLock.withLock {
+                flight?.takeIf { it.baseUrl == baseUrl && it.answer.isActive }
+                    ?: Flight(baseUrl, CompletableDeferred()).also { next ->
+                        flight = next
+                        scope.launch { next.answer.completeWith(runCatching { fetchOnce() }) }
+                    }
+            }
+        return joined.answer.await()
+    }
+
+    private suspend fun fetchOnce(): CommandResult<List<SessionSummary>> {
+        val paired = credentials.value
+        // A pull can join this request after it left, so the list is only known to be as new as the asking.
+        val askedAtMs = nowMs()
         val result = api.summaries()
+        // An answer from a server that is no longer paired says nothing about the link or the list.
+        if (paired == null || paired.baseUrl != credentials.value?.baseUrl) return result
         if (openSockets.get() == 0) {
             when (result) {
                 is CommandResult.Ok -> {
@@ -314,9 +394,11 @@ class SyncingSessionRepository(
                 }
             }
         }
-        if (result !is CommandResult.Ok) return null
-        store.replaceSummaries(result.value)
-        return result.value.toListItems()
+        if (result is CommandResult.Ok) {
+            store.replaceSummaries(result.value)
+            fetched.value = FetchedSummaries(paired.baseUrl, PolledSummaries(result.value, askedAtMs))
+        }
+        return result
     }
 
     /** Runs [block] as one of [openSockets], so the list poll leaves the link state to it. */
@@ -524,6 +606,16 @@ class SyncingSessionRepository(
             }
         }
 
+    private class FetchedSummaries(
+        val baseUrl: String,
+        val polled: PolledSummaries,
+    )
+
+    private class Flight(
+        val baseUrl: String?,
+        val answer: CompletableDeferred<CommandResult<List<SessionSummary>>>,
+    )
+
     private enum class StreamEnd { DROPPED, GAP, REFUSED, REJECTED, IDENTITY }
 
     /** What one session's socket loop tells a [CatchUpHold], beside the states it commits. */
@@ -578,3 +670,15 @@ internal fun eventsUrl(
     sessionId: String,
     afterSeq: Long,
 ): String = baseUrl.replaceFirst("https://", "wss://") + "/events?session=${segment(sessionId)}&after=$afterSeq"
+
+/**
+ * One `GET /sessions/summaries` answer, as [SyncingSessionRepository.latestSummaries] holds it.
+ *
+ * @property summaries every session your server lists, with its `last_seq` and `updated_at_ms`.
+ * @property fetchedAtMs when the request for this answer was sent, in milliseconds since the Unix epoch. The list
+ *   is at least this new.
+ */
+data class PolledSummaries(
+    val summaries: List<SessionSummary>,
+    val fetchedAtMs: Long,
+)

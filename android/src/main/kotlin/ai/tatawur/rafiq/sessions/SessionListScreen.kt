@@ -96,6 +96,7 @@ fun SessionListRoute(
                 onApprove = approve,
                 onDismissFeedback = viewModel::dismissFeedback,
                 onPairAgain = onPairAgain,
+                onRefresh = viewModel::refresh,
             )
         }
     // The approval lock turned itself off (issue #14): shown over the top of the list until dismissed.
@@ -121,6 +122,9 @@ fun SessionListRoute(
  * hinge and the controls below it: the chips, the session that has waited on you longest with
  * full-size Deny and Approve, and a full-width "New session".
  *
+ * Pulling the list down asks your server for it at once. The line under the heading says how long ago
+ * the list came from your server.
+ *
  * @param hinge where the half-folded hinge crosses the window, or null to keep one column.
  */
 @Composable
@@ -139,13 +143,15 @@ fun SessionListScreen(
         single = { SingleColumnList(state, actions, listState) },
         top = {
             val spacing = RafiqTheme.spacing
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(spacing.medium),
-                verticalArrangement = Arrangement.spacedBy(spacing.smallMedium),
-            ) {
-                sessionListItems(state, actions, withChips = false, skipId = state.oldestWaiting?.session?.id)
+            RefreshableList(state.refreshing, actions.onRefresh) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize().refreshAction(actions.onRefresh),
+                    contentPadding = PaddingValues(spacing.medium),
+                    verticalArrangement = Arrangement.spacedBy(spacing.smallMedium),
+                ) {
+                    sessionListItems(state, actions, withChips = false, skipId = state.oldestWaiting?.session?.id)
+                }
             }
         },
         bottom = { ListBottomPane(state, actions) },
@@ -164,21 +170,23 @@ private fun SingleColumnList(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val compact = maxHeight < spacing.compactHeight
         val atTop by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding =
-                PaddingValues(
-                    start = insets.calculateStartPadding(direction) + spacing.medium,
-                    end = insets.calculateEndPadding(direction) + spacing.medium,
-                    top = insets.calculateTopPadding() + spacing.medium,
-                    // The floating button's height, its margin and a gap, so the last row scrolls
-                    // fully clear of it.
-                    bottom = insets.calculateBottomPadding() + spacing.largeTouchTarget + spacing.medium * 2,
-                ),
-            verticalArrangement = Arrangement.spacedBy(spacing.smallMedium),
-        ) {
-            sessionListItems(state, actions, withChips = true, skipId = null)
+        RefreshableList(state.refreshing, actions.onRefresh, indicatorTop = insets.calculateTopPadding()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize().refreshAction(actions.onRefresh),
+                contentPadding =
+                    PaddingValues(
+                        start = insets.calculateStartPadding(direction) + spacing.medium,
+                        end = insets.calculateEndPadding(direction) + spacing.medium,
+                        top = insets.calculateTopPadding() + spacing.medium,
+                        // The floating button's height, its margin and a gap, so the last row scrolls
+                        // fully clear of it.
+                        bottom = insets.calculateBottomPadding() + spacing.largeTouchTarget + spacing.medium * 2,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(spacing.smallMedium),
+            ) {
+                sessionListItems(state, actions, withChips = true, skipId = null)
+            }
         }
         ListFooter(
             feedback = state.feedback,
@@ -222,14 +230,23 @@ private val previewItems =
         previewItem("d", "docs-site", "codex", AgentState.DONE, "Published the getting-started page."),
     )
 
-private fun previewListState(connection: ConnectionState = ConnectionState.Live) =
-    SessionListUiState(
-        isLoaded = true,
-        items = previewItems,
-        counts = previewItems.countsByFilter(),
-        connection = connection,
-        oldestWaiting = previewItems.oldestWaiting(),
-    )
+private val previewMinutesAgo = ListUpdated.MinutesAgo(minutes = 3)
+
+private val previewSecondsAgo = ListUpdated.SecondsAgo(seconds = 12)
+
+private fun previewListState(
+    connection: ConnectionState = ConnectionState.Live,
+    updated: ListUpdated? = ListUpdated.JustNow,
+    refreshing: Boolean = false,
+) = SessionListUiState(
+    isLoaded = true,
+    items = previewItems,
+    counts = previewItems.countsByFilter(),
+    connection = connection,
+    oldestWaiting = previewItems.oldestWaiting(),
+    refreshing = refreshing,
+    updated = updated,
+)
 
 @Preview(name = "Sessions, tall", widthDp = 412, heightDp = 920)
 @Composable
@@ -246,7 +263,23 @@ private fun SessionListTallPreview() {
 private fun SessionListCoverPreview() {
     RafiqTheme {
         Surface(color = MaterialTheme.colorScheme.background) {
-            SessionListScreen(previewListState(ConnectionState.Offline(retryAtMs = null)), SessionListActions())
+            SessionListScreen(
+                previewListState(ConnectionState.Offline(retryAtMs = null), updated = previewMinutesAgo),
+                SessionListActions(),
+            )
+        }
+    }
+}
+
+@Preview(name = "Sessions, refreshing", widthDp = 412, heightDp = 920)
+@Composable
+private fun SessionListRefreshingPreview() {
+    RafiqTheme {
+        Surface(color = MaterialTheme.colorScheme.background) {
+            SessionListScreen(
+                previewListState(updated = previewSecondsAgo, refreshing = true),
+                SessionListActions(),
+            )
         }
     }
 }

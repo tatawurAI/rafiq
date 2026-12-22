@@ -86,6 +86,20 @@ class SessionReloadTest {
         }
 
     @Test
+    fun the_spinner_shows_only_once_the_repository_says_the_load_is_slow() =
+        runTest(dispatcher) {
+            val load = MutableStateFlow<SessionLoad>(SessionLoad.Loading(session, showProgress = false))
+            val viewModel = SessionViewModel(repository(ArrayDeque(listOf(load))), "s-1")
+            backgroundScope.launch { viewModel.state.collect {} }
+
+            assertFalse(viewModel.state.value.showProgress, "a quick load shows no spinner")
+            load.value = SessionLoad.Loading(session, showProgress = true)
+            assertTrue(viewModel.state.value.showProgress)
+            load.value = SessionLoad.Ready(chat)
+            assertFalse(viewModel.state.value.showProgress)
+        }
+
+    @Test
     fun a_view_that_never_drew_the_chat_shows_loading() =
         runTest(dispatcher) {
             val loads = ArrayDeque<Flow<SessionLoad>>(listOf(MutableStateFlow(SessionLoad.Loading(session))))

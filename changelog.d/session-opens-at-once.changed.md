@@ -1,0 +1,1 @@
+A session opens faster. The app keeps the chats you used recently in memory, and loads recently updated sessions in the background while the session list is on screen, so opening one asks your server only for what is new. A quick open shows no spinner. A slow one shows a spinner after a moment, and then the whole chat once.

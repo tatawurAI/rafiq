@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-12-18, by the maintainer. Amends [ADR 0005](0005-reconnect-by-sequence-replay.md) for the first load of a session when you open it. Reconnects still replay over the socket, as ADR 0005 decides.
+Accepted, 2026-12-18, by the maintainer. Amends [ADR 0005](0005-reconnect-by-sequence-replay.md) for the first load of a session when you open it. Reconnects still replay over the socket, as ADR 0005 decides. Amended by [ADR 0022](0022-open-a-session-quickly.md), which keeps the folded chat between opens and shows the spinner only after a moment.
 
 ## Context
 

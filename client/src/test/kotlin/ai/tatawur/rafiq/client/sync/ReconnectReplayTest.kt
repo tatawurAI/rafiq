@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import java.io.IOException
 import java.nio.file.Files
@@ -57,6 +58,7 @@ class ReconnectReplayTest {
                     conditions = conditions,
                     credentials = MutableStateFlow(BridgeCredentials("https://bridge.example.ts.net", "test-token")),
                     scope = backgroundScope,
+                    work = StandardTestDispatcher(testScheduler),
                     nowMs = { testScheduler.currentTime },
                     random = Random(seed = 1),
                 )

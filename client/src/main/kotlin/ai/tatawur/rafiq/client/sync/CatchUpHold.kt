@@ -22,8 +22,11 @@ internal class CatchUpHold(
     var holding: Boolean = true
         private set
 
-    /** What the view shows first. */
-    fun first(): SessionLoad = SessionLoad.Loading(latest.session)
+    /** What the view shows first: the loading state, with no spinner yet. */
+    fun first(): SessionLoad = SessionLoad.Loading(latest.session, showProgress = false)
+
+    /** The load has taken long enough to show a spinner, if it is still going. */
+    fun slow(): SessionLoad? = if (holding) SessionLoad.Loading(latest.session, showProgress = true) else null
 
     /** An event was cached and folded into [next]. */
     fun applied(next: SessionScreenState): SessionLoad? {

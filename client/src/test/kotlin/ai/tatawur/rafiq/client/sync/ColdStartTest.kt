@@ -11,6 +11,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import java.io.IOException
@@ -135,6 +136,7 @@ class ColdStartTest {
         conditions = conditions,
         credentials = pairedWith(),
         scope = backgroundScope,
+        work = StandardTestDispatcher(testScheduler),
         nowMs = { testScheduler.currentTime },
         random = Random(seed = 1),
     )

@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import java.io.IOException
 import java.nio.file.Paths
@@ -75,6 +76,7 @@ class QuietReconnectTest {
                 conditions = FakeConditions(),
                 credentials = MutableStateFlow(BridgeCredentials("https://bridge.example.ts.net", "test-token")),
                 scope = backgroundScope,
+                work = StandardTestDispatcher(testScheduler),
                 nowMs = { testScheduler.currentTime },
                 random = Random(seed = 1),
             )

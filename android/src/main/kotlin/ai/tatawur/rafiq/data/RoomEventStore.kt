@@ -7,11 +7,18 @@ import ai.tatawur.rafiq.protocol.api.SessionSummary
 import ai.tatawur.rafiq.protocol.protocolJson
 
 /** The [EventStore] the app uses, over [CacheDatabase]. Rows that no longer parse are skipped. */
+@Suppress("TooManyFunctions") // One function per EventStore port, and two small codecs beside them.
 class RoomEventStore(
     private val dao: CacheDao,
 ) : EventStore {
-    override suspend fun events(sessionId: String): List<Event> =
-        dao.events(sessionId).mapNotNull { row ->
+    // Every seq is 1 or more, so the events after 0 are all of them.
+    override suspend fun events(sessionId: String): List<Event> = eventsAfter(sessionId, 0)
+
+    override suspend fun eventsAfter(
+        sessionId: String,
+        afterSeq: Long,
+    ): List<Event> =
+        dao.eventsAfter(sessionId, afterSeq).mapNotNull { row ->
             decodeOrNull(row.payloadJson) {
                 Event(
                     row.sessionId,
@@ -21,6 +28,10 @@ class RoomEventStore(
                 )
             }
         }
+
+    override suspend fun lastSeq(sessionId: String): Long = dao.lastSeq(sessionId) ?: 0
+
+    override suspend fun forgetSession(sessionId: String) = dao.deleteEvents(sessionId)
 
     override suspend fun append(event: Event) {
         dao.putEvent(event.toRow())

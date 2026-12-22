@@ -48,6 +48,7 @@ import kotlin.time.Duration.Companion.seconds
  * @property isLoaded false while the session's history loads after you open it. The view then shows a loading
  *   state, and draws the timeline once it is true. It stays true for the life of the view model, also when the
  *   session reloads after the app was in the background.
+ * @property showProgress true once a load has taken long enough to show a spinner. A quick load shows none.
  * @property selectedThread the open tab: the one you picked while it exists, otherwise the main thread.
  * @property tabs the thread tabs the row shows, by [threadTabRow]: active, open or recent threads.
  * @property earlierTabs how many threads wait behind the "earlier" tab, or zero for no such tab.
@@ -71,6 +72,7 @@ import kotlin.time.Duration.Companion.seconds
 data class SessionUiState(
     val screen: SessionScreenState,
     val isLoaded: Boolean = false,
+    val showProgress: Boolean = false,
     val selectedThread: ThreadTab? = null,
     val tabs: List<ThreadTab> = emptyList(),
     val earlierTabs: Int = 0,
@@ -215,6 +217,7 @@ class SessionViewModel(
             SessionUiState(
                 screen = screen,
                 isLoaded = ready != null,
+                showProgress = ready == null && (load as? SessionLoad.Loading)?.showProgress == true,
                 selectedThread = selected,
                 tabs = tabRow.shown,
                 earlierTabs = tabRow.earlier,

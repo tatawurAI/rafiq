@@ -29,6 +29,18 @@ interface EventStore {
     /** Every cached event of [sessionId], in `seq` order. */
     suspend fun events(sessionId: String): List<Event>
 
+    /** The cached events of [sessionId] after [afterSeq], in `seq` order. */
+    suspend fun eventsAfter(
+        sessionId: String,
+        afterSeq: Long,
+    ): List<Event> = events(sessionId).filter { it.seq > afterSeq }
+
+    /** The highest cached `seq` of [sessionId], or 0 when none is cached. */
+    suspend fun lastSeq(sessionId: String): Long = events(sessionId).lastOrNull()?.seq ?: 0
+
+    /** Forgets every cached event of [sessionId], as when your server's log for it no longer matches the cache. */
+    suspend fun forgetSession(sessionId: String)
+
     /** Caches [event]. Storing the same `(session, seq)` again replaces it, so a replay is harmless. */
     suspend fun append(event: Event)
 

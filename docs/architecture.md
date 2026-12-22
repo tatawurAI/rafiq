@@ -57,6 +57,10 @@ The code is Kotlin on both ends, built by one Gradle build. A shared `:protocol`
 
 The bridge keeps an append-only event log per session. Each event has a sequence number (`seq`). On reconnect, the phone sends the last `seq` it saw, and the bridge replays everything after it. This covers dropped signal, folding the phone and app restarts. See [ADR 0005](adr/0005-reconnect-by-sequence-replay.md).
 
+### Opening a session
+
+Opening a session shows a loading state, asks your server for the history after what the app has in one request, and draws the chat once ([ADR 0020](adr/0020-load-a-session-in-one-request.md)). The app keeps the folded chat of recently used sessions in memory, and while the session list is on screen it loads the history of the five most recently updated sessions in the background. So the request at open is usually small, and the chat shows with no spinner: the loading state shows one only after 150 ms ([ADR 0022](adr/0022-open-a-session-quickly.md)).
+
 ## Event model
 
 The event model is the contract between the bridge and the app. It lives in the shared `:protocol` Kotlin module.

@@ -20,14 +20,17 @@ import ai.tatawur.rafiq.protocol.api.HookSetupPreview
 import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
 import ai.tatawur.rafiq.protocol.api.ProjectFolderListing
 import ai.tatawur.rafiq.protocol.api.ProjectsOverview
+import ai.tatawur.rafiq.protocol.api.SessionBacklog
 import ai.tatawur.rafiq.protocol.api.SessionSummary
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
 import ai.tatawur.rafiq.protocol.api.UploadedImage
 import ai.tatawur.rafiq.protocol.protocolJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.ProducerScope
 import kotlinx.coroutines.completeWith
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -39,8 +42,13 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -65,7 +73,9 @@ import kotlin.time.Duration.Companion.seconds
  * - [sessions] shows the cached list, then polls `GET /sessions/summaries` while the app is in the
  *   foreground. [refresh] asks once more at once, and [latestSummaries] holds the newest answer.
  *
- * @param scope lives as long as the app. It only keeps [connection] up to date.
+ * @param scope lives as long as the app. It keeps [connection] up to date and loads, in the background, the history
+ *   of the sessions you are likely to open next.
+ * @param work runs the folding and decoding, which takes a while for a long history, off the screen's thread.
  * @param nowMs the wall clock in milliseconds since the Unix epoch, for [ConnectionState.Offline.retryAtMs].
  * @param onApplied called with each event once it is cached and applied, for debug logging.
  * @param onRejected called with the HTTP status when the bridge refuses a socket handshake for a reason
@@ -79,6 +89,7 @@ class SyncingSessionRepository(
     private val conditions: AppConditions,
     private val credentials: StateFlow<BridgeCredentials?>,
     private val scope: CoroutineScope,
+    private val work: CoroutineDispatcher,
     private val nowMs: () -> Long,
     random: Random = Random.Default,
     private val pollInterval: Duration = 5.seconds,
@@ -88,6 +99,20 @@ class SyncingSessionRepository(
     private val api = BridgeApi(http) { credentials.value }
     private val backoff = Backoff(random)
     private val link = MutableStateFlow<ConnectionState>(ConnectionState.Connecting)
+    private val folds = SessionFolds(store, credentials.value?.baseUrl)
+    private val opening = OpenSessions()
+    private val prefetcher =
+        BacklogPrefetcher(
+            folds,
+            opening,
+            store,
+            load = ::loadQuietly,
+            nowMs = nowMs,
+            firstWaitMs = (pollInterval * 2).inWholeMilliseconds,
+        )
+
+    // How many collectors the session list has: the background loads run only while it is on screen.
+    private val listViews = MutableStateFlow(0)
 
     // While a socket is open or retrying it speaks for the link, and the list poll stays quiet.
     private val openSockets = AtomicInteger(0)
@@ -128,6 +153,28 @@ class SyncingSessionRepository(
                 fetched.update { answer -> answer?.takeIf { it.baseUrl == paired?.baseUrl } }
             }
         }
+        // Folds hold what one server sent. Another server, or none, starts from nothing; a new token does not.
+        scope.launch {
+            credentials.map { it?.baseUrl }.distinctUntilChanged().collect { baseUrl ->
+                folds.pairWith(baseUrl)
+                prefetcher.reset()
+            }
+        }
+        scope.launch(work) { whileAllowed { _ -> prefetchWhileListed() } }
+    }
+
+    /**
+     * Loads in the background after each list answer, while the session list is on screen. An answer older than one
+     * poll interval, as the one left from before the app went to the background, starts nothing.
+     */
+    private suspend fun prefetchWhileListed() {
+        listViews.map { it > 0 }.distinctUntilChanged().collectLatest { listed ->
+            if (!listed) return@collectLatest
+            latestSummaries
+                .filterNotNull()
+                .filter { nowMs() - it.fetchedAtMs <= pollInterval.inWholeMilliseconds }
+                .collect { prefetcher.prefetch(it.summaries) }
+        }
     }
 
     override fun sessions(): Flow<List<SessionListItem>> =
@@ -149,7 +196,8 @@ class SyncingSessionRepository(
                     delay(pollInterval)
                 }
             }
-        }
+        }.onStart { listViews.update { it + 1 } }
+            .onCompletion { listViews.update { it - 1 } }
 
     override suspend fun refresh(): CommandResult<Unit> {
         if (credentials.value == null) return CommandResult.Unauthorized
@@ -161,99 +209,226 @@ class SyncingSessionRepository(
 
     override fun session(sessionId: String): Flow<SessionScreenState> =
         channelFlow {
-            var state = SessionReducer.fold(sessionId, store.events(sessionId))
+            var state = folds.current(sessionId, credentials.value?.baseUrl)
             send(state)
             whileAllowed { paired ->
                 counted {
                     stream(paired, { state }, SocketWatch.None) { next ->
                         state = next
+                        folds.put(next, paired.baseUrl)
                         send(next)
                     }
                 }
             }
-        }
+        }.flowOn(work)
 
     /**
-     * [session] behind a [CatchUpHold], for the session's view (ADR 0020). It loads the history after the cached
-     * `seq` with `GET /sessions/{id}/events`, caches and folds it, shows it once, and only then opens the socket
-     * for what comes next. Without the history in hand, because the bridge predates the route or could not be
-     * reached, the socket replays it instead and the view still sees one state: when the socket has been quiet
-     * for [QUIET_SOCKET], or when the link goes down and the cache is all there is.
+     * [session] behind a [CatchUpHold], for the session's view (ADR 0020, ADR 0022). It starts from the session's
+     * kept fold, so the cached history is not folded again, and always asks your server what is new with
+     * `GET /sessions/{id}/events` before it shows anything: a chat is drawn only once it is known to be current. It
+     * caches and folds the answer, shows it once, and only then opens the socket for what comes next. The loading
+     * state has no spinner for its first [PROGRESS_DELAY], so a quick answer shows none. Without the history in
+     * hand, because the bridge predates the route or could not be reached, the socket replays it instead and the
+     * view still sees one state: when the socket has been quiet for [QUIET_SOCKET], or when the link goes down and
+     * the cache is all there is (ADR 0020).
      */
     override fun openSession(sessionId: String): Flow<SessionLoad> =
         channelFlow {
-            var state = SessionReducer.fold(sessionId, store.events(sessionId))
-            val hold = CatchUpHold(state)
-            // The socket loop and the quiet timer both report to the hold.
-            val lock = Mutex()
-
-            suspend fun show(next: SessionLoad?) {
-                if (next != null) send(next)
+            opening.enter(sessionId)
+            try {
+                showSession(sessionId)
+            } finally {
+                opening.leave(sessionId)
             }
+        }.flowOn(work)
+
+    @Suppress("LongMethod") // One session view's load and socket, kept in one place so their order reads plainly.
+    private suspend fun ProducerScope<SessionLoad>.showSession(sessionId: String) {
+        var state = folds.current(sessionId, credentials.value?.baseUrl)
+        val hold = CatchUpHold(state)
+        // The socket loop and the quiet timer both report to the hold.
+        val lock = Mutex()
+
+        suspend fun show(next: SessionLoad?) {
+            if (next != null) send(next)
+        }
+        if (credentials.value == null) {
+            show(hold.release())
+        } else {
             show(hold.first())
-            if (credentials.value == null) show(hold.release())
-            var quiet: Job? = null
-            val watch =
-                object : SocketWatch {
-                    override fun heard() {
-                        quiet?.cancel()
-                        if (!hold.holding) return
-                        quiet =
-                            launch {
-                                delay(QUIET_SOCKET)
-                                lock.withLock { show(hold.release()) }
-                            }
-                    }
-
-                    override fun closed() {
-                        quiet?.cancel()
-                    }
-
-                    override suspend fun down() {
-                        lock.withLock { show(hold.release()) }
-                    }
-                }
-            whileAllowed { paired ->
-                counted {
-                    val commit: suspend (SessionScreenState) -> Unit = { next ->
-                        state = next
-                        lock.withLock { show(hold.applied(next)) }
-                    }
-                    if (hold.holding) {
-                        link.value = ConnectionState.Connecting
-                        if (loadBacklog(state, commit)) lock.withLock { show(hold.release()) }
-                    }
-                    stream(paired, { state }, watch, commit)
-                }
+            launch {
+                delay(PROGRESS_DELAY)
+                lock.withLock { show(hold.slow()) }
             }
         }
+        var quiet: Job? = null
+        val watch =
+            object : SocketWatch {
+                override fun heard() {
+                    quiet?.cancel()
+                    if (!hold.holding) return
+                    quiet =
+                        launch {
+                            delay(QUIET_SOCKET)
+                            lock.withLock { show(hold.release()) }
+                        }
+                }
+
+                override fun closed() {
+                    quiet?.cancel()
+                }
+
+                override suspend fun down() {
+                    lock.withLock { show(hold.release()) }
+                }
+            }
+        whileAllowed { paired ->
+            counted {
+                val commit: suspend (SessionScreenState) -> Unit = { next ->
+                    state = next
+                    folds.put(next, paired.baseUrl)
+                    lock.withLock { show(hold.applied(next)) }
+                }
+                if (hold.holding) {
+                    link.value = ConnectionState.Connecting
+                    val complete =
+                        folds.inView(sessionId) {
+                            // A background load may have cached part of the history before this view stopped it.
+                            val loaded = folds.current(sessionId, paired.baseUrl)
+                            if (loaded.lastSeq > state.lastSeq) commit(loaded)
+                            loadBacklog(state, confirm = true, commit = commit) == Loaded.COMPLETE
+                        }
+                    if (complete) lock.withLock { show(hold.release()) }
+                }
+                stream(paired, { state }, watch, commit)
+            }
+        }
+    }
 
     /**
      * Loads the history after [start] in as few requests as the bridge allows. Each answer is folded, cached in one
      * write, and passed to [commit] as one state, so nothing reaches the view before it is cached (ADR 0005) and
-     * the phone never holds more than one state per answer. Returns true when that is the whole history the bridge
-     * had, and false when the bridge has no such route, could not be reached, or sent something the fold cannot
-     * continue from. The socket's replay then picks up from the last committed state.
+     * the phone never holds more than one state per answer. The socket's replay picks up from the last committed
+     * state when this ends short of [Loaded.COMPLETE].
+     *
+     * With [confirm], the first request starts one event early, at `start.lastSeq`, and that event must match the
+     * cached one ([continuesCache]). If it does not, your server's log for the session is not the one the cache
+     * holds, as after its history was reset: the cache and fold of the session are dropped. With [reload] the
+     * history then loads from the start; without it the load ends there, and the view loads it when you open it.
      */
+    @Suppress("CyclomaticComplexMethod", "ReturnCount") // One loop over pages, with one exit per way it can end.
     private suspend fun loadBacklog(
         start: SessionScreenState,
+        confirm: Boolean,
+        quiet: Boolean = false,
+        reload: Boolean = true,
         commit: suspend (SessionScreenState) -> Unit,
-    ): Boolean {
+    ): Loaded {
+        val sessionId = start.sessionId
         var state = start
-        var complete = false
-        var more = true
-        while (more) {
-            val page = (api.backlog(start.sessionId, state.lastSeq).noting() as? CommandResult.Ok)?.value ?: break
+        var askAfter = if (confirm) (start.lastSeq - 1).coerceAtLeast(0) else start.lastSeq
+        while (true) {
+            val answer = api.backlog(sessionId, askAfter).let { if (quiet) it else it.noting() }
+            if (answer == CommandResult.NotFound) return Loaded.NOT_FOUND
+            val page = (answer as? CommandResult.Ok)?.value ?: return Loaded.INCOMPLETE
+            // Null when the page cannot tell: an empty page with more to come.
+            val continues = if (askAfter < state.lastSeq) continuesCache(sessionId, askAfter, page) else true
+            if (continues == null) return Loaded.INCOMPLETE
+            if (!continues) {
+                forgetSession(sessionId)
+                if (!reload) return Loaded.INCOMPLETE
+                state = SessionScreenState(sessionId)
+                commit(state)
+                askAfter = 0
+                continue
+            }
             val folded = foldAnswer(state, page.events)
             store.appendAll(folded.applied)
             folded.applied.forEach(onApplied)
             if (folded.applied.isNotEmpty()) commit(folded.state)
             state = folded.state
-            complete = !page.more && !folded.gap
-            // An answer that moved nothing would ask the same question forever.
-            more = page.more && !folded.gap && folded.applied.isNotEmpty()
+            when {
+                folded.gap -> return Loaded.INCOMPLETE
+
+                !page.more -> return Loaded.COMPLETE
+
+                // An answer that moved nothing would ask the same question forever.
+                folded.applied.isEmpty() -> return Loaded.INCOMPLETE
+            }
+            askAfter = state.lastSeq
         }
-        return complete
+    }
+
+    /**
+     * A background load of [sessionId] after [afterSeq] (ADR 0022). A session with a kept fold there folds the answer
+     * into it. Any other is only cached: its history is folded when you open it. A load that moved nothing, although
+     * the list said there was more, counts as [Loaded.INCOMPLETE].
+     */
+    private suspend fun loadQuietly(
+        sessionId: String,
+        afterSeq: Long,
+    ): Loaded {
+        val pairing = credentials.value?.baseUrl
+        val kept = folds.peek(sessionId)?.takeIf { it.lastSeq == afterSeq } ?: return cacheBacklog(sessionId, afterSeq)
+        val loaded = loadBacklog(kept, confirm = true, quiet = true, reload = false) { folds.put(it, pairing) }
+        val moved = (folds.peek(sessionId)?.lastSeq ?: afterSeq) > afterSeq
+        return if (loaded == Loaded.COMPLETE && !moved) Loaded.INCOMPLETE else loaded
+    }
+
+    /**
+     * Caches the history of [sessionId] after [afterSeq] without folding it, for [loadQuietly]. Like the view's load,
+     * it asks from one event early and checks that event against the cache. On a mismatch it drops the session's
+     * cache and leaves the history for the view to load when you open it.
+     */
+    @Suppress("ReturnCount") // One loop over pages, with one exit per way it can end.
+    private suspend fun cacheBacklog(
+        sessionId: String,
+        afterSeq: Long,
+    ): Loaded {
+        var after = afterSeq
+        var askAfter = (afterSeq - 1).coerceAtLeast(0)
+        while (true) {
+            val answer = api.backlog(sessionId, askAfter)
+            if (answer == CommandResult.NotFound) return Loaded.NOT_FOUND
+            val page = (answer as? CommandResult.Ok)?.value ?: return Loaded.INCOMPLETE
+            val continues = askAfter == after || continuesCache(sessionId, askAfter, page) == true
+            if (!continues) {
+                // An empty page with more to come says nothing. Anything else means the log was reset.
+                if (page.events.isNotEmpty() || !page.more) forgetSession(sessionId)
+                return Loaded.INCOMPLETE
+            }
+            val fresh = page.events.filter { it.sessionId == sessionId && it.seq > after }
+            if (fresh.isEmpty()) return Loaded.INCOMPLETE
+            store.appendAll(fresh)
+            fresh.forEach(onApplied)
+            if (!page.more) return Loaded.COMPLETE
+            after = fresh.last().seq
+            askAfter = after
+        }
+    }
+
+    /**
+     * Whether [page], asked for the events after [askedAfter], one before the cache's last, continues the cached log
+     * of [sessionId]: its first event must be the cached one. Null when the page cannot tell, being empty with more
+     * to come. A complete empty page means your server has no such event, so the log is not the cached one.
+     */
+    private suspend fun continuesCache(
+        sessionId: String,
+        askedAfter: Long,
+        page: SessionBacklog,
+    ): Boolean? {
+        val overlap = page.events.firstOrNull()
+        return when {
+            overlap == null && page.more -> null
+            overlap == null -> false
+            else -> overlap == store.eventsAfter(sessionId, askedAfter).firstOrNull()
+        }
+    }
+
+    /** Drops the cached history and fold of [sessionId], whose log on your server is not the one cached. */
+    private suspend fun forgetSession(sessionId: String) {
+        store.forgetSession(sessionId)
+        folds.forget(sessionId)
     }
 
     override suspend fun agents(): CommandResult<List<String>> = api.agents().noting()
@@ -661,6 +836,9 @@ class SyncingSessionRepository(
         // half of silence on an open socket most likely means the replay is over. Best effort: a slow link can
         // pause longer, and the rest then arrives live.
         val QUIET_SOCKET = 1_500.milliseconds
+
+        // A load that answers sooner shows no spinner at all, only the chat (ADR 0022).
+        val PROGRESS_DELAY = 150.milliseconds
     }
 }
 

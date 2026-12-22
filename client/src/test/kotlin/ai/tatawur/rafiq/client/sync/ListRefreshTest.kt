@@ -12,6 +12,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -164,6 +165,7 @@ class ListRefreshTest {
         conditions = FakeConditions(),
         credentials = credentials,
         scope = scope.backgroundScope,
+        work = StandardTestDispatcher(scope.testScheduler),
         nowMs = { scope.testScheduler.currentTime },
         random = Random(seed = 1),
         pollInterval = 1.hours,
@@ -183,7 +185,8 @@ class ListRefreshTest {
 
 /**
  * `GET /sessions/summaries` answering [answer] as it was when the request arrived, or no connection while [down].
- * A request taken by [holdNext] answers only once its gate completes.
+ * A request taken by [holdNext] answers only once its gate completes. A session's history is not this test's
+ * concern, so the background loads a new answer starts find no such route.
  */
 private class FakeSummaries(
     vararg initial: SessionSummary,
@@ -196,6 +199,11 @@ private class FakeSummaries(
     fun holdNext(): CompletableDeferred<Unit> = CompletableDeferred<Unit>().also(gates::addLast)
 
     override suspend fun execute(request: HttpRequest): HttpResponse {
+        if ("/events?after=" in
+            request.url
+        ) {
+            return HttpResponse(404, """{"error":{"code":"not_found","message":"No."}}""")
+        }
         check(request.url.endsWith("/sessions/summaries")) { "Unexpected request $request" }
         requests++
         val body = protocolJson.encodeToString(ListSerializer(SessionSummary.serializer()), answer)

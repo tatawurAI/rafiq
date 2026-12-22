@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.transformWhile
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import java.io.IOException
@@ -47,7 +48,8 @@ class CatchUpTest {
             assertEquals(whole, ready.state)
             // The first draw shows the final status, not a working line from the middle of the history.
             assertEquals(AgentState.DONE, ready.state.mainThread?.status)
-            assertEquals(listOf(2L), bridge.requestedAfter)
+            // One event early, to check the cache still matches your server's log.
+            assertEquals(listOf(1L), bridge.requestedAfter)
             assertEquals(log.map { it.seq }, store.events(SESSION).map { it.seq })
         }
 
@@ -77,7 +79,7 @@ class CatchUpTest {
             val seen = repository.openSession(SESSION).untilReady()
 
             assertEquals(listOf("Loading", "Ready($lastSeq)"), seen.map { it.describe() })
-            assertEquals(listOf(2L, 152L, 302L), bridge.requestedAfter)
+            assertEquals(listOf(1L, 151L, 301L), bridge.requestedAfter)
         }
 
     @Test
@@ -88,7 +90,7 @@ class CatchUpTest {
 
             val seen = repository.openSession(SESSION).untilReady()
 
-            assertEquals(listOf("Loading", "Ready($lastSeq)"), seen.map { it.describe() })
+            assertEquals(listOf("Loading", "Loading+spinner", "Ready($lastSeq)"), seen.map { it.describe() })
             assertEquals(whole, assertIs<SessionLoad.Ready>(seen.last()).state)
             assertEquals(listOf(2L), source.requestedAfter)
             assertEquals(1_500, testScheduler.currentTime, "shown after a second and a half of quiet")
@@ -116,7 +118,7 @@ class CatchUpTest {
 
             val seen = repository.openSession(SESSION).untilReady()
 
-            assertEquals(listOf("Loading", "Ready($lastSeq)"), seen.map { it.describe() })
+            assertEquals(listOf("Loading", "Loading+spinner", "Ready($lastSeq)"), seen.map { it.describe() })
             assertEquals(listOf(49L), source.requestedAfter)
             assertEquals(log.map { it.seq }, store.events(SESSION).map { it.seq })
         }
@@ -137,7 +139,7 @@ class CatchUpTest {
 
             val seen = repository.openSession(SESSION).untilReady()
 
-            assertEquals(listOf("Loading", "Ready($lastSeq)"), seen.map { it.describe() })
+            assertEquals(listOf("Loading", "Loading+spinner", "Ready($lastSeq)"), seen.map { it.describe() })
             assertEquals(1, requests.size, requests.toString())
             assertEquals(listOf(2L), source.requestedAfter, "the socket replayed instead")
         }
@@ -164,7 +166,7 @@ class CatchUpTest {
 
             val seen = repository.openSession(SESSION).untilReady()
 
-            assertEquals(listOf("Loading", "Ready($lastSeq)"), seen.map { it.describe() })
+            assertEquals(listOf("Loading", "Loading+spinner", "Ready($lastSeq)"), seen.map { it.describe() })
             assertEquals(listOf(2L), source.requestedAfter)
         }
 
@@ -195,6 +197,7 @@ class CatchUpTest {
             conditions = FakeConditions(),
             credentials = pairedWith(),
             scope = backgroundScope,
+            work = StandardTestDispatcher(testScheduler),
             nowMs = { testScheduler.currentTime },
             random = Random(seed = 1),
         )
@@ -208,7 +211,7 @@ class CatchUpTest {
 
     private fun SessionLoad.describe(): String =
         when (this) {
-            is SessionLoad.Loading -> "Loading"
+            is SessionLoad.Loading -> if (showProgress) "Loading+spinner" else "Loading"
             is SessionLoad.Ready -> "Ready(${state.lastSeq})"
         }
 

@@ -17,6 +17,7 @@ import ai.tatawur.rafiq.protocol.api.PreviewErrorCodes
 import ai.tatawur.rafiq.protocol.api.PreviewOpenResponse
 import ai.tatawur.rafiq.protocol.api.SignInRefusal
 import ai.tatawur.rafiq.protocol.api.UploadedImage
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import java.io.IOException
 import kotlin.random.Random
@@ -60,6 +61,7 @@ class BridgeApiTest {
                     conditions = FakeConditions(),
                     credentials = pairedWith(),
                     scope = backgroundScope,
+                    work = StandardTestDispatcher(testScheduler),
                     nowMs = { testScheduler.currentTime },
                     random = Random(seed = 1),
                 )
@@ -82,6 +84,7 @@ class BridgeApiTest {
                     conditions = FakeConditions(),
                     credentials = pairedWith(),
                     scope = backgroundScope,
+                    work = StandardTestDispatcher(testScheduler),
                     nowMs = { testScheduler.currentTime },
                     random = Random(seed = 1),
                 )

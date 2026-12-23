@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed, 2026-12-21. Amends the note in [ADR 0013](0013-agents-in-tmux.md) that the bridge "keys chat history by session, never by pane alone": a tmux session's chat keeps every conversation its panes ran, and marks where each new one starts.
+Proposed, 2026-12-21. Amends the note in [ADR 0013](0013-agents-in-tmux.md) that the bridge "keys chat history by session, never by pane alone": a tmux session's chat keeps every conversation its panes ran, and marks where each new one starts. Amended by [ADR 0023](0023-keep-only-the-current-conversation.md): the app lets an earlier conversation's items go and reads them back from its cache when you open the row.
 
 ## Context
 

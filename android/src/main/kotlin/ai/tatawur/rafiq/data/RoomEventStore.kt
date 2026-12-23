@@ -17,16 +17,17 @@ class RoomEventStore(
     override suspend fun eventsAfter(
         sessionId: String,
         afterSeq: Long,
-    ): List<Event> =
-        dao.eventsAfter(sessionId, afterSeq).mapNotNull { row ->
-            decodeOrNull(row.payloadJson) {
-                Event(
-                    row.sessionId,
-                    row.seq,
-                    row.timestampMs,
-                    protocolJson.decodeFromString(EventPayload.serializer(), it),
-                )
-            }
+    ): List<Event> = dao.eventsAfter(sessionId, afterSeq).mapNotNull { it.toEvent() }
+
+    override suspend fun eventsPage(
+        sessionId: String,
+        afterSeq: Long,
+        limit: Int,
+    ): List<Event> = dao.eventsPage(sessionId, afterSeq, limit).mapNotNull { it.toEvent() }
+
+    private fun EventRow.toEvent(): Event? =
+        decodeOrNull(payloadJson) {
+            Event(sessionId, seq, timestampMs, protocolJson.decodeFromString(EventPayload.serializer(), it))
         }
 
     override suspend fun lastSeq(sessionId: String): Long = dao.lastSeq(sessionId) ?: 0

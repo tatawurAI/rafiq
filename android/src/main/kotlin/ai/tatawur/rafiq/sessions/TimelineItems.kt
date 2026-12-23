@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -261,7 +262,9 @@ private fun PlainNotice(
 
 /**
  * The row that holds a thread's earlier conversations, at the top of its chat. Tapping it shows them below it, or
- * folds them again. A divider under the closed row marks where the current conversation starts.
+ * folds them again. A divider under the closed row marks where the current conversation starts. While the open row
+ * reads them from the cache it shows a spinner, and a line under it says how many of the oldest messages it leaves
+ * out.
  */
 @Composable
 fun EarlierConversationRow(
@@ -290,11 +293,28 @@ fun EarlierConversationRow(
                 style = MaterialTheme.typography.labelLarge,
                 color = colors.textMuted,
             )
-            Icon(
-                painter = painterResource(if (item.expanded) R.drawable.ic_chevron_up else R.drawable.ic_chevron_down),
-                contentDescription = null,
-                modifier = Modifier.size(spacing.icon),
-                tint = colors.textMuted,
+            if (item.loading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(spacing.icon),
+                    color = colors.textMuted,
+                    strokeWidth = spacing.hairline * 2,
+                )
+            } else {
+                Icon(
+                    painter =
+                        painterResource(if (item.expanded) R.drawable.ic_chevron_up else R.drawable.ic_chevron_down),
+                    contentDescription = null,
+                    modifier = Modifier.size(spacing.icon),
+                    tint = colors.textMuted,
+                )
+            }
+        }
+        if (item.notShown > 0) {
+            Text(
+                text = pluralStringResource(R.plurals.earlier_conversation_not_shown, item.notShown, item.notShown),
+                modifier = Modifier.padding(bottom = spacing.small),
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.textMuted,
             )
         }
         if (!item.expanded) HorizontalDivider(color = colors.border, thickness = spacing.hairline)
@@ -313,6 +333,28 @@ private fun EarlierConversationRowPreview() {
                 )
                 EarlierConversationRow(
                     TimelineItem.EarlierConversation("earlier:main", 1, "main", messages = 1, expanded = true),
+                    onToggle = {},
+                )
+                EarlierConversationRow(
+                    TimelineItem.EarlierConversation(
+                        "earlier:main",
+                        1,
+                        "main",
+                        messages = 1_240,
+                        expanded = true,
+                        loading = true,
+                    ),
+                    onToggle = {},
+                )
+                EarlierConversationRow(
+                    TimelineItem.EarlierConversation(
+                        "earlier:main",
+                        1,
+                        "main",
+                        messages = 1_240,
+                        expanded = true,
+                        notShown = 1_118,
+                    ),
                     onToggle = {},
                 )
             }

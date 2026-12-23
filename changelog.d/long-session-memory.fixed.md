@@ -1,0 +1,1 @@
+A session with a very long history, such as a tmux pane that ran for a week, now opens quickly instead of running out of memory. Tapping "Earlier conversation" reads the earlier chat back from your phone, and on a very long one says how many of the oldest messages it leaves out.

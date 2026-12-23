@@ -59,6 +59,22 @@ interface SessionRepository {
      */
     fun openSession(sessionId: String): Flow<SessionLoad> = session(sessionId).map { SessionLoad.Ready(it) }
 
+    /**
+     * The earlier conversations of [threadId] in [state], for its open "Earlier conversation" row. The state keeps
+     * only the current conversation, so they are read back from the cache (ADR 0023). Never throws: a cache that
+     * cannot be read gives no items, with every message counted as not shown. A repository with no cache gives that.
+     */
+    suspend fun earlierConversation(
+        state: SessionScreenState,
+        threadId: String,
+    ): EarlierHistory =
+        EarlierHistory(
+            threadId = threadId,
+            start = state.conversationStarts[threadId] ?: 0,
+            timelines = emptyMap(),
+            notShown = state.earlier[threadId]?.messages ?: 0,
+        )
+
     /** The agents the bridge can start, for "New session". */
     suspend fun agents(): CommandResult<List<String>>
 

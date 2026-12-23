@@ -3,6 +3,7 @@ package ai.tatawur.rafiq.sessions
 import ai.tatawur.rafiq.client.ApprovalCard
 import ai.tatawur.rafiq.client.CommandResult
 import ai.tatawur.rafiq.client.ConnectionState
+import ai.tatawur.rafiq.client.EarlierHistory
 import ai.tatawur.rafiq.client.EchoState
 import ai.tatawur.rafiq.client.PortOpen
 import ai.tatawur.rafiq.client.PromptEcho
@@ -122,10 +123,10 @@ data class SessionUiState(
     /** Whether the main thread has any message yet. A session without one has not run a turn. */
     val mainHasMessages: Boolean
         get() =
-            screen.mainThread
-                ?.let { screen.timelines[it.id] }
-                .orEmpty()
-                .any { it is TimelineItem.Message }
+            screen.mainThread?.let { main ->
+                screen.timelines[main.id].orEmpty().any { it is TimelineItem.Message } ||
+                    (screen.earlier[main.id]?.messages ?: 0) > 0
+            } == true
 
     /** The main thread can be stopped, for the "Stop" quick reply. */
     val canStopMain: Boolean
@@ -174,6 +175,8 @@ class SessionViewModel(
         val showEarlierTabs: Boolean = false,
         // Threads whose earlier conversation you opened, with the conversation start they had then.
         val expandedEarlier: Map<String, Long> = emptyMap(),
+        // What those conversations held, read back from the cache, until the row folds again (ADR 0023).
+        val earlierRead: Map<String, EarlierHistory> = emptyMap(),
         val draft: String = "",
         val draftVersion: Int = 0,
         val sending: Boolean = false,
@@ -204,6 +207,9 @@ class SessionViewModel(
     // loading again: the view keeps showing this until the new load is ready, never the loading state.
     private var lastReady: SessionScreenState? = null
 
+    // The read of each thread's earlier conversation still on its way, so folding the row again stops it.
+    private val earlierReads = mutableMapOf<String, Job>()
+
     val state: StateFlow<SessionUiState> =
         combine(repository.openSession(sessionId), local, repository.connection) { load, local, connection ->
             val ready = (load as? SessionLoad.Ready)?.state?.also { lastReady = it } ?: lastReady
@@ -231,8 +237,12 @@ class SessionViewModel(
                 earlierTabs = tabRow.earlier,
                 timeline =
                     selected
-                        ?.let { screen.chatTimeline(it.id, screen.earlierExpanded(it.id, local.expandedEarlier)) }
-                        .orEmpty(),
+                        ?.let {
+                            // A subagent of an earlier conversation shows what its owner's open row read.
+                            val history =
+                                local.earlierRead[it.id] ?: screen.earlierThreads[it.id]?.let(local.earlierRead::get)
+                            screen.chatTimeline(it.id, screen.earlierExpanded(it.id, local.expandedEarlier), history)
+                        }.orEmpty(),
                 pinned = screen.openApprovals.lastOrNull(),
                 draft = local.draft,
                 draftVersion = local.draftVersion,
@@ -305,7 +315,26 @@ class SessionViewModel(
      */
     fun toggleEarlierConversation(threadId: String) {
         val screen = state.value.screen
-        local.update { it.copy(expandedEarlier = screen.toggleEarlier(threadId, it.expandedEarlier)) }
+        local.update {
+            it.copy(
+                expandedEarlier = screen.toggleEarlier(threadId, it.expandedEarlier),
+                earlierRead = it.earlierRead - threadId,
+            )
+        }
+        earlierReads.remove(threadId)?.cancel()
+        if (!screen.earlierExpanded(threadId, local.value.expandedEarlier)) return
+        // The fold keeps only the current conversation, so the earlier ones are read back from the cache.
+        earlierReads[threadId] =
+            viewModelScope.launch {
+                val history = repository.earlierConversation(screen, threadId)
+                local.update { now ->
+                    if (now.expandedEarlier[threadId] == history.start) {
+                        now.copy(earlierRead = now.earlierRead + (threadId to history))
+                    } else {
+                        now
+                    }
+                }
+            }
     }
 
     fun updateDraft(text: String) {

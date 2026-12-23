@@ -49,6 +49,13 @@ abstract class CacheDao {
         afterSeq: Long,
     ): List<EventRow>
 
+    @Query("SELECT * FROM events WHERE session_id = :sessionId AND seq > :afterSeq ORDER BY seq LIMIT :limit")
+    abstract suspend fun eventsPage(
+        sessionId: String,
+        afterSeq: Long,
+        limit: Int,
+    ): List<EventRow>
+
     @Query("SELECT MAX(seq) FROM events WHERE session_id = :sessionId")
     abstract suspend fun lastSeq(sessionId: String): Long?
 

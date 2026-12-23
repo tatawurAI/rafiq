@@ -104,6 +104,8 @@ data class ThreadTab(
  *   of that thread from before it belong to an earlier conversation, and [chatTimeline] folds them.
  * @property earlierThreads the subagent threads of an earlier conversation, each mapped to the thread whose
  *   conversation started it. The tab row leaves them out until you open that earlier conversation.
+ * @property earlier what each thread's earlier conversations held, keyed by thread id. Their items are not kept in
+ *   [timelines]: a new conversation lets them go, and opening its row reads them from the cache (ADR 0023).
  */
 data class SessionScreenState(
     val sessionId: String,
@@ -119,6 +121,7 @@ data class SessionScreenState(
     val threadActivityMs: Map<String, Long> = emptyMap(),
     val conversationStarts: Map<String, Long> = emptyMap(),
     val earlierThreads: Map<String, String> = emptyMap(),
+    val earlier: Map<String, EarlierFold> = emptyMap(),
 ) {
     /** The main thread, once its `thread_updated` event has arrived. Prompts go to it. */
     val mainThread: ThreadTab?
@@ -144,6 +147,41 @@ data class SessionScreenState(
                 mainThread?.let { it.status != AgentState.WORKING } ?: false
             }
 }
+
+/**
+ * What a thread's earlier conversations held when a new one let their items go (ADR 0023). The live cards among
+ * them stay in the timeline, so this counts only the items that went.
+ *
+ * @property items how many items went, the thread's own and its earlier subagents'.
+ * @property messages how many of the thread's own items that went are messages, for the row's count.
+ * @property firstSeq the `seq` of the oldest of the thread's own items that went, or [Long.MAX_VALUE] for none.
+ * @property starts the `seq` of each `conversation_started` on the thread, oldest first. An earlier conversation runs
+ *   from one start, or from the start of the log, up to the next.
+ */
+data class EarlierFold(
+    val items: Int = 0,
+    val messages: Int = 0,
+    val firstSeq: Long = Long.MAX_VALUE,
+    val starts: List<Long> = emptyList(),
+)
+
+/**
+ * A thread's earlier conversations as read back from the cache when you open their row. The view holds it while the
+ * row is open and lets it go when the row folds.
+ *
+ * @property threadId the thread whose row was opened.
+ * @property start the thread's [SessionScreenState.conversationStarts] it was read for. A newer conversation makes it
+ *   stale.
+ * @property timelines the earlier items of the thread and of its subagents, keyed by thread id, oldest first.
+ * @property notShown how many of the thread's earlier messages were left out: the oldest conversations, when all of
+ *   them would hold more than the phone should, or all of them, when the cache could not be read.
+ */
+data class EarlierHistory(
+    val threadId: String,
+    val start: Long,
+    val timelines: Map<String, List<TimelineItem>>,
+    val notShown: Int,
+)
 
 /**
  * One entry in a thread's timeline. An item keeps its place when a later event with the same [key]
@@ -198,6 +236,8 @@ sealed interface TimelineItem {
      * @property threadId the thread it belongs to.
      * @property messages how many messages the earlier conversations hold.
      * @property expanded true while you have it open, with the earlier items following it.
+     * @property loading true while it is open and its items are still being read from the cache.
+     * @property notShown how many of its messages the open row leaves out. See [EarlierHistory.notShown].
      */
     data class EarlierConversation(
         override val key: String,
@@ -205,6 +245,8 @@ sealed interface TimelineItem {
         val threadId: String,
         val messages: Int,
         val expanded: Boolean,
+        val loading: Boolean = false,
+        val notShown: Int = 0,
     ) : TimelineItem
 
     /**

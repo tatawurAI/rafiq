@@ -1,0 +1,80 @@
+package ai.tatawur.rafiq.client
+
+import kotlinx.collections.immutable.PersistentList
+import kotlinx.collections.immutable.PersistentMap
+import kotlinx.collections.immutable.persistentHashMapOf
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toPersistentList
+
+/**
+ * One thread's timeline as the reducer keeps it: a persistent list with an index from each item's type and key to
+ * its place. An event adds or replaces an item in about constant time and shares the rest with the state before it,
+ * so folding a long history is not quadratic in its length (ADR 0023). To everything else it is a plain read-only
+ * list, and it equals any list with the same items.
+ */
+internal class Timeline private constructor(
+    private val items: PersistentList<TimelineItem>,
+    private val places: PersistentMap<Slot, Int>,
+) : AbstractList<TimelineItem>() {
+    override val size: Int get() = items.size
+
+    override fun get(index: Int): TimelineItem = items[index]
+
+    /** Where the item of type [T] with [key] is, or -1. Keys are only unique within one item type. */
+    inline fun <reified T : TimelineItem> indexOfKey(key: String): Int = placeOf(T::class.java, key)
+
+    fun placeOf(
+        type: Class<out TimelineItem>,
+        key: String,
+    ): Int = places[Slot(type, key)] ?: -1
+
+    /** This timeline with [item] at the end. */
+    fun add(item: TimelineItem): Timeline = Timeline(items.add(item), places.put(Slot.of(item), items.size))
+
+    /** This timeline with [item] at [index], or this same timeline when it already holds an equal item there. */
+    fun set(
+        index: Int,
+        item: TimelineItem,
+    ): Timeline {
+        val old = items[index]
+        if (old == item) return this
+        val moved = if (Slot.of(old) == Slot.of(item)) places else places.remove(Slot.of(old))
+        return Timeline(items.set(index, item), moved.put(Slot.of(item), index))
+    }
+
+    /** This timeline with [change] applied to each item, or this same timeline when it changed none. */
+    fun mapItems(change: (TimelineItem) -> TimelineItem): Timeline {
+        var next = this
+        items.forEachIndexed { index, item -> next = next.set(index, change(item)) }
+        return next
+    }
+
+    /** This timeline without the items [drop] matches, or this same timeline when it matches none. */
+    fun removeItems(drop: (TimelineItem) -> Boolean): Timeline =
+        if (items.none(drop)) this else of(items.filterNot(drop))
+
+    /** The type and key an item is found by. */
+    data class Slot(
+        val type: Class<out TimelineItem>,
+        val key: String,
+    ) {
+        companion object {
+            fun of(item: TimelineItem) = Slot(item.javaClass, item.key)
+        }
+    }
+
+    companion object {
+        val EMPTY = Timeline(persistentListOf(), persistentHashMapOf())
+
+        /** [list] as a [Timeline], without a copy when it is one already. */
+        fun of(list: List<TimelineItem>): Timeline =
+            list as? Timeline
+                ?: Timeline(
+                    list.toPersistentList(),
+                    // Should two items share a slot, the first one is found, as a search from the start would.
+                    list.withIndex().reversed().fold(persistentHashMapOf()) { places, (index, item) ->
+                        places.put(Slot.of(item), index)
+                    },
+                )
+    }
+}

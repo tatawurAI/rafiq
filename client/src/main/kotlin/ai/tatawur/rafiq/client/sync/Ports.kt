@@ -26,14 +26,28 @@ data class BridgeCredentials(
 
 /** The app's offline copy of what the bridge sent. Every flow in the app starts from it. */
 interface EventStore {
-    /** Every cached event of [sessionId], in `seq` order. */
+    /**
+     * Every cached event of [sessionId], in `seq` order. A long history does not fit in memory at once, so the app
+     * reads one with [eventsPage] (ADR 0023).
+     */
     suspend fun events(sessionId: String): List<Event>
 
-    /** The cached events of [sessionId] after [afterSeq], in `seq` order. */
+    /** The cached events of [sessionId] after [afterSeq], in `seq` order. Unbounded, like [events]. */
     suspend fun eventsAfter(
         sessionId: String,
         afterSeq: Long,
     ): List<Event> = events(sessionId).filter { it.seq > afterSeq }
+
+    /**
+     * At most [limit] cached events of [sessionId] after [afterSeq], in `seq` order. Folding a history page by page
+     * holds one page in memory, not the whole history. A page shorter than [limit] can still have more after it, when
+     * the store skipped a row it could not read.
+     */
+    suspend fun eventsPage(
+        sessionId: String,
+        afterSeq: Long,
+        limit: Int,
+    ): List<Event> = eventsAfter(sessionId, afterSeq).take(limit)
 
     /** The highest cached `seq` of [sessionId], or 0 when none is cached. */
     suspend fun lastSeq(sessionId: String): Long = events(sessionId).lastOrNull()?.seq ?: 0

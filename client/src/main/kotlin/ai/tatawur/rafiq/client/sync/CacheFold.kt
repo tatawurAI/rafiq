@@ -141,7 +141,7 @@ private fun SessionScreenState.keptWithin(
     ) to over
 }
 
-/** What one earlier conversation left: its [items] by thread, their [bytes] by the estimate, and whether it was [cut]. */
+/** What one earlier conversation left: its [items] by thread, their [bytes] by the estimate, and if it was [cut]. */
 private class ConversationRead(
     val items: Map<String, List<TimelineItem>>,
     val bytes: Long,

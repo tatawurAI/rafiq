@@ -343,8 +343,8 @@ class SessionViewModel(
                 previews = local.previews,
             )
         }
-            // Built off the main thread. A burst of streamed tokens does not queue builds: the screen gets the latest.
-            .conflate()
+            // Built off the main thread. The state flow keeps only the latest, and the conflated session updates above
+            // keep a burst of streamed tokens from queueing builds.
             .flowOn(listDispatcher)
             .stateIn(
                 viewModelScope,
@@ -510,7 +510,9 @@ class SessionViewModel(
         val draft = local.value.draft
         val image = local.value.attachment
         if (draft.isBlank() && image == null) return
-        prompt(if (state.value.inTmux) draft else draft.trim(), clearDraft = true, image = image)
+        // Read once: a newer state can land from the list thread at any moment.
+        val inTmux = state.value.inTmux
+        prompt(if (inTmux) draft else draft.trim(), clearDraft = true, image = image, inTmux = inTmux)
     }
 
     /**
@@ -797,14 +799,17 @@ class SessionViewModel(
     suspend fun terminalHistory(window: Int?): CommandResult<TerminalHistory> =
         repository.terminalHistory(sessionId, window, Scrollback.HISTORY_LINES)
 
-    /** Sends [text], with [image] uploaded first when there is one. Nothing is sent when the upload fails. */
+    /**
+     * Sends [text], with [image] uploaded first when there is one. Nothing is sent when the upload fails. [inTmux] is
+     * the state the caller read, so one prompt never sees two different states.
+     */
     private fun prompt(
         text: String,
         clearDraft: Boolean,
         image: PreparedImage? = null,
+        inTmux: Boolean = state.value.inTmux,
     ) {
         if (local.value.sending) return
-        val inTmux = state.value.inTmux
         val clientId = newClientId()
         local.update { it.copy(sending = true, refusal = null) }
         viewModelScope.launch {

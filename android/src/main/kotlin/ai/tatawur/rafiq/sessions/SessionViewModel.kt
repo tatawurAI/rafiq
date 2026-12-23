@@ -4,6 +4,7 @@ import ai.tatawur.rafiq.client.ApprovalCard
 import ai.tatawur.rafiq.client.CommandResult
 import ai.tatawur.rafiq.client.ConnectionState
 import ai.tatawur.rafiq.client.EarlierHistory
+import ai.tatawur.rafiq.client.EarlierPage
 import ai.tatawur.rafiq.client.EchoState
 import ai.tatawur.rafiq.client.PortOpen
 import ai.tatawur.rafiq.client.PromptEcho
@@ -15,6 +16,7 @@ import ai.tatawur.rafiq.client.ThreadTab
 import ai.tatawur.rafiq.client.TimelineItem
 import ai.tatawur.rafiq.client.chatTimeline
 import ai.tatawur.rafiq.client.earlierExpanded
+import ai.tatawur.rafiq.client.heldBytes
 import ai.tatawur.rafiq.client.hiddenThreads
 import ai.tatawur.rafiq.client.promptEchoes
 import ai.tatawur.rafiq.client.serverNowMs
@@ -52,6 +54,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -190,6 +193,8 @@ class SessionViewModel(
         val expandedEarlier: Map<String, Long> = emptyMap(),
         // What those conversations held, read back from the cache, until the row folds again (ADR 0023).
         val earlierRead: Map<String, EarlierHistory> = emptyMap(),
+        // The page of an open earlier conversation being read, for "Load older" or "Load newer".
+        val earlierPaging: Map<String, EarlierPage> = emptyMap(),
         val draft: String = "",
         val draftVersion: Int = 0,
         val sending: Boolean = false,
@@ -236,6 +241,7 @@ class SessionViewModel(
         val threadId: String?,
         val expanded: Boolean,
         val history: Same<EarlierHistory>?,
+        val paging: EarlierPage?,
     )
 
     /** [value], equal only to the very same object. */
@@ -265,10 +271,11 @@ class SessionViewModel(
         // A subagent of an earlier conversation shows what its owner's open row read.
         val history =
             threadId?.let { local.earlierRead[it] ?: screen.earlierThreads[it]?.let(local.earlierRead::get) }
-        val inputs = ChatInputs(Same(screen), threadId, expanded, history?.let(::Same))
+        val paging = threadId?.let(local.earlierPaging::get)
+        val inputs = ChatInputs(Same(screen), threadId, expanded, history?.let(::Same), paging)
         lastChat?.takeIf { it.inputs == inputs }?.let { return it }
         chatBuildCount.incrementAndGet()
-        val items = threadId?.let { screen.chatTimeline(it, expanded, history) }.orEmpty()
+        val items = threadId?.let { screen.chatTimeline(it, expanded, history, paging) }.orEmpty()
         return ChatList(inputs, items, groupSteps(items)).also { lastChat = it }
     }
 
@@ -405,6 +412,7 @@ class SessionViewModel(
             it.copy(
                 expandedEarlier = screen.toggleEarlier(threadId, it.expandedEarlier),
                 earlierRead = it.earlierRead - threadId,
+                earlierPaging = it.earlierPaging - threadId,
             )
         }
         earlierReads.remove(threadId)?.job?.cancel()
@@ -435,6 +443,100 @@ class SessionViewModel(
         job.start()
     }
 
+    /**
+     * You tapped "Load older" or "Load newer" in a thread's open earlier conversation: its window moves by a page
+     * (ADR 0023). The window lets go of its far end first, and the row shows that smaller window while the page is
+     * read, so the window it let go of is not held beside the page. A tap while a read for the thread is on its way,
+     * or with nothing to read that way, does nothing. A tap on a window a newer conversation already made stale
+     * reads nothing. A read that comes back after the row folded, a newer conversation started or the window changed
+     * is dropped.
+     */
+    fun loadEarlierPage(
+        threadId: String,
+        page: EarlierPage,
+    ) {
+        val window =
+            local.value.earlierRead[threadId]
+                ?.takeIf { if (page == EarlierPage.OLDER) it.hasOlder else it.hasNewer }
+                ?.takeUnless { earlierReads.containsKey(threadId) }
+                ?: return
+        val screen = state.value.screen
+        local.update { it.copy(earlierPaging = it.earlierPaging + (threadId to page)) }
+        // Handed to the job and taken out of this holder there, so nothing keeps the window it lets go of alive
+        // while the page is read.
+        val source = AtomicReference(window)
+        val job =
+            viewModelScope.launch(start = CoroutineStart.LAZY) {
+                val kept = makeRoom(threadId, page, source) ?: return@launch
+                // The item just above "Load newer". Once newer ones land below it, the list brings it into view, so
+                // you read on from where you were, also when the oldest items you scrolled past went at once.
+                val anchor = if (page == EarlierPage.NEWER) kept.timelines[threadId]?.lastOrNull()?.key else null
+                val moved = repository.earlierPage(screen, kept, page)
+                local.update { now ->
+                    // By identity: the window it moved must still be the one the row shows.
+                    if (now.earlierRead[threadId] === kept) {
+                        now.copy(
+                            earlierRead = now.earlierRead + (threadId to moved),
+                            earlierPaging = now.earlierPaging - threadId,
+                            scrollToKey = anchor?.takeIf { moved.failed == null } ?: now.scrollToKey,
+                        )
+                    } else {
+                        now
+                    }
+                }
+            }
+        // Only a tap on the main thread starts a read, so none started since the check above.
+        val read = EarlierRead(window.start, job)
+        earlierReads[threadId] = read
+        // The newest state can be ahead of the screen this was tapped on, with a newer conversation whose list is
+        // still being built. Its window is stale: no page is read for it, and it goes.
+        if (lastReady?.conversationStarts?.get(threadId) != window.start) {
+            earlierReads.remove(threadId, read)
+            job.cancel()
+            local.update { now ->
+                now.copy(
+                    earlierRead =
+                        if (now.earlierRead[threadId] ===
+                            window
+                        ) {
+                            now.earlierRead - threadId
+                        } else {
+                            now.earlierRead
+                        },
+                    earlierPaging = now.earlierPaging - threadId,
+                )
+            }
+            return
+        }
+        job.invokeOnCompletion { earlierReads.remove(threadId, read) }
+        job.start()
+    }
+
+    /**
+     * The window in [source] with room made for [page], off the main thread, and shown in its place, so the row
+     * shows the smaller window while the page is read. A failed read is cleared, so the spinner and "Couldn't read"
+     * never show together. Null when the row no longer shows that window.
+     */
+    private suspend fun makeRoom(
+        threadId: String,
+        page: EarlierPage,
+        source: AtomicReference<EarlierHistory>,
+    ): EarlierHistory? {
+        val window = source.getAndSet(null) ?: return null
+        val kept = repository.earlierRoom(window, page).let { if (it.failed == null) it else it.copy(failed = null) }
+        var shown = false
+        local.update { now ->
+            shown = now.earlierRead[threadId] === window
+            if (shown) now.copy(earlierRead = now.earlierRead + (threadId to kept)) else now
+        }
+        return kept.takeIf { shown }
+    }
+
+    /** What the earlier conversations this view holds come to, by the estimate of ADR 0022. For tests of memory. */
+    internal val earlierHeldBytes: Long get() =
+        local.value.earlierRead.values
+            .sumOf { it.heldBytes() }
+
     /** How many threads' earlier conversations this view holds in memory now. For tests of letting them go. */
     internal val earlierHeld: Int get() = local.value.earlierRead.size
 
@@ -455,13 +557,12 @@ class SessionViewModel(
             }
         ) {
             local.update { now ->
-                now.copy(
-                    earlierRead =
-                        now.earlierRead.filter { (threadId, history) ->
-                            screen.conversationStarts[threadId] ==
-                                history.start
-                        },
-                )
+                val kept =
+                    now.earlierRead.filter { (threadId, history) ->
+                        screen.conversationStarts[threadId] ==
+                            history.start
+                    }
+                now.copy(earlierRead = kept, earlierPaging = now.earlierPaging.filterKeys { it in kept })
             }
         }
     }

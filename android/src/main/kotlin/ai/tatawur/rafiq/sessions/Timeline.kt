@@ -3,6 +3,7 @@ package ai.tatawur.rafiq.sessions
 import ai.tatawur.rafiq.R
 import ai.tatawur.rafiq.client.ApprovalCard
 import ai.tatawur.rafiq.client.ConnectionState
+import ai.tatawur.rafiq.client.EarlierPage
 import ai.tatawur.rafiq.client.SessionScreenState
 import ai.tatawur.rafiq.client.ThreadTab
 import ai.tatawur.rafiq.client.TimelineItem
@@ -192,7 +193,15 @@ private fun TimelineEntry(
         }
 
         is TimelineItem.EarlierConversation -> {
-            EarlierConversationRow(item, onToggle = { onToggleEarlier(item.threadId) })
+            EarlierConversationRow(
+                item,
+                onToggle = { onToggleEarlier(item.threadId) },
+                onLoadOlder = { actions.onLoadEarlierPage(item.threadId, EarlierPage.OLDER) },
+            )
+        }
+
+        is TimelineItem.EarlierNewer -> {
+            EarlierNewerRow(item, onLoadNewer = { actions.onLoadEarlierPage(item.threadId, EarlierPage.NEWER) })
         }
     }
 }

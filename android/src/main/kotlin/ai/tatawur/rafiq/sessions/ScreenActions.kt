@@ -3,6 +3,7 @@ package ai.tatawur.rafiq.sessions
 import ai.tatawur.rafiq.R
 import ai.tatawur.rafiq.client.ApprovalCard
 import ai.tatawur.rafiq.client.ConnectionState
+import ai.tatawur.rafiq.client.EarlierPage
 import ai.tatawur.rafiq.client.SessionListItem
 import ai.tatawur.rafiq.client.SessionScreenState
 import ai.tatawur.rafiq.client.ThreadTab
@@ -105,6 +106,7 @@ import kotlinx.coroutines.launch
  * @property onShowPreviews shows the Previews sheet, from the header's menu.
  * @property onShowEarlierTabs shows the thread tabs left out of the row, for the rest of this visit.
  * @property onToggleEarlierConversation opens or folds a thread's earlier conversation, by thread id.
+ * @property onLoadEarlierPage reads a page of older or newer items into a thread's open earlier conversation.
  * @property onSetMode switches the permission mode, to one of the session's available modes.
  * @property images attaching an image to the next prompt, or null where the composer takes text only.
  */
@@ -114,6 +116,7 @@ data class SessionActions(
     val onSelectThread: (threadId: String) -> Unit = {},
     val onShowEarlierTabs: () -> Unit = {},
     val onToggleEarlierConversation: (threadId: String) -> Unit = {},
+    val onLoadEarlierPage: (threadId: String, page: EarlierPage) -> Unit = { _, _ -> },
     val onDraftChange: (String) -> Unit = {},
     val onSend: () -> Unit = {},
     val onQuickReply: (QuickReply) -> Unit = {},

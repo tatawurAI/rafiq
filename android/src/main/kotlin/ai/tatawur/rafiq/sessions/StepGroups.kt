@@ -45,6 +45,7 @@ sealed interface TimelineRow {
                 is TimelineItem.Notice -> "notice|"
                 is TimelineItem.PortOpened -> "port|"
                 is TimelineItem.EarlierConversation -> "earlier|"
+                is TimelineItem.EarlierNewer -> "newer|"
             }
     }
 }

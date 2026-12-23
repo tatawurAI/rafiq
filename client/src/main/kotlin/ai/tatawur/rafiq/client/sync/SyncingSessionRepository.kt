@@ -3,6 +3,7 @@ package ai.tatawur.rafiq.client.sync
 import ai.tatawur.rafiq.client.CommandResult
 import ai.tatawur.rafiq.client.ConnectionState
 import ai.tatawur.rafiq.client.EarlierHistory
+import ai.tatawur.rafiq.client.EarlierPage
 import ai.tatawur.rafiq.client.PortOpen
 import ai.tatawur.rafiq.client.Reduction
 import ai.tatawur.rafiq.client.SessionListItem
@@ -11,6 +12,7 @@ import ai.tatawur.rafiq.client.SessionReducer
 import ai.tatawur.rafiq.client.SessionRepository
 import ai.tatawur.rafiq.client.SessionScreenState
 import ai.tatawur.rafiq.client.SignInStart
+import ai.tatawur.rafiq.client.roomFor
 import ai.tatawur.rafiq.client.toListItems
 import ai.tatawur.rafiq.client.withoutValue
 import ai.tatawur.rafiq.protocol.Event
@@ -319,6 +321,30 @@ class SyncingSessionRepository(
                 throw cancelled
             } catch (_: Exception) {
                 super.earlierConversation(state, threadId)
+            }
+        }
+
+    override suspend fun earlierRoom(
+        window: EarlierHistory,
+        page: EarlierPage,
+    ): EarlierHistory = withContext(work) { window.roomFor(page) }
+
+    @Suppress("TooGenericExceptionCaught") // As above: the window stays as it was, and says the read failed.
+    override suspend fun earlierPage(
+        state: SessionScreenState,
+        window: EarlierHistory,
+        page: EarlierPage,
+    ): EarlierHistory =
+        withContext(work) {
+            try {
+                when (page) {
+                    EarlierPage.OLDER -> store.earlierOlder(state, window)
+                    EarlierPage.NEWER -> store.earlierNewer(state, window)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                window.copy(failed = page)
             }
         }
 

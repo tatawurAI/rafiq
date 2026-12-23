@@ -154,7 +154,8 @@ data class SessionScreenState(
  *
  * @property items how many items went, the thread's own and its earlier subagents'.
  * @property messages how many of the thread's own items that went are messages, for the row's count.
- * @property firstSeq the `seq` of the oldest of the thread's own items that went, or [Long.MAX_VALUE] for none.
+ * @property firstSeq the `seq` of the oldest item that went, the thread's own or its earlier subagents', or
+ *   [Long.MAX_VALUE] for none.
  * @property starts the `seq` of each `conversation_started` on the thread, oldest first. An earlier conversation runs
  *   from one start, or from the start of the log, up to the next.
  */
@@ -173,15 +174,40 @@ data class EarlierFold(
  * @property start the thread's [SessionScreenState.conversationStarts] it was read for. A newer conversation makes it
  *   stale.
  * @property timelines the earlier items of the thread and of its subagents, keyed by thread id, oldest first.
- * @property notShown how many of the thread's earlier messages were left out: the oldest conversations, when all of
- *   them would hold more than the phone should, or all of them, when the cache could not be read.
+ * @property notShown how many of the thread's earlier messages the window leaves out, older and newer, or all of them
+ *   when the cache could not be read.
+ * @property fromSeq where the window starts: the items created from this `seq` on are in it.
+ * @property untilSeq where the window ends: the items created before this `seq` are in it. [start] when it reaches
+ *   the current conversation.
+ * @property newerHidden how many of [notShown] are newer than the window: "Load older" let them go to stay within
+ *   the phone's memory, and "Load newer" reads them again.
+ * @property hasOlder true when earlier items than the window's, of the thread or its subagents, are left to read.
+ * @property failed the way the last page read went when it could not read the cache. The window is as it was.
  */
 data class EarlierHistory(
     val threadId: String,
     val start: Long,
     val timelines: Map<String, List<TimelineItem>>,
     val notShown: Int,
-)
+    val fromSeq: Long = 0,
+    val untilSeq: Long = start,
+    val newerHidden: Int = 0,
+    val hasOlder: Boolean = false,
+    val failed: EarlierPage? = null,
+) {
+    // The chat's view of this window, per thread, built once: a window never changes, so a streamed event in the
+    // current conversation does not sort or copy it again. Not part of equality.
+    internal val views = java.util.concurrent.ConcurrentHashMap<String, EarlierView>()
+
+    /** True when the window ends before the current conversation, so there are newer items to read again. */
+    val hasNewer: Boolean get() = untilSeq < start
+
+    /** How many of [notShown] are older than the window. */
+    val olderHidden: Int get() = (notShown - newerHidden).coerceAtLeast(0)
+}
+
+/** Which way a read of an open earlier conversation's window goes: "Load older" or "Load newer". */
+enum class EarlierPage { OLDER, NEWER }
 
 /**
  * One entry in a thread's timeline. An item keeps its place when a later event with the same [key]
@@ -236,8 +262,11 @@ sealed interface TimelineItem {
      * @property threadId the thread it belongs to.
      * @property messages how many messages the earlier conversations hold.
      * @property expanded true while you have it open, with the earlier items following it.
-     * @property loading true while it is open and its items are still being read from the cache.
-     * @property notShown how many of its messages the open row leaves out. See [EarlierHistory.notShown].
+     * @property loading true while it is open and its items, or a page of older ones, are being read from the cache.
+     * @property notShown how many of its messages before the open window are not shown. See
+     *   [EarlierHistory.olderHidden].
+     * @property hasOlder true when the open row can read older items than it shows, with "Load older".
+     * @property failed true when the last "Load older" could not read the cache.
      */
     data class EarlierConversation(
         override val key: String,
@@ -247,6 +276,26 @@ sealed interface TimelineItem {
         val expanded: Boolean,
         val loading: Boolean = false,
         val notShown: Int = 0,
+        val hasOlder: Boolean = false,
+        val failed: Boolean = false,
+    ) : TimelineItem
+
+    /**
+     * The end of an open earlier conversation's window when "Load older" let its newest items go, with "Load newer"
+     * to read them again. Only [chatTimeline] makes one, after the window's items.
+     *
+     * @property threadId the thread whose earlier conversation it ends.
+     * @property notShown how many of its messages after the window are not shown. See [EarlierHistory.newerHidden].
+     * @property loading true while they are being read.
+     * @property failed true when the last "Load newer" could not read the cache.
+     */
+    data class EarlierNewer(
+        override val key: String,
+        override val seq: Long,
+        val threadId: String,
+        val notShown: Int,
+        val loading: Boolean = false,
+        val failed: Boolean = false,
     ) : TimelineItem
 
     /**

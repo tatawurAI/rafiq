@@ -1,5 +1,6 @@
 package ai.tatawur.rafiq.client.sync
 
+import ai.tatawur.rafiq.client.EARLIER_PAGE_BYTES
 import ai.tatawur.rafiq.client.LongSession
 import ai.tatawur.rafiq.client.SessionLoad
 import ai.tatawur.rafiq.client.SessionScreenState
@@ -61,7 +62,7 @@ class LongSessionTest {
             val history = store.earlierHistory(state, "main")
 
             val read = history.timelines.values.flatten()
-            assertTrue(read.sumOf { it.estimatedBytes() } <= EARLIER_BUDGET_BYTES)
+            assertTrue(read.sumOf { it.estimatedBytes() } <= EARLIER_PAGE_BYTES)
             assertTrue(store.largestRead <= CACHE_PAGE, "one read returned ${store.largestRead} rows")
             val messages = two.count { it.seq < marker && (it.payload as? EventPayload.Message)?.threadId == "main" }
             val shown = history.timelines["main"].orEmpty().count { it is TimelineItem.Message }
@@ -99,7 +100,7 @@ class LongSessionTest {
             val row = shown.first() as TimelineItem.EarlierConversation
             val earlier = shown.drop(1).filter { it.seq < lastMarker }
             assertTrue(earlier.isNotEmpty())
-            assertTrue(history.timelines.values.sumOf { it.estimatedBytes() } <= EARLIER_BUDGET_BYTES)
+            assertTrue(history.timelines.values.sumOf { it.estimatedBytes() } <= EARLIER_PAGE_BYTES)
             assertTrue(store.largestRead <= CACHE_PAGE, "one read returned ${store.largestRead} rows")
             // The newest earlier conversation is shown up to the marker that ended it; the oldest are left out.
             val previousMarker = LongSession.markers(events).dropLast(1).last()

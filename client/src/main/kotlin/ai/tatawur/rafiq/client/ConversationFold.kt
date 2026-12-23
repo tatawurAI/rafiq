@@ -12,26 +12,32 @@ package ai.tatawur.rafiq.client
  * cache when you opened the row. Until it is there the open row shows it is loading. A subagent thread of an earlier
  * conversation takes its earlier items from its owner's [history] in the same way.
  *
+ * The read is a window of the earlier conversations (ADR 0023). The row offers "Load older" when there are older
+ * items than the window holds, and a [TimelineItem.EarlierNewer] after the window offers "Load newer" when it let
+ * newer ones go.
+ *
  * @param expanded true while you have the thread's earlier conversation open. View state only.
  * @param history the earlier conversations read back for [threadId] or for the thread that owns it, or null.
+ * @param paging the page being read for the open row, if one is. View state only.
  */
 fun SessionScreenState.chatTimeline(
     threadId: String,
     expanded: Boolean,
     history: EarlierHistory? = null,
+    paging: EarlierPage? = null,
 ): List<TimelineItem> {
-    val items = timelines[threadId].orEmpty()
-    val loaded = history?.takeIf { conversationStarts[it.threadId] == it.start }
-    val shown =
-        if (loaded != null && loaded.threadId != threadId) {
-            merged(loaded.timelines[threadId].orEmpty(), items, items)
-        } else {
-            foldedTimeline(threadId, items, expanded, loaded)
-        }
     // Keys are only unique within one item type, and the chat keys its rows by type and key: two rows with the same
     // ones would crash it. The reducer and the read never give two, so this guards against a log that does something
-    // unforeseen, and keeps a message and a step that share an id.
-    return shown.distinctBy { it.javaClass to it.key }
+    // unforeseen, and keeps a message and a step that share an id. The read is deduplicated once, in [view], and
+    // against these items.
+    val items = timelines[threadId].orEmpty().distinctBy { it.javaClass to it.key }
+    val loaded = history?.takeIf { conversationStarts[it.threadId] == it.start }
+    return if (loaded != null && loaded.threadId != threadId) {
+        val view = loaded.view(threadId, items, items)
+        Joined(listOf(view.inside, view.after))
+    } else {
+        foldedTimeline(threadId, items, expanded, loaded, paging)
+    }
 }
 
 /** [items], the timeline of [threadId], with its earlier conversations folded into one row. See [chatTimeline]. */
@@ -40,6 +46,7 @@ private fun SessionScreenState.foldedTimeline(
     items: List<TimelineItem>,
     expanded: Boolean,
     loaded: EarlierHistory?,
+    paging: EarlierPage?,
 ): List<TimelineItem> {
     val start = conversationStarts[threadId] ?: Long.MIN_VALUE
     val live = liveKeys(items)
@@ -47,7 +54,7 @@ private fun SessionScreenState.foldedTimeline(
     val (stayed, current) = items.partition { it.seq < start && it.key !in live }
     val record = earlier[threadId] ?: EarlierFold()
     if (record.items == 0 && stayed.isEmpty()) return items
-    val loading = expanded && loaded == null
+    val window = loaded.takeIf { expanded }
     val row =
         TimelineItem.EarlierConversation(
             key = EARLIER_KEY + threadId,
@@ -55,25 +62,102 @@ private fun SessionScreenState.foldedTimeline(
             threadId = threadId,
             messages = record.messages + stayed.count { it is TimelineItem.Message },
             expanded = expanded,
-            loading = loading,
-            notShown = if (expanded) loaded?.notShown ?: 0 else 0,
+            loading = expanded && (loaded == null || paging == EarlierPage.OLDER),
+            notShown = window?.olderHidden ?: 0,
+            hasOlder = window?.hasOlder == true,
+            failed = window?.failed == EarlierPage.OLDER,
         )
-    val shown = if (expanded) merged(loaded?.timelines?.get(threadId).orEmpty(), stayed, items) else emptyList()
-    return listOf(row) + shown + current
+    val parts =
+        when {
+            !expanded -> {
+                listOf(current)
+            }
+
+            window == null -> {
+                listOf(stayed, current)
+            }
+
+            else -> {
+                val view = window.view(threadId, stayed, items)
+                listOf(view.inside, newerEnd(window, paging), view.after, current)
+            }
+        }
+    return Joined(listOf(listOf(row)) + parts)
 }
 
+/** "Load newer" after the open [window], when it let newer items go, or nothing. */
+private fun newerEnd(
+    window: EarlierHistory,
+    paging: EarlierPage?,
+): List<TimelineItem> =
+    if (!window.hasNewer) {
+        emptyList()
+    } else {
+        listOf(
+            TimelineItem.EarlierNewer(
+                key = EARLIER_KEY + window.threadId,
+                seq = window.untilSeq,
+                threadId = window.threadId,
+                notShown = window.newerHidden,
+                loading = paging == EarlierPage.NEWER,
+                failed = window.failed == EarlierPage.NEWER,
+            ),
+        )
+    }
+
 /**
- * [read] from the cache and [kept] in the state, in `seq` order. An item read that the thread's [timeline] holds, by
- * type and key, is left out: the state's copy is the newer one, such as a step updated after its conversation ended.
+ * The read items of [threadId] in this window, with [stayed], the state's cards from before the current conversation,
+ * in `seq` order: [EarlierView.Merged.inside] the window and [EarlierView.Merged.after] it, as a card that stayed live
+ * can be newer than the window. A read item that the thread's [timeline] holds, by type and key, is left out: the
+ * state's copy is the newer one, such as a step updated after its conversation ended.
+ *
+ * Built once for each window and the same cards, so a streamed event in the current conversation costs what that
+ * conversation holds, not what the window holds.
  */
-private fun merged(
-    read: List<TimelineItem>,
-    kept: List<TimelineItem>,
+private fun EarlierHistory.view(
+    threadId: String,
+    stayed: List<TimelineItem>,
     timeline: List<TimelineItem>,
-): List<TimelineItem> {
-    if (read.isEmpty()) return kept
-    val held = timeline.mapTo(mutableSetOf()) { it.javaClass to it.key }
-    return (read.filter { (it.javaClass to it.key) !in held } + kept).sortedBy { it.seq }
+): EarlierView.Merged {
+    val read = timelines[threadId].orEmpty()
+    val memo = views.getOrPut(threadId) { EarlierView(read.mapTo(HashSet()) { it.javaClass to it.key }) }
+    val conflicts = timeline.mapNotNullTo(HashSet()) { item -> (item.javaClass to item.key).takeIf { it in memo.read } }
+    memo.last?.takeIf { it.stayed == stayed && it.conflicts == conflicts }?.let { return it }
+    val merged =
+        (read.filter { (it.javaClass to it.key) !in conflicts }.distinctBy { it.javaClass to it.key } + stayed)
+            .sortedBy { it.seq }
+    val (inside, after) = merged.partition { it.seq < untilSeq }
+    return EarlierView.Merged(stayed, conflicts, inside, after).also { memo.last = it }
+}
+
+/** The chat's view of one thread in an [EarlierHistory]: the keys it read, and the last merge with the state. */
+internal class EarlierView(
+    val read: Set<Pair<Class<out TimelineItem>, String>>,
+) {
+    @Volatile var last: Merged? = null
+
+    class Merged(
+        val stayed: List<TimelineItem>,
+        val conflicts: Set<Pair<Class<out TimelineItem>, String>>,
+        val inside: List<TimelineItem>,
+        val after: List<TimelineItem>,
+    )
+}
+
+/** [parts] read as one list, without copying them. */
+private class Joined(
+    private val parts: List<List<TimelineItem>>,
+) : AbstractList<TimelineItem>() {
+    override val size: Int = parts.sumOf { it.size }
+
+    override fun get(index: Int): TimelineItem {
+        var at = index
+        for (part in parts) {
+            if (at < part.size) return part[at]
+            at -= part.size
+        }
+        throw IndexOutOfBoundsException("$index of $size")
+    }
 }
 
 /** True when you opened [threadId]'s earlier conversation at its current start. */

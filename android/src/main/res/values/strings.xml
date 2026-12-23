@@ -102,11 +102,24 @@
   </plurals>
   <string name="earlier_conversation_show">Show the earlier conversation</string>
   <string name="earlier_conversation_hide">Hide the earlier conversation</string>
-  <!-- Under the open row, when the earlier conversations are too long to show on your phone at once. -->
-  <plurals name="earlier_conversation_not_shown">
-    <item quantity="one">The oldest %1$d message is not shown, to save memory on your phone.</item>
-    <item quantity="other">The oldest %1$d messages are not shown, to save memory on your phone.</item>
+  <!-- The open row's window of the earlier conversations: older and newer pages, read a page at a time to save memory on your phone. -->
+  <plurals name="earlier_load_older">
+    <item quantity="one">Load older (%1$d message)</item>
+    <item quantity="other">Load older (%1$d messages)</item>
   </plurals>
+  <string name="earlier_load_older_items">Load older</string>
+  <plurals name="earlier_load_newer">
+    <item quantity="one">Load newer (%1$d message)</item>
+    <item quantity="other">Load newer (%1$d messages)</item>
+  </plurals>
+  <string name="earlier_load_newer_items">Load newer</string>
+  <!-- Under the open row when no read can show them, such as when the cache on your phone could not be read. "About", as an item updated late can leave a few at the window's start with nothing left to load. -->
+  <plurals name="earlier_conversation_not_shown">
+    <item quantity="one">About %1$d message is not shown.</item>
+    <item quantity="other">About %1$d messages are not shown.</item>
+  </plurals>
+  <string name="earlier_load_older_failed">Couldn\'t read older messages.</string>
+  <string name="earlier_load_newer_failed">Couldn\'t read newer messages.</string>
   <string name="cancel_turn">Stop this thread</string>
   <string name="jump_to_latest">Jump to latest</string>
   <string name="new_messages">New messages</string>

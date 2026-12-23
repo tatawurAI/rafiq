@@ -243,10 +243,8 @@ private fun SessionScreenState.startConversation(
         val (stay, gone) = timeline.partition { it.key in live }
         if (gone.isNotEmpty()) {
             items += gone.size
-            if (threadId == payload.threadId) {
-                messages += gone.count { it is TimelineItem.Message }
-                firstSeq = minOf(firstSeq, gone.minOf { it.seq })
-            }
+            firstSeq = minOf(firstSeq, gone.minOf { it.seq })
+            if (threadId == payload.threadId) messages += gone.count { it is TimelineItem.Message }
             kept = kept.put(threadId, Timeline.of(stay))
         }
     }

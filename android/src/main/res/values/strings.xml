@@ -102,6 +102,11 @@
   </plurals>
   <string name="earlier_conversation_show">Show the earlier conversation</string>
   <string name="earlier_conversation_hide">Hide the earlier conversation</string>
+  <!-- Under the open row, when the earlier conversations are too long to show on your phone at once. -->
+  <plurals name="earlier_conversation_not_shown">
+    <item quantity="one">The oldest %1$d message is not shown, to save memory on your phone.</item>
+    <item quantity="other">The oldest %1$d messages are not shown, to save memory on your phone.</item>
+  </plurals>
   <string name="cancel_turn">Stop this thread</string>
   <string name="jump_to_latest">Jump to latest</string>
   <string name="new_messages">New messages</string>

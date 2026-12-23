@@ -430,8 +430,8 @@ class SessionReducerTest {
 
     @Test
     fun a_new_conversation_folds_the_old_chat_into_one_row_and_hides_the_old_subagents() {
-        val state =
-            fold(
+        val log =
+            events(
                 opening +
                     agentMessage("old_1", "Mapped the repo.") +
                     EventPayload.ThreadUpdated(thread("sub_old", ThreadKind.SUBAGENT, parent = "main")) +
@@ -442,13 +442,14 @@ class SessionReducerTest {
                     agentMessage("new_1", "Fresh start.") +
                     EventPayload.ThreadUpdated(thread("sub_new", ThreadKind.SUBAGENT, parent = "main")),
             )
+        val state = SessionReducer.fold("ses_1", log)
 
         val folded = state.chatTimeline("main", expanded = false)
         assertEquals(listOf("earlier:main", "new_1"), folded.map { it.key })
         assertEquals(2, (folded.first() as TimelineItem.EarlierConversation).messages)
         assertEquals(
             listOf("earlier:main", "old_1", "old_2", "new_1"),
-            state.chatTimeline("main", expanded = true).map { it.key },
+            state.chatTimeline("main", expanded = true, state.readEarlier(log)).map { it.key },
         )
 
         fun tabs(hidden: Set<String>) =

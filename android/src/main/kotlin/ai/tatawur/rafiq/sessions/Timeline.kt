@@ -123,7 +123,7 @@ internal fun Timeline(
                 ),
             verticalArrangement = Arrangement.spacedBy(spacing.smallMedium),
         ) {
-            items(rows, key = { it.key }, contentType = { (it as? TimelineRow.Single)?.item?.let { i -> i::class } }) {
+            items(rows, key = { it.listKey }, contentType = { it.contentType }) {
                 when (val row = it) {
                     is TimelineRow.Steps -> {
                         StepsCard(row.key, row.tools, actions.onShowChange)

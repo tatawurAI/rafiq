@@ -13,6 +13,7 @@ import ai.tatawur.rafiq.protocol.FileChangeKind
 import ai.tatawur.rafiq.protocol.MessageRole
 import ai.tatawur.rafiq.protocol.ThreadKind
 import ai.tatawur.rafiq.protocol.TurnPhase
+import kotlinx.collections.immutable.toPersistentMap
 
 /** What happened when one event met a [SessionScreenState]. */
 sealed interface Reduction {
@@ -65,9 +66,18 @@ object SessionReducer {
             }
 
             else -> {
-                Reduction.Applied(
-                    state.apply(event).withActivity(state, event.timestampMs).copy(lastSeq = event.seq),
-                )
+                val next = state.apply(event)
+                // A new conversation lets items go but adds none, so it is no thread's activity.
+                val active =
+                    if (event.payload is EventPayload.ConversationStarted) {
+                        next
+                    } else {
+                        next.withActivity(
+                            state,
+                            event.timestampMs,
+                        )
+                    }
+                Reduction.Applied(active.copy(lastSeq = event.seq))
             }
         }
 
@@ -75,7 +85,13 @@ object SessionReducer {
     fun fold(
         sessionId: String,
         events: Iterable<Event>,
-    ): SessionScreenState = events.fold(SessionScreenState(sessionId)) { state, event -> reduce(state, event).state }
+    ): SessionScreenState = foldOnto(SessionScreenState(sessionId), events)
+
+    /** Applies [events] to [state] in order, stopping at the first gap. */
+    fun foldOnto(
+        state: SessionScreenState,
+        events: Iterable<Event>,
+    ): SessionScreenState = events.fold(state) { folded, event -> reduce(folded, event).state }
 }
 
 /**
@@ -86,16 +102,18 @@ private fun SessionScreenState.withActivity(
     before: SessionScreenState,
     timestampMs: Long,
 ): SessionScreenState {
-    val previous = before.threads.associateBy { it.id }
+    if (threads === before.threads && timelines === before.timelines) return this
+    val previous = if (threads === before.threads) null else before.threads.associateBy { it.id }
+    // A timeline changes only by becoming a new list, so comparing references is enough and costs nothing per item.
     val touched =
         threads
-            .filter { it != previous[it.id] || timelines[it.id] != before.timelines[it.id] }
+            .filter { (previous != null && it != previous[it.id]) || timelines[it.id] !== before.timelines[it.id] }
             .map { it.id }
     return if (touched.isEmpty()) {
         this
     } else {
         copy(
-            threadActivityMs = threadActivityMs + touched.map { it to timestampMs },
+            threadActivityMs = threadActivityMs.toPersistentMap().putAll(touched.associateWith { timestampMs }),
         )
     }
 }
@@ -150,19 +168,15 @@ private fun SessionScreenState.settleNotice(payload: EventPayload): SessionScree
 
 /** Keeps a notice where it is but takes away what tapping it opened. */
 private fun SessionScreenState.closeNotice(key: String): SessionScreenState =
-    copy(
-        timelines =
-            timelines.mapValues { (_, items) ->
-                items.map { if (it is TimelineItem.Notice && it.key == key) it.copy(url = null) else it }
-            },
-    )
+    changeTimelines { items ->
+        val index = items.indexOfKey<TimelineItem.Notice>(key)
+        val notice = items.getOrNull(index) as? TimelineItem.Notice
+        if (notice == null) items else items.set(index, notice.copy(url = null))
+    }
 
 /** Takes a notice off whichever timeline holds it. */
 private fun SessionScreenState.removeNotice(key: String): SessionScreenState =
-    copy(
-        timelines =
-            timelines.mapValues { (_, items) -> items.filterNot { it is TimelineItem.Notice && it.key == key } },
-    )
+    changeTimelines { items -> items.removeItems { it is TimelineItem.Notice && it.key == key } }
 
 /**
  * Keeps only the latest list of open ports, and adds a card on the main thread for each port the list before it did
@@ -179,7 +193,13 @@ private fun SessionScreenState.changePorts(
             .distinctBy { it.port }
             .map { TimelineItem.PortOpened("port:$seq:${it.port}", seq, it.port, it.label) }
     val next = copy(openPorts = payload.ports)
-    return if (cards.isEmpty()) next else next.updateTimeline(mainThread?.id ?: NO_THREAD) { it + cards }
+    return if (cards.isEmpty()) {
+        next
+    } else {
+        next.updateTimeline(
+            mainThread?.id ?: NO_THREAD,
+        ) { items -> cards.fold(items) { timeline, card -> timeline.add(card) } }
+    }
 }
 
 /** A turn that ends, or one whose phase this build does not know, leaves no progress line. */
@@ -202,27 +222,55 @@ private fun SessionScreenState.markThread(
     }
 
 /**
- * A new conversation on a thread. Its earlier items stay where they are, for [chatTimeline] to fold, and the subagent
- * threads it has so far, with theirs in turn, belong to the conversation that ended.
+ * A new conversation on a thread. The subagent threads it has so far, with theirs in turn, belong to the conversation
+ * that ended. The items of the thread and of those subagents are let go of, except the cards you can still act on,
+ * and [SessionScreenState.earlier] keeps what they held: the fold then holds only the current conversation, and the
+ * earlier ones are read from the cache when you open their row (ADR 0023).
  */
 private fun SessionScreenState.startConversation(
     payload: EventPayload.ConversationStarted,
     seq: Long,
 ): SessionScreenState {
-    val ended = mutableSetOf<String>()
-    var parents = setOf(payload.threadId)
+    val ended = subagentsOf(payload.threadId)
+    val record = earlier[payload.threadId] ?: EarlierFold()
+    var items = record.items
+    var messages = record.messages
+    var firstSeq = record.firstSeq
+    var kept = timelines.toPersistentMap()
+    for (threadId in ended + payload.threadId) {
+        val timeline = timelines[threadId]?.let { Timeline.of(it) } ?: Timeline.EMPTY
+        val live = liveKeys(timeline)
+        val (stay, gone) = timeline.partition { it.key in live }
+        if (gone.isNotEmpty()) {
+            items += gone.size
+            if (threadId == payload.threadId) {
+                messages += gone.count { it is TimelineItem.Message }
+                firstSeq = minOf(firstSeq, gone.minOf { it.seq })
+            }
+            kept = kept.put(threadId, Timeline.of(stay))
+        }
+    }
+    return copy(
+        timelines = kept,
+        conversationStarts = conversationStarts + (payload.threadId to seq),
+        earlierThreads = earlierThreads + ended.associateWith { payload.threadId },
+        earlier = earlier + (payload.threadId to EarlierFold(items, messages, firstSeq, record.starts + seq)),
+    )
+}
+
+/** The subagent threads of [threadId], with theirs in turn. */
+internal fun SessionScreenState.subagentsOf(threadId: String): Set<String> {
+    val found = mutableSetOf<String>()
+    var parents = setOf(threadId)
     while (parents.isNotEmpty()) {
         val children =
             threads
-                .filter { it.kind == ThreadKind.SUBAGENT && it.parentThreadId in parents && it.id !in ended }
+                .filter { it.kind == ThreadKind.SUBAGENT && it.parentThreadId in parents && it.id !in found }
                 .mapTo(mutableSetOf()) { it.id }
-        ended += children
+        found += children
         parents = children
     }
-    return copy(
-        conversationStarts = conversationStarts + (payload.threadId to seq),
-        earlierThreads = earlierThreads + ended.associateWith { payload.threadId },
-    )
+    return found
 }
 
 /** One note per turn that may be incomplete, on the thread it is about. */
@@ -322,7 +370,7 @@ private fun SessionScreenState.upsertThread(thread: AgentThread): SessionScreenS
 private fun SessionScreenState.adoptOrphans(mainThreadId: String): SessionScreenState {
     val orphans = timelines[NO_THREAD] ?: return this
     val merged = (timelines[mainThreadId].orEmpty() + orphans).sortedBy { it.seq }
-    return copy(timelines = timelines - NO_THREAD + (mainThreadId to merged))
+    return copy(timelines = timelines.toPersistentMap().remove(NO_THREAD).put(mainThreadId, Timeline.of(merged)))
 }
 
 private fun SessionScreenState.upsertMessage(
@@ -333,9 +381,9 @@ private fun SessionScreenState.upsertMessage(
         val index = items.indexOfKey<TimelineItem.Message>(payload.id)
         val current = items.getOrNull(index) as? TimelineItem.Message
         if (current == null) {
-            items + TimelineItem.Message(payload.id, seq, payload.role, payload.content, payload.isStreaming)
+            items.add(TimelineItem.Message(payload.id, seq, payload.role, payload.content, payload.isStreaming))
         } else {
-            items.replaceAt(
+            items.set(
                 index,
                 current.copy(role = payload.role, blocks = payload.content, isStreaming = payload.isStreaming),
             )
@@ -352,14 +400,15 @@ private fun SessionScreenState.appendDelta(
         when {
             // A delta without its first snapshot: show the text rather than drop it.
             current == null -> {
-                items +
+                items.add(
                     TimelineItem.Message(
                         payload.messageId,
                         seq,
                         MessageRole.AGENT,
                         listOf(ContentBlock.Markdown(payload.text)),
                         isStreaming = true,
-                    )
+                    ),
+                )
             }
 
             // The final snapshot already replaced the streamed text, so a late delta would double it.
@@ -368,7 +417,7 @@ private fun SessionScreenState.appendDelta(
             }
 
             else -> {
-                items.replaceAt(index, current.copy(blocks = current.blocks.appendText(payload.text)))
+                items.set(index, current.copy(blocks = current.blocks.appendText(payload.text)))
             }
         }
     }
@@ -387,7 +436,12 @@ private fun SessionScreenState.upsertTool(
     seq: Long,
 ): SessionScreenState {
     // An approval can name a tool call this state has not seen yet. It learns its thread now.
-    val waiting = openApprovals.map { if (it.toolCallId == payload.id) it.copy(threadId = payload.threadId) else it }
+    val waiting =
+        if (openApprovals.none { it.toolCallId == payload.id }) {
+            openApprovals
+        } else {
+            openApprovals.map { if (it.toolCallId == payload.id) it.copy(threadId = payload.threadId) else it }
+        }
     val approval = waiting.lastOrNull { it.toolCallId == payload.id }
     return updateTimeline(payload.threadId) { items ->
         val index = items.indexOfKey<TimelineItem.Tool>(payload.id)
@@ -402,14 +456,14 @@ private fun SessionScreenState.upsertTool(
                 status = payload.status,
                 approval = approval,
             )
-        if (current == null) items + tool else items.replaceAt(index, tool)
+        if (current == null) items.add(tool) else items.set(index, tool)
     }.withApprovals(waiting)
 }
 
 private fun SessionScreenState.openApproval(payload: EventPayload.ApprovalRequest): SessionScreenState {
     val threadId =
         timelines.entries
-            .firstOrNull { (_, items) -> items.indexOfKey<TimelineItem.Tool>(payload.toolCallId) >= 0 }
+            .firstOrNull { (_, items) -> Timeline.of(items).indexOfKey<TimelineItem.Tool>(payload.toolCallId) >= 0 }
             ?.key
     val card = payload.toCard(sessionId, threadId)
     val index = openApprovals.indexOfFirst { it.id == card.id }
@@ -459,32 +513,50 @@ private fun SessionScreenState.putNotice(
         val index = items.indexOfKey<TimelineItem.Notice>(notice.key)
         val current = items.getOrNull(index) as? TimelineItem.Notice
         // A notice sent again, such as a sign-in with a new code, keeps its place.
-        if (current == null) items + notice else items.replaceAt(index, notice.copy(seq = current.seq))
+        if (current == null) items.add(notice) else items.set(index, notice.copy(seq = current.seq))
     }
 
-/** Sets the open approvals and keeps every tab's badge count in step with them. */
-private fun SessionScreenState.withApprovals(approvals: List<ApprovalCard>): SessionScreenState =
-    copy(
-        openApprovals = approvals,
-        threads = threads.map { tab -> tab.copy(openApprovals = approvals.count { it.threadId == tab.id }) },
-    )
+/**
+ * Sets the open approvals and keeps every tab's badge count in step with them. A tab whose count stays the same stays
+ * the same object, and so does the state when nothing changed, since this runs for every tool call.
+ */
+private fun SessionScreenState.withApprovals(approvals: List<ApprovalCard>): SessionScreenState {
+    if (approvals === openApprovals) return this
+    val tabs =
+        threads.map { tab ->
+            val count = approvals.count { it.threadId == tab.id }
+            if (count == tab.openApprovals) tab else tab.copy(openApprovals = count)
+        }
+    return copy(openApprovals = approvals, threads = if (tabs == threads) threads else tabs)
+}
 
+/** Changes one thread's timeline. A change that returns the same timeline leaves the state as it was. */
 private fun SessionScreenState.updateTimeline(
     threadId: String,
-    change: (List<TimelineItem>) -> List<TimelineItem>,
-): SessionScreenState = copy(timelines = timelines + (threadId to change(timelines[threadId].orEmpty())))
+    change: (Timeline) -> Timeline,
+): SessionScreenState {
+    val items = timelines[threadId]?.let { Timeline.of(it) }
+    val changed = change(items ?: Timeline.EMPTY)
+    return if (changed === items) this else copy(timelines = timelines.toPersistentMap().put(threadId, changed))
+}
+
+/** Changes every timeline, keeping each one that [change] leaves as it was. */
+private fun SessionScreenState.changeTimelines(change: (Timeline) -> Timeline): SessionScreenState {
+    var next = timelines.toPersistentMap()
+    var any = false
+    for ((threadId, items) in timelines) {
+        val timeline = Timeline.of(items)
+        val changed = change(timeline)
+        if (changed !== timeline) {
+            next = next.put(threadId, changed)
+            any = true
+        }
+    }
+    return if (any) copy(timelines = next) else this
+}
 
 private fun SessionScreenState.mapTools(change: (TimelineItem.Tool) -> TimelineItem.Tool): SessionScreenState =
-    copy(
-        timelines =
-            timelines.mapValues { (_, items) ->
-                items.map { if (it is TimelineItem.Tool) change(it) else it }
-            },
-    )
-
-// Keys are only unique within one item type: a tool call and a message may share an id.
-private inline fun <reified T : TimelineItem> List<TimelineItem>.indexOfKey(key: String): Int =
-    indexOfFirst { it is T && it.key == key }
+    changeTimelines { items -> items.mapItems { if (it is TimelineItem.Tool) change(it) else it } }
 
 private fun <T> List<T>.replaceAt(
     index: Int,

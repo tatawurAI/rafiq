@@ -3,6 +3,7 @@ package ai.tatawur.rafiq.sessions
 import ai.tatawur.rafiq.client.ApprovalCard
 import ai.tatawur.rafiq.client.CommandResult
 import ai.tatawur.rafiq.client.ConnectionState
+import ai.tatawur.rafiq.client.EarlierHistory
 import ai.tatawur.rafiq.client.EchoState
 import ai.tatawur.rafiq.client.NoticeDetail
 import ai.tatawur.rafiq.client.NoticeKind
@@ -37,6 +38,7 @@ import ai.tatawur.rafiq.protocol.api.ProjectsOverview
 import ai.tatawur.rafiq.protocol.api.SendRefusal
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
 import ai.tatawur.rafiq.protocol.api.UploadedImage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -85,6 +87,24 @@ internal class FakeSessionRepository(
         screen.map { state -> listOfNotNull(state.session?.let { SessionListItem(it, null, state.openApprovals) }) }
 
     override fun session(sessionId: String): Flow<SessionScreenState> = screen
+
+    // Each read of an earlier conversation waits for this answer, when set. A read that was stopped is counted.
+    var earlierAnswer: CompletableDeferred<Unit>? = null
+    var earlierItems: List<TimelineItem> = emptyList()
+    var earlierReadsStopped = 0
+
+    override suspend fun earlierConversation(
+        state: SessionScreenState,
+        threadId: String,
+    ): EarlierHistory {
+        try {
+            earlierAnswer?.await()
+        } catch (stopped: CancellationException) {
+            earlierReadsStopped++
+            throw stopped
+        }
+        return EarlierHistory(threadId, state.conversationStarts.getValue(threadId), mapOf(threadId to earlierItems), 0)
+    }
 
     override suspend fun agents(): CommandResult<List<String>> = CommandResult.Ok(emptyList())
 

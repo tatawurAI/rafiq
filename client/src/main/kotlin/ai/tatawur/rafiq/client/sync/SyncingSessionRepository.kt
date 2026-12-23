@@ -2,6 +2,7 @@ package ai.tatawur.rafiq.client.sync
 
 import ai.tatawur.rafiq.client.CommandResult
 import ai.tatawur.rafiq.client.ConnectionState
+import ai.tatawur.rafiq.client.EarlierHistory
 import ai.tatawur.rafiq.client.PortOpen
 import ai.tatawur.rafiq.client.Reduction
 import ai.tatawur.rafiq.client.SessionListItem
@@ -54,6 +55,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
@@ -305,6 +307,21 @@ class SyncingSessionRepository(
         }
     }
 
+    @Suppress("TooGenericExceptionCaught") // A cache that fails to read shows nothing more; it must not crash the view.
+    override suspend fun earlierConversation(
+        state: SessionScreenState,
+        threadId: String,
+    ): EarlierHistory =
+        withContext(work) {
+            try {
+                store.earlierHistory(state, threadId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                super.earlierConversation(state, threadId)
+            }
+        }
+
     /**
      * Loads the history after [start] in as few requests as the bridge allows. Each answer is folded, cached in one
      * write, and passed to [commit] as one state, so nothing reaches the view before it is cached (ADR 0005) and
@@ -421,7 +438,7 @@ class SyncingSessionRepository(
         return when {
             overlap == null && page.more -> null
             overlap == null -> false
-            else -> overlap == store.eventsAfter(sessionId, askedAfter).firstOrNull()
+            else -> overlap == store.eventsPage(sessionId, askedAfter, limit = 1).firstOrNull()
         }
     }
 

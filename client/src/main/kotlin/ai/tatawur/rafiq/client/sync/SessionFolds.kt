@@ -43,8 +43,9 @@ internal class SessionFolds(
 
     /**
      * The fold of everything cached for [sessionId]: the kept fold with the cached events after it applied, or a
-     * full fold of the cache when none is kept or the cache no longer reaches the kept fold. Stops at the first gap,
-     * as [SessionReducer.fold] does. [pairedWith] is the server the cache belongs to.
+     * full fold of the cache when none is kept or the cache no longer reaches the kept fold. Either way the cache is
+     * read a page at a time ([foldCached]). Stops at the first gap, as [SessionReducer.fold] does. [pairedWith] is the
+     * server the cache belongs to.
      */
     suspend fun current(
         sessionId: String,
@@ -52,14 +53,8 @@ internal class SessionFolds(
     ): SessionScreenState {
         val kept = peek(sessionId)
         // A cache that lost rows the fold has, as when it was cleared, no longer backs the fold.
-        val state =
-            if (kept == null || store.lastSeq(sessionId) < kept.lastSeq) {
-                SessionReducer.fold(sessionId, store.events(sessionId))
-            } else {
-                store.eventsAfter(sessionId, kept.lastSeq).fold(kept) { state, event ->
-                    SessionReducer.reduce(state, event).state
-                }
-            }
+        val base = if (kept == null || store.lastSeq(sessionId) < kept.lastSeq) SessionScreenState(sessionId) else kept
+        val state = store.foldCached(base)
         put(state, pairedWith)
         return state
     }
@@ -181,7 +176,7 @@ internal class SessionFolds(
         const val DEFAULT_CAPACITY = 8
 
         // About four folds of the 6,402-event session measured in ADR 0022 (6.6 MiB each), well inside the heap
-        // Android gives the app.
+        // Android gives the app. A fold holds only its current conversation (ADR 0023), so a long session fits too.
         const val DEFAULT_BUDGET_BYTES = 32L * 1024 * 1024
         const val LOAD_FACTOR = 0.75f
     }
@@ -192,10 +187,12 @@ internal class SessionFolds(
  * item for the objects around it. On the emulator a fold of 2,000 items and 2.4 million characters held 6.6 MiB,
  * and this estimates 6.6 MiB for it (ADR 0022).
  */
-internal fun SessionScreenState.estimatedBytes(): Long =
-    timelines.values.sumOf { items -> items.sumOf { it.estimatedBytes() } }
+internal fun SessionScreenState.estimatedBytes(): Long = timelines.values.sumOf { it.estimatedBytes() }
 
-private fun TimelineItem.estimatedBytes(): Long {
+/** About how many bytes of heap [this] holds, as [SessionScreenState.estimatedBytes] counts them. */
+internal fun List<TimelineItem>.estimatedBytes(): Long = sumOf { it.estimatedBytes() }
+
+internal fun TimelineItem.estimatedBytes(): Long {
     // Not an exhaustive when: an item kind added later is small, and should not need a change here.
     val chars =
         if (this is TimelineItem.Message) {

@@ -3,6 +3,7 @@ package ai.tatawur.rafiq.sessions
 import ai.tatawur.rafiq.client.ApprovalCard
 import ai.tatawur.rafiq.client.CommandResult
 import ai.tatawur.rafiq.client.ConnectionState
+import ai.tatawur.rafiq.client.EarlierHistory
 import ai.tatawur.rafiq.client.EchoState
 import ai.tatawur.rafiq.client.PortOpen
 import ai.tatawur.rafiq.client.PromptEcho
@@ -33,17 +34,20 @@ import ai.tatawur.rafiq.protocol.api.SendRefusal
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -122,10 +126,10 @@ data class SessionUiState(
     /** Whether the main thread has any message yet. A session without one has not run a turn. */
     val mainHasMessages: Boolean
         get() =
-            screen.mainThread
-                ?.let { screen.timelines[it.id] }
-                .orEmpty()
-                .any { it is TimelineItem.Message }
+            screen.mainThread?.let { main ->
+                screen.timelines[main.id].orEmpty().any { it is TimelineItem.Message } ||
+                    (screen.earlier[main.id]?.messages ?: 0) > 0
+            } == true
 
     /** The main thread can be stopped, for the "Stop" quick reply. */
     val canStopMain: Boolean
@@ -174,6 +178,8 @@ class SessionViewModel(
         val showEarlierTabs: Boolean = false,
         // Threads whose earlier conversation you opened, with the conversation start they had then.
         val expandedEarlier: Map<String, Long> = emptyMap(),
+        // What those conversations held, read back from the cache, until the row folds again (ADR 0023).
+        val earlierRead: Map<String, EarlierHistory> = emptyMap(),
         val draft: String = "",
         val draftVersion: Int = 0,
         val sending: Boolean = false,
@@ -204,8 +210,21 @@ class SessionViewModel(
     // loading again: the view keeps showing this until the new load is ready, never the loading state.
     private var lastReady: SessionScreenState? = null
 
+    // The read of each thread's earlier conversation still on its way, with the conversation start it reads for, so
+    // folding the row again, or a newer conversation, stops it. A read that finished takes itself out.
+    private val earlierReads = ConcurrentHashMap<String, EarlierRead>()
+
+    private class EarlierRead(
+        val start: Long,
+        val job: Job,
+    )
+
     val state: StateFlow<SessionUiState> =
-        combine(repository.openSession(sessionId), local, repository.connection) { load, local, connection ->
+        combine(
+            repository.openSession(sessionId).onEach { (it as? SessionLoad.Ready)?.state?.let(::dropStaleEarlier) },
+            local,
+            repository.connection,
+        ) { load, local, connection ->
             val ready = (load as? SessionLoad.Ready)?.state?.also { lastReady = it } ?: lastReady
             val screen = ready ?: SessionScreenState(sessionId, session = (load as? SessionLoad.Loading)?.session)
             val selected =
@@ -231,8 +250,12 @@ class SessionViewModel(
                 earlierTabs = tabRow.earlier,
                 timeline =
                     selected
-                        ?.let { screen.chatTimeline(it.id, screen.earlierExpanded(it.id, local.expandedEarlier)) }
-                        .orEmpty(),
+                        ?.let {
+                            // A subagent of an earlier conversation shows what its owner's open row read.
+                            val history =
+                                local.earlierRead[it.id] ?: screen.earlierThreads[it.id]?.let(local.earlierRead::get)
+                            screen.chatTimeline(it.id, screen.earlierExpanded(it.id, local.expandedEarlier), history)
+                        }.orEmpty(),
                 pinned = screen.openApprovals.lastOrNull(),
                 draft = local.draft,
                 draftVersion = local.draftVersion,
@@ -305,7 +328,62 @@ class SessionViewModel(
      */
     fun toggleEarlierConversation(threadId: String) {
         val screen = state.value.screen
-        local.update { it.copy(expandedEarlier = screen.toggleEarlier(threadId, it.expandedEarlier)) }
+        local.update {
+            it.copy(
+                expandedEarlier = screen.toggleEarlier(threadId, it.expandedEarlier),
+                earlierRead = it.earlierRead - threadId,
+            )
+        }
+        earlierReads.remove(threadId)?.job?.cancel()
+        val start = screen.conversationStarts[threadId]
+        if (start == null || !screen.earlierExpanded(threadId, local.value.expandedEarlier)) return
+        // The fold keeps only the current conversation, so the earlier ones are read back from the cache.
+        val job =
+            viewModelScope.launch(start = CoroutineStart.LAZY) {
+                val history = repository.earlierConversation(screen, threadId)
+                local.update { now ->
+                    if (now.expandedEarlier[threadId] == history.start) {
+                        now.copy(earlierRead = now.earlierRead + (threadId to history))
+                    } else {
+                        now
+                    }
+                }
+            }
+        val read = EarlierRead(start, job)
+        earlierReads[threadId] = read
+        job.invokeOnCompletion { earlierReads.remove(threadId, read) }
+        job.start()
+    }
+
+    /** How many threads' earlier conversations this view holds in memory now. For tests of letting them go. */
+    internal val earlierHeld: Int get() = local.value.earlierRead.size
+
+    /**
+     * Lets go of what was read for an earlier conversation once a newer one started on its thread, and stops a read
+     * still on its way for it: its row is folded again, and the read could hold up to the budget of ADR 0023.
+     */
+    private fun dropStaleEarlier(screen: SessionScreenState) {
+        for ((threadId, read) in earlierReads) {
+            if (screen.conversationStarts[threadId] != read.start &&
+                earlierReads.remove(threadId, read)
+            ) {
+                read.job.cancel()
+            }
+        }
+        if (local.value.earlierRead.any { (threadId, history) ->
+                screen.conversationStarts[threadId] != history.start
+            }
+        ) {
+            local.update { now ->
+                now.copy(
+                    earlierRead =
+                        now.earlierRead.filter { (threadId, history) ->
+                            screen.conversationStarts[threadId] ==
+                                history.start
+                        },
+                )
+            }
+        }
     }
 
     fun updateDraft(text: String) {

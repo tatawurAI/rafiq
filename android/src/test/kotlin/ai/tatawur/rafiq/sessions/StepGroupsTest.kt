@@ -66,4 +66,13 @@ class StepGroupsTest {
             options = emptyList(),
             expiresAtMs = null,
         )
+
+    // The chat list crashes on two rows with one key, and ids are opaque: a message and a step may share one.
+    @Test
+    fun a_message_and_a_step_with_one_id_get_different_list_keys() {
+        val rows = groupSteps(listOf(message("same"), tool("same")))
+
+        assertEquals(listOf("same", "same"), rows.map { it.key })
+        assertEquals(2, rows.map { it.listKey }.toSet().size)
+    }
 }

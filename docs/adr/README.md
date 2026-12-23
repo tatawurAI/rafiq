@@ -41,3 +41,4 @@ Each file here records one decision that shapes Rafiq: what prompted it, what we
 | [0020](0020-load-a-session-in-one-request.md) | Load a session in one request | Accepted |
 | [0021](0021-a-new-conversation-folds-the-old-chat.md) | A new conversation folds the old chat | Proposed |
 | [0022](0022-open-a-session-quickly.md) | Open a session quickly | Proposed |
+| [0023](0023-keep-only-the-current-conversation.md) | Keep only the current conversation | Proposed |

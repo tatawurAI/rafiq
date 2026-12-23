@@ -24,6 +24,16 @@ internal class InMemoryEventStore : EventStore {
 
     override suspend fun events(sessionId: String) = events.values.filter { it.sessionId == sessionId }
 
+    override suspend fun eventsPage(
+        sessionId: String,
+        afterSeq: Long,
+        limit: Int,
+    ): List<Event> =
+        events
+            .subMap(sessionId to afterSeq + 1, sessionId to Long.MAX_VALUE)
+            .values
+            .take(limit)
+
     override suspend fun append(event: Event) {
         events[event.sessionId to event.seq] = event
     }

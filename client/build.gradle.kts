@@ -21,6 +21,7 @@ dependencies {
     // api, because the screen-state types expose protocol types and the repository exposes Flow.
     api(project(":protocol"))
     api(libs.kotlinx.coroutines.core)
+    implementation(libs.kotlinx.collections.immutable)
 
     testImplementation(libs.kotlin.test)
     testImplementation(libs.kotlinx.coroutines.test)

@@ -2,11 +2,14 @@ package ai.tatawur.rafiq.client
 
 import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.AgentThread
+import ai.tatawur.rafiq.protocol.ApprovalOption
+import ai.tatawur.rafiq.protocol.ApprovalOptionKind
 import ai.tatawur.rafiq.protocol.ContentBlock
 import ai.tatawur.rafiq.protocol.ConversationStartReason
 import ai.tatawur.rafiq.protocol.Event
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
+import ai.tatawur.rafiq.protocol.OpenPort
 import ai.tatawur.rafiq.protocol.Session
 import ai.tatawur.rafiq.protocol.ThreadKind
 import ai.tatawur.rafiq.protocol.ToolCallKind
@@ -18,11 +21,16 @@ import ai.tatawur.rafiq.protocol.TurnPhase
  * `conversation_started` on the main thread, each turn a prompt, working status, tool calls with long output (a call
  * in progress, a progress line and the finished call), a subagent now and then, and a reply. About [events] events.
  *
+ * The first conversation also opens a port and asks an approval that nobody answers, so both stay live across every
+ * new conversation.
+ *
  * Every tool output is the same string, so the test itself stays small while the fold counts its characters.
  */
 internal object LongSession {
     const val SESSION_ID = "ses_long"
     const val OUTPUT_CHARS = 4_000
+    const val PORT = 5173
+    const val APPROVAL_TOOL = "tool:deploy"
     private const val START_MS = 1_765_584_000_000L
     private const val TOOLS_PER_TURN = 4
     private const val SUBAGENT_EVERY = 12
@@ -41,6 +49,22 @@ internal object LongSession {
         val session = Session(SESSION_ID, "claude-code", "/work/weather-app", "weather-app", AgentState.DONE, 1, 1)
         payloads += EventPayload.SessionUpdated(session)
         payloads += EventPayload.ThreadUpdated(AgentThread("main", SESSION_ID, null, ThreadKind.MAIN, "main"))
+        payloads += EventPayload.SessionPortsChanged(listOf(OpenPort(PORT, "node - weather-app - $PORT")))
+        payloads +=
+            EventPayload.ToolCall(
+                APPROVAL_TOOL,
+                "main",
+                ToolCallKind.COMMAND,
+                "Deploy",
+                status = ToolCallStatus.PENDING,
+            )
+        payloads +=
+            EventPayload.ApprovalRequest(
+                "approval:deploy",
+                APPROVAL_TOOL,
+                "Deploy weather-app",
+                listOf(ApprovalOption("yes", ApprovalOptionKind.ALLOW_ONCE, "Yes")),
+            )
         val perConversation = events / conversations
         var conversation = 0
         var turn = 0

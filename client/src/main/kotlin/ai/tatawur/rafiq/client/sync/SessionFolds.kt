@@ -192,7 +192,7 @@ internal fun SessionScreenState.estimatedBytes(): Long = timelines.values.sumOf 
 /** About how many bytes of heap [this] holds, as [SessionScreenState.estimatedBytes] counts them. */
 internal fun List<TimelineItem>.estimatedBytes(): Long = sumOf { it.estimatedBytes() }
 
-private fun TimelineItem.estimatedBytes(): Long {
+internal fun TimelineItem.estimatedBytes(): Long {
     // Not an exhaustive when: an item kind added later is small, and should not need a change here.
     val chars =
         if (this is TimelineItem.Message) {

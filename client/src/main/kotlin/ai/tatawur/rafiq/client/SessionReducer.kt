@@ -66,9 +66,18 @@ object SessionReducer {
             }
 
             else -> {
-                Reduction.Applied(
-                    state.apply(event).withActivity(state, event.timestampMs).copy(lastSeq = event.seq),
-                )
+                val next = state.apply(event)
+                // A new conversation lets items go but adds none, so it is no thread's activity.
+                val active =
+                    if (event.payload is EventPayload.ConversationStarted) {
+                        next
+                    } else {
+                        next.withActivity(
+                            state,
+                            event.timestampMs,
+                        )
+                    }
+                Reduction.Applied(active.copy(lastSeq = event.seq))
             }
         }
 

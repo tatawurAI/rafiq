@@ -11,6 +11,9 @@ import kotlinx.collections.immutable.toPersistentList
  * its place. An event adds or replaces an item in about constant time and shares the rest with the state before it,
  * so folding a long history is not quadratic in its length (ADR 0023). To everything else it is a plain read-only
  * list, and it equals any list with the same items.
+ *
+ * Each type and key is meant to be in a timeline once, as the reducer keeps it. Should two items share one, the index
+ * finds the first, and changing either keeps both in the list.
  */
 internal class Timeline private constructor(
     private val items: PersistentList<TimelineItem>,
@@ -29,7 +32,10 @@ internal class Timeline private constructor(
     ): Int = places[Slot(type, key)] ?: -1
 
     /** This timeline with [item] at the end. */
-    fun add(item: TimelineItem): Timeline = Timeline(items.add(item), places.put(Slot.of(item), items.size))
+    fun add(item: TimelineItem): Timeline {
+        val slot = Slot.of(item)
+        return Timeline(items.add(item), if (slot in places) places else places.put(slot, items.size))
+    }
 
     /** This timeline with [item] at [index], or this same timeline when it already holds an equal item there. */
     fun set(
@@ -38,8 +44,12 @@ internal class Timeline private constructor(
     ): Timeline {
         val old = items[index]
         if (old == item) return this
-        val moved = if (Slot.of(old) == Slot.of(item)) places else places.remove(Slot.of(old))
-        return Timeline(items.set(index, item), moved.put(Slot.of(item), index))
+        val oldSlot = Slot.of(old)
+        val newSlot = Slot.of(item)
+        // Only this item's own entry goes: another item with the same slot keeps being found.
+        val moved = if (oldSlot == newSlot || places[oldSlot] != index) places else places.remove(oldSlot)
+        val placed = if (moved[newSlot]?.let { it < index } == true) moved else moved.put(newSlot, index)
+        return Timeline(items.set(index, item), placed)
     }
 
     /** This timeline with [change] applied to each item, or this same timeline when it changed none. */

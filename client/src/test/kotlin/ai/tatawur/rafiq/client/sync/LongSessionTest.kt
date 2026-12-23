@@ -40,8 +40,35 @@ class LongSessionTest {
                 "the fold holds ${state.estimatedBytes()} bytes, more than one conversation's worth",
             )
             assertNotNull(folds.peek(LongSession.SESSION_ID), "a reopen starts from the kept fold")
-            val row = state.chatTimeline("main", expanded = false).first() as TimelineItem.EarlierConversation
+            val chat = state.chatTimeline("main", expanded = false)
+            val row = chat.first() as TimelineItem.EarlierConversation
             assertEquals(earlierMessages(), row.messages)
+            // The port and the approval of the first conversation are still live, so they stay in the chat.
+            val approval = chat.single { it.key == LongSession.APPROVAL_TOOL } as TimelineItem.Tool
+            assertNotNull(approval.approval)
+            assertTrue(chat.any { it is TimelineItem.PortOpened && it.port == LongSession.PORT })
+            assertEquals(1, state.openApprovals.size)
+        }
+
+    @Test
+    fun one_huge_earlier_conversation_opens_its_newest_part_within_the_budget() =
+        runTest {
+            val two = LongSession.events(100_000, conversations = 2)
+            val marker = LongSession.markers(two).single()
+            val store = PageWatch(InMemoryEventStore().apply { appendAll(two) })
+            val state = SessionFolds(store, PAIRED).current(LongSession.SESSION_ID, PAIRED)
+
+            val history = store.earlierHistory(state, "main")
+
+            val read = history.timelines.values.flatten()
+            assertTrue(read.sumOf { it.estimatedBytes() } <= EARLIER_BUDGET_BYTES)
+            assertTrue(store.largestRead <= CACHE_PAGE, "one read returned ${store.largestRead} rows")
+            val messages = two.count { it.seq < marker && (it.payload as? EventPayload.Message)?.threadId == "main" }
+            val shown = history.timelines["main"].orEmpty().count { it is TimelineItem.Message }
+            assertTrue(shown > 0 && history.notShown > 0)
+            assertEquals(messages, shown + history.notShown)
+            // What is shown is the end of the conversation, up to the marker.
+            assertTrue(read.maxOf { it.seq } > marker - 100)
         }
 
     @Test

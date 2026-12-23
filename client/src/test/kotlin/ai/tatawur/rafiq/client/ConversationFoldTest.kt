@@ -191,4 +191,51 @@ class ConversationFoldTest {
         val history = state.readEarlier(log)
         assertEquals(listOf("looked"), keys(state.chatTimeline("sub-a1", expanded = false, history)))
     }
+
+    // The bridge settles a turn before it marks a new conversation, so this is rare. When it happens, the step shows
+    // in the conversation it was updated in, and once in the open row after a later conversation folds it again.
+    @Test
+    fun a_step_updated_after_its_conversation_ended_shows_once_in_the_conversation_it_was_updated_in() {
+        val running =
+            EventPayload.ToolCall(
+                "call_1",
+                "main",
+                ToolCallKind.COMMAND,
+                "make",
+                status = ToolCallStatus.IN_PROGRESS,
+            )
+        val updated = opening + say("a") + running + started() + running.copy(status = ToolCallStatus.COMPLETED)
+        assertEquals(listOf("earlier:main", "call_1"), keys(fold(updated).chatTimeline("main", expanded = false)))
+
+        val log = events(updated + say("b") + started() + say("c"))
+        val state = SessionReducer.fold("ses_1", log)
+
+        val opened = state.chatTimeline("main", expanded = true, state.readEarlier(log))
+        assertEquals(listOf("earlier:main", "a", "call_1", "b", "c"), keys(opened))
+        assertEquals(ToolCallStatus.COMPLETED, (opened[2] as TimelineItem.Tool).status)
+    }
+
+    // A row the cache skipped, as one that no longer decodes, leaves a gap: the read stops there, as a fold does.
+    @Test
+    fun an_earlier_conversation_with_a_gap_in_the_cache_opens_up_to_the_gap() {
+        val log = events(opening + say("a") + say("b") + say("c") + started() + say("d"))
+        val state = SessionReducer.fold("ses_1", log)
+
+        val history = state.readEarlier(log.filterNot { it.seq == 5L })
+
+        assertEquals(listOf("earlier:main", "a", "d"), keys(state.chatTimeline("main", expanded = true, history)))
+        assertEquals(2, history.notShown)
+    }
+
+    @Test
+    fun a_new_conversation_is_no_activity_on_the_threads_it_folds() {
+        val sub = thread("sub-a1", ThreadKind.SUBAGENT, parent = "main")
+        val payloads = opening + EventPayload.ThreadUpdated(sub) + say("looked", "sub-a1") + started()
+        val log = payloads.mapIndexed { i, payload -> Event("ses_1", i + 1L, 1_000L * (i + 1), payload) }
+
+        val before = SessionReducer.fold("ses_1", log.dropLast(1))
+        val after = SessionReducer.fold("ses_1", log)
+
+        assertEquals(before.threadActivityMs, after.threadActivityMs)
+    }
 }

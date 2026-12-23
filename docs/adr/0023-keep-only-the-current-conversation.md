@@ -27,7 +27,7 @@ Four things added up:
 ## Consequences
 
 - On the emulator, with the cache in place, the seeded sessions of 20,000 to 100,000 events all open without a crash. The 100,000-event session draws in about 5 s after a cold start and at once on a reopen, with 13 MB of live heap. The heap stayed under 27 MB during that cold open.
-- Opening the earlier conversation of the 100,000-event session took about 2 s, showed its newest two conversations, and took the live heap to 28 MB while open.
+- Opening the earlier conversation of the 100,000-event session took about 2 s, showed its newest 884 of 8,458 messages, and took the live heap to 28 MB while open.
 - A long session costs about one conversation of memory. A single conversation that runs for days still grows with its length, though each event costs the same.
 - Opening an earlier conversation costs one read of the cache each time, and a very long run of earlier conversations is shown only in part on your phone. Terminal and your server still have all of it.
 - An event that updates an item of an earlier conversation after the new one started, which the bridge avoids by settling the old turn first, adds that item to the current conversation.

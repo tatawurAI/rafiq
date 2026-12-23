@@ -114,34 +114,39 @@ internal fun Timeline(
     ScrollToKey(state.scrollToKey, rows, listState, scroll, actions.onScrolledToKey)
 
     Box(modifier = Modifier.fillMaxSize()) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding =
-                PaddingValues(
-                    horizontal = spacing.medium,
-                    vertical = if (compact) spacing.small else spacing.medium,
-                ),
-            verticalArrangement = Arrangement.spacedBy(spacing.smallMedium),
-        ) {
-            items(rows, key = { it.listKey }, contentType = { it.contentType }) {
-                when (val row = it) {
-                    is TimelineRow.Steps -> {
-                        StepsCard(row.key, row.tools, actions.onShowChange)
-                    }
+        // A new earlier window starts the list afresh. The list keeps items that left the screen for reuse, and each
+        // holds the rows it was drawn from, so without this a window "Load older" let go of stays in memory until you
+        // scroll. The scroll position lives in listState and carries over.
+        key(state.earlierWindow) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding =
+                    PaddingValues(
+                        horizontal = spacing.medium,
+                        vertical = if (compact) spacing.small else spacing.medium,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(spacing.smallMedium),
+            ) {
+                items(rows, key = { it.listKey }, contentType = { it.contentType }) {
+                    when (val row = it) {
+                        is TimelineRow.Steps -> {
+                            StepsCard(row.key, row.tools, actions.onShowChange)
+                        }
 
-                    is TimelineRow.Single -> {
-                        val answerBelow = answersBelow(pinnedAnsweredBelow, row.item, state.pinned?.id)
-                        TimelineEntry(row.item, state.answering, answerBelow, actions) { threadId ->
-                            // Opening or folding history is not new content: the list stays where you are.
-                            scroll.userSettled(atBottom = false)
-                            actions.onToggleEarlierConversation(threadId)
+                        is TimelineRow.Single -> {
+                            val answerBelow = answersBelow(pinnedAnsweredBelow, row.item, state.pinned?.id)
+                            TimelineEntry(row.item, state.answering, answerBelow, actions) { threadId ->
+                                // Opening or folding history is not new content: the list stays where you are.
+                                scroll.userSettled(atBottom = false)
+                                actions.onToggleEarlierConversation(threadId)
+                            }
                         }
                     }
                 }
+                items(echoes, key = { "echo:${it.clientId}" }) { echo -> PromptEchoItem(echo) }
+                if (progress != null) item(key = "progress") { ProgressLine(progress) }
             }
-            items(echoes, key = { "echo:${it.clientId}" }) { echo -> PromptEchoItem(echo) }
-            if (progress != null) item(key = "progress") { ProgressLine(progress) }
         }
         val rule = scroll.rule
         val toBottom = Modifier.align(Alignment.BottomCenter)

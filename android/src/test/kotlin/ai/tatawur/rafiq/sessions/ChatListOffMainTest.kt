@@ -1,5 +1,7 @@
 package ai.tatawur.rafiq.sessions
 
+import ai.tatawur.rafiq.client.SessionLoad
+import ai.tatawur.rafiq.client.SessionScreenState
 import ai.tatawur.rafiq.client.TimelineItem
 import ai.tatawur.rafiq.protocol.ContentBlock
 import ai.tatawur.rafiq.protocol.MessageRole
@@ -7,6 +9,9 @@ import ai.tatawur.rafiq.protocol.ToolCallKind
 import ai.tatawur.rafiq.protocol.ToolCallStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -88,5 +93,36 @@ class ChatListOffMainTest {
 
             assertEquals("Run the tests", viewModel.state.value.draft)
             assertSame(rows, viewModel.state.value.rows, "a keystroke built the chat list again")
+        }
+
+    @Test
+    fun updates_that_queue_behind_one_another_are_built_once_as_the_latest() =
+        runTest(main) {
+            val list = StandardTestDispatcher(testScheduler)
+            val updates = Channel<SessionScreenState>(Channel.UNLIMITED)
+            val repository =
+                FakeSessionRepository(screen).apply { loads = updates.receiveAsFlow().map { SessionLoad.Ready(it) } }
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = list)
+            backgroundScope.launch { viewModel.state.collect {} }
+            updates.send(screen)
+            runCurrent()
+            val built = viewModel.chatBuilds
+
+            // Five streamed updates arrive while the list dispatcher is busy.
+            val items = screen.timelines.getValue("t-main")
+            repeat(5) { i ->
+                updates.send(screen.copy(timelines = mapOf("t-main" to items + message("reply-$i", 10L + i))))
+            }
+            runCurrent()
+
+            // The first is handed over as soon as it arrives. The four that queue behind it are built once, as the
+            // latest, and not once each.
+            assertEquals(built + 2, viewModel.chatBuilds, "each queued update built the list")
+            assertEquals(
+                "message|reply-4",
+                viewModel.state.value.rows
+                    .last()
+                    .listKey,
+            )
         }
 }

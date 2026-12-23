@@ -36,7 +36,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -52,6 +51,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -92,7 +92,7 @@ data class SessionUiState(
     val tabs: List<ThreadTab> = emptyList(),
     val earlierTabs: Int = 0,
     val timeline: List<TimelineItem> = emptyList(),
-    val rows: List<TimelineRow> = groupSteps(timeline),
+    val rows: List<TimelineRow> = emptyList(),
     val pinned: ApprovalCard? = null,
     val draft: String = "",
     val sending: Boolean = false,
@@ -181,7 +181,7 @@ class SessionViewModel(
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val images: ImagePreparer = ImagePreparer { null },
     private val bridgeHost: String? = null,
-    private val listDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val listDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
     private data class Local(
         val selectedThreadId: String? = null,
@@ -220,28 +220,41 @@ class SessionViewModel(
     // loading again: the view keeps showing this until the new load is ready, never the loading state.
     @Volatile private var lastReady: SessionScreenState? = null
 
-    // The chat list last built, so a change that leaves the session and the open thread alone, such as typing,
-    // does not build it again.
+    // The chat list last built, so a change that leaves its inputs alone, such as typing, does not build it again.
     @Volatile private var lastChat: ChatList? = null
 
-    /** The selected thread's chat items and rows, and what they were built from, compared by reference. */
-    private class ChatList(
-        val screen: SessionScreenState,
+    // How many times this view built the chat list. For tests of how often it does.
+    private val chatBuildCount = AtomicInteger()
+
+    /**
+     * Everything the selected thread's chat list is built from. A data class, so an input added here takes part in
+     * the comparison without more code. The session state and the earlier read are compared by reference: the reducer
+     * gives a new state for each event that changes it.
+     */
+    private data class ChatInputs(
+        val screen: Same<SessionScreenState>,
         val threadId: String?,
         val expanded: Boolean,
-        val history: EarlierHistory?,
-        val items: List<TimelineItem>,
-        val rows: List<TimelineRow>,
+        val history: Same<EarlierHistory>?,
+    )
+
+    /** [value], equal only to the very same object. */
+    private class Same<T : Any>(
+        val value: T,
     ) {
-        fun builtFrom(
-            screen: SessionScreenState,
-            threadId: String?,
-            expanded: Boolean,
-            history: EarlierHistory?,
-        ) = this.screen === screen && this.threadId == threadId && this.expanded == expanded && this.history === history
+        override fun equals(other: Any?): Boolean = other is Same<*> && other.value === value
+
+        override fun hashCode(): Int = System.identityHashCode(value)
     }
 
-    /** The chat list of [selected], built again only when what it reads changed. */
+    /** The selected thread's chat items and rows, and the [inputs] they were built from. */
+    private class ChatList(
+        val inputs: ChatInputs,
+        val items: List<TimelineItem>,
+        val rows: List<TimelineRow>,
+    )
+
+    /** The chat list of [selected], built again only when its inputs changed. */
     private fun chatList(
         screen: SessionScreenState,
         selected: ThreadTab?,
@@ -252,10 +265,15 @@ class SessionViewModel(
         // A subagent of an earlier conversation shows what its owner's open row read.
         val history =
             threadId?.let { local.earlierRead[it] ?: screen.earlierThreads[it]?.let(local.earlierRead::get) }
-        lastChat?.takeIf { it.builtFrom(screen, threadId, expanded, history) }?.let { return it }
+        val inputs = ChatInputs(Same(screen), threadId, expanded, history?.let(::Same))
+        lastChat?.takeIf { it.inputs == inputs }?.let { return it }
+        chatBuildCount.incrementAndGet()
         val items = threadId?.let { screen.chatTimeline(it, expanded, history) }.orEmpty()
-        return ChatList(screen, threadId, expanded, history, items, groupSteps(items)).also { lastChat = it }
+        return ChatList(inputs, items, groupSteps(items)).also { lastChat = it }
     }
+
+    /** How many times this view built the chat list. For tests of how often it does. */
+    internal val chatBuilds: Int get() = chatBuildCount.get()
 
     // The read of each thread's earlier conversation still on its way, with the conversation start it reads for, so
     // folding the row again, or a newer conversation, stops it. A read that finished takes itself out.
@@ -268,7 +286,16 @@ class SessionViewModel(
 
     val state: StateFlow<SessionUiState> =
         combine(
-            repository.openSession(sessionId).onEach { (it as? SessionLoad.Ready)?.state?.let(::dropStaleEarlier) },
+            // Conflated, so updates that queued while a list was being built are built once, as the latest.
+            repository
+                .openSession(sessionId)
+                .conflate()
+                .onEach { load ->
+                    (load as? SessionLoad.Ready)?.state?.let {
+                        lastReady = it
+                        dropStaleEarlier(it)
+                    }
+                },
             local,
             repository.connection,
         ) { load, local, connection ->
@@ -397,6 +424,13 @@ class SessionViewModel(
             }
         val read = EarlierRead(start, job)
         earlierReads[threadId] = read
+        // The screen this was tapped on can be behind the newest state, which the list is still being built for. A
+        // newer conversation that already started would never stop this read, so it does not start.
+        if (lastReady?.conversationStarts?.get(threadId) != start) {
+            earlierReads.remove(threadId, read)
+            job.cancel()
+            return
+        }
         job.invokeOnCompletion { earlierReads.remove(threadId, read) }
         job.start()
     }

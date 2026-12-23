@@ -11,6 +11,7 @@ import ai.tatawur.rafiq.client.PRESUMED_LOST
 import ai.tatawur.rafiq.client.PixelSize
 import ai.tatawur.rafiq.client.PortOpen
 import ai.tatawur.rafiq.client.SessionListItem
+import ai.tatawur.rafiq.client.SessionLoad
 import ai.tatawur.rafiq.client.SessionRepository
 import ai.tatawur.rafiq.client.SessionScreenState
 import ai.tatawur.rafiq.client.SignInStart
@@ -88,15 +89,23 @@ internal class FakeSessionRepository(
 
     override fun session(sessionId: String): Flow<SessionScreenState> = screen
 
+    // What openSession gives instead of [screen], when set: for a test that needs updates to queue, as they do
+    // in the repository's buffered flow.
+    var loads: Flow<SessionLoad>? = null
+
+    override fun openSession(sessionId: String): Flow<SessionLoad> = loads ?: super.openSession(sessionId)
+
     // Each read of an earlier conversation waits for this answer, when set. A read that was stopped is counted.
     var earlierAnswer: CompletableDeferred<Unit>? = null
     var earlierItems: List<TimelineItem> = emptyList()
     var earlierReadsStopped = 0
+    var earlierReadsStarted = 0
 
     override suspend fun earlierConversation(
         state: SessionScreenState,
         threadId: String,
     ): EarlierHistory {
+        earlierReadsStarted++
         try {
             earlierAnswer?.await()
         } catch (stopped: CancellationException) {

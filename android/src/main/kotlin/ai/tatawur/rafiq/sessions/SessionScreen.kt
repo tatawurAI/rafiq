@@ -479,12 +479,16 @@ internal fun previewState(): SessionUiState {
         screen = screen,
         isLoaded = true,
         selectedThread = previewThreads.first(),
-        timeline = previewTimeline,
         pinned = pinned,
         draft = "",
         connection = ConnectionState.Live,
+        timeline = previewTimeline,
+        rows = previewRows,
     )
 }
+
+/** [previewTimeline] grouped as the view model groups a chat. */
+private val previewRows = groupSteps(previewTimeline)
 
 @Preview(name = "Session, tall", widthDp = 412, heightDp = 920)
 @Composable

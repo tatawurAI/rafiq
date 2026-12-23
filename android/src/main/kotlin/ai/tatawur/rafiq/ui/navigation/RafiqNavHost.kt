@@ -54,6 +54,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -191,6 +192,7 @@ fun RafiqNavHost(
                         sessionId,
                         images = DecoderImagePreparer(resolver),
                         bridgeHost = bridgeUrl()?.let(WebOrigin::of)?.host,
+                        listDispatcher = Dispatchers.Default,
                     )
                 }
             // Read through derivedStateOf, so a streamed delta does not recompose this whole destination.

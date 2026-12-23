@@ -82,7 +82,7 @@ class SessionViewModelTest {
     fun a_busy_bridge_keeps_your_draft_and_says_the_agent_is_still_working() =
         runTest(dispatcher) {
             val repository = FakeSessionRepository(testScreen()).apply { promptResult = CommandResult.Busy }
-            val viewModel = SessionViewModel(repository, "s-1")
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.updateDraft("Run the tests")
@@ -96,7 +96,7 @@ class SessionViewModelTest {
     fun a_sent_prompt_clears_the_draft_without_echoing_it_into_the_timeline() =
         runTest(dispatcher) {
             val repository = FakeSessionRepository(testScreen())
-            val viewModel = SessionViewModel(repository, "s-1")
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.updateDraft("  Run the tests ")
@@ -123,7 +123,8 @@ class SessionViewModelTest {
                         threadActivityMs = mapOf("t-main" to now, "t-old" to now - 30 * 60_000L),
                     )
                 }
-            val viewModel = SessionViewModel(FakeSessionRepository(state), "s-1", nowMs = { now })
+            val viewModel =
+                SessionViewModel(FakeSessionRepository(state), "s-1", nowMs = { now }, listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             assertEquals(
@@ -163,7 +164,13 @@ class SessionViewModelTest {
                     )
                 }
             for (phoneNow in listOf(serverNow - hour, serverNow + hour)) {
-                val viewModel = SessionViewModel(FakeSessionRepository(state), "s-1", nowMs = { phoneNow })
+                val viewModel =
+                    SessionViewModel(
+                        FakeSessionRepository(state),
+                        "s-1",
+                        nowMs = { phoneNow },
+                        listDispatcher = dispatcher,
+                    )
                 val collecting = backgroundScope.launch { viewModel.state.collect {} }
 
                 assertEquals(
@@ -183,7 +190,7 @@ class SessionViewModelTest {
     fun an_image_alone_is_uploaded_then_sent_by_its_id_and_both_clear_once_taken() =
         runTest(dispatcher) {
             val repository = FakeSessionRepository(testScreen())
-            val viewModel = SessionViewModel(repository, "s-1", images = { picture })
+            val viewModel = SessionViewModel(repository, "s-1", images = { picture }, listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.attachImage("content://media/picker/0/1")
@@ -203,7 +210,7 @@ class SessionViewModelTest {
                 FakeSessionRepository(testScreen()).apply {
                     uploadResult = CommandResult.Failed(ImageErrorCodes.IMAGE_TOO_LARGE, "Too large.")
                 }
-            val viewModel = SessionViewModel(repository, "s-1", images = { picture })
+            val viewModel = SessionViewModel(repository, "s-1", images = { picture }, listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.attachImage("content://media/picker/0/1")
@@ -221,7 +228,7 @@ class SessionViewModelTest {
         runTest(dispatcher) {
             val repository = FakeSessionRepository(testScreen())
             var next: PreparedImage? = picture
-            val viewModel = SessionViewModel(repository, "s-1", images = { next })
+            val viewModel = SessionViewModel(repository, "s-1", images = { next }, listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.attachImage("content://media/picker/0/1")
@@ -236,7 +243,7 @@ class SessionViewModelTest {
     fun an_answered_approval_stays_disabled_until_the_repository_drops_it() =
         runTest(dispatcher) {
             val repository = FakeSessionRepository(testScreen(AgentState.WAITING_ON_YOU, listOf(approval)))
-            val viewModel = SessionViewModel(repository, "s-1")
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.approve("a-1", "once")
@@ -255,7 +262,7 @@ class SessionViewModelTest {
                 FakeSessionRepository(testScreen(AgentState.WAITING_ON_YOU, listOf(approval))).apply {
                     approveResult = CommandResult.Offline
                 }
-            val viewModel = SessionViewModel(repository, "s-1")
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.approve("a-1", "once")
@@ -272,7 +279,7 @@ class SessionViewModelTest {
                 FakeSessionRepository(testScreen(AgentState.WAITING_ON_YOU, listOf(approval))).apply {
                     approveResult = CommandResult.Gone
                 }
-            val viewModel = SessionViewModel(repository, "s-1")
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.approve("a-1", "once")
@@ -288,7 +295,7 @@ class SessionViewModelTest {
     fun the_view_falls_back_to_the_main_thread_when_the_open_tab_disappears() =
         runTest(dispatcher) {
             val repository = FakeSessionRepository(testScreen())
-            val viewModel = SessionViewModel(repository, "s-1")
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.selectThread("t-help")
@@ -311,7 +318,7 @@ class SessionViewModelTest {
         runTest(dispatcher) {
             // The agent is busy: in tmux your server queues the prompt instead of refusing it.
             val repository = FakeSessionRepository(testScreen(mainStatus = AgentState.WORKING, inTmux = true))
-            val viewModel = SessionViewModel(repository, "s-1", newClientId = { "c-1" })
+            val viewModel = SessionViewModel(repository, "s-1", newClientId = { "c-1" }, listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.updateDraft(" !ls -la ")
@@ -343,7 +350,7 @@ class SessionViewModelTest {
                 FakeSessionRepository(testScreen(inTmux = true)).apply {
                     promptResult = CommandResult.Failed(SendRefusal.INPUT_NOT_EMPTY, "Half-typed text.")
                 }
-            val viewModel = SessionViewModel(repository, "s-1")
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.updateDraft("/compact")
@@ -364,7 +371,7 @@ class SessionViewModelTest {
                 FakeSessionRepository(testScreen(inTmux = true)).apply {
                     promptResult = CommandResult.Failed(SendRefusal.HOOKS_NOT_INSTALLED, "No hooks.")
                 }
-            val viewModel = SessionViewModel(repository, "s-1")
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.updateDraft("Run the tests")
@@ -378,7 +385,7 @@ class SessionViewModelTest {
         runTest(dispatcher) {
             // Your server holds its queue in memory, so a restart would leave "Queued" forever.
             val repository = FakeSessionRepository(testScreen(inTmux = true))
-            val viewModel = SessionViewModel(repository, "s-1", newClientId = { "c-1" })
+            val viewModel = SessionViewModel(repository, "s-1", newClientId = { "c-1" }, listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
             viewModel.updateDraft("Then update the README")
             viewModel.send()
@@ -409,7 +416,8 @@ class SessionViewModelTest {
         runTest(dispatcher) {
             var now = 0L
             val repository = FakeSessionRepository(testScreen(inTmux = true))
-            val viewModel = SessionViewModel(repository, "s-1", { "c-${now / 1_000}" }, { now })
+            val viewModel =
+                SessionViewModel(repository, "s-1", { "c-${now / 1_000}" }, { now }, listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
             viewModel.updateDraft("First")
             viewModel.send()

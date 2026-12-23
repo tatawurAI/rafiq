@@ -4,6 +4,7 @@ import ai.tatawur.rafiq.client.ApprovalCard
 import ai.tatawur.rafiq.client.CommandResult
 import ai.tatawur.rafiq.client.ConnectionState
 import ai.tatawur.rafiq.client.EarlierHistory
+import ai.tatawur.rafiq.client.EarlierPage
 import ai.tatawur.rafiq.client.EchoState
 import ai.tatawur.rafiq.client.NoticeDetail
 import ai.tatawur.rafiq.client.NoticeKind
@@ -17,6 +18,7 @@ import ai.tatawur.rafiq.client.SessionScreenState
 import ai.tatawur.rafiq.client.SignInStart
 import ai.tatawur.rafiq.client.ThreadTab
 import ai.tatawur.rafiq.client.TimelineItem
+import ai.tatawur.rafiq.client.roomFor
 import ai.tatawur.rafiq.client.web.LinkPrompt
 import ai.tatawur.rafiq.client.web.LinkRefusal
 import ai.tatawur.rafiq.client.web.LinkTarget
@@ -112,7 +114,53 @@ internal class FakeSessionRepository(
             earlierReadsStopped++
             throw stopped
         }
-        return EarlierHistory(threadId, state.conversationStarts.getValue(threadId), mapOf(threadId to earlierItems), 0)
+        return EarlierHistory(
+            threadId,
+            state.conversationStarts.getValue(threadId),
+            mapOf(threadId to earlierItems),
+            notShown = 0,
+            hasOlder = earlierHasOlder,
+            untilSeq = earlierUntilSeq ?: state.conversationStarts.getValue(threadId),
+        )
+    }
+
+    // The first read says whether older items are left. A page read runs [onPageRead], waits for [pageAnswer], when
+    // set, and gives what [pageWindow] makes of the window it was given: by default [pageItems] as the whole new
+    // window. A page read that was stopped is counted.
+    var earlierHasOlder = false
+    var earlierUntilSeq: Long? = null
+    var pageAnswer: CompletableDeferred<Unit>? = null
+    var pageItems: List<TimelineItem> = emptyList()
+    var pageReadsStopped = 0
+    var onPageRead: () -> Unit = {}
+    var pageWindow: (EarlierHistory) -> EarlierHistory = {
+        it.copy(timelines = mapOf(it.threadId to pageItems), hasOlder = false)
+    }
+
+    // How many page reads started, counted where the window makes room for the page, which comes first.
+    var pageReadsStarted = 0
+
+    override suspend fun earlierRoom(
+        window: EarlierHistory,
+        page: EarlierPage,
+    ): EarlierHistory {
+        pageReadsStarted++
+        return window.roomFor(page)
+    }
+
+    override suspend fun earlierPage(
+        state: SessionScreenState,
+        window: EarlierHistory,
+        page: EarlierPage,
+    ): EarlierHistory {
+        onPageRead()
+        try {
+            pageAnswer?.await()
+        } catch (stopped: CancellationException) {
+            pageReadsStopped++
+            throw stopped
+        }
+        return pageWindow(window)
     }
 
     override suspend fun agents(): CommandResult<List<String>> = CommandResult.Ok(emptyList())

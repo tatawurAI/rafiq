@@ -79,7 +79,7 @@ The event model is the contract between the bridge and the app. It lives in the 
 | Preview | id, URL, label, port | "Open preview" card, in-app browser. The URL opens only through the open route, never directly. |
 | Preview ended | preview id | The card stays as a line and no longer opens. Sent when the port stops listening, the session ends or the bridge restarts. |
 | File change | path, change type, diff reference, git status | File chip that opens the file viewer |
-| Conversation started | thread id, reason (clear, startup, resume, other) | Folds what the thread showed before it into one "Earlier conversation" row, and hides that conversation's subagent tabs. Tapping the row reads them back from the app's cache and shows both again. See [ADR 0021](adr/0021-a-new-conversation-folds-the-old-chat.md) and [ADR 0023](adr/0023-keep-only-the-current-conversation.md). |
+| Conversation started | thread id, reason (clear, startup, resume, other) | Folds what the thread showed before it into one "Earlier conversation" row, and hides that conversation's subagent tabs. Tapping the row reads them back from the app's cache and shows both again, a window at a time, with "Load older" and "Load newer". See [ADR 0021](adr/0021-a-new-conversation-folds-the-old-chat.md) and [ADR 0023](adr/0023-keep-only-the-current-conversation.md). |
 
 Every event carries an envelope:
 

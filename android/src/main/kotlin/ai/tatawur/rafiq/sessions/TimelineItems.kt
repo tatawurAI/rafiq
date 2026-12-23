@@ -35,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -258,108 +259,6 @@ private fun PlainNotice(
         style = MaterialTheme.typography.labelMedium,
         color = color,
     )
-}
-
-/**
- * The row that holds a thread's earlier conversations, at the top of its chat. Tapping it shows them below it, or
- * folds them again. A divider under the closed row marks where the current conversation starts. While the open row
- * reads them from the cache it shows a spinner, and a line under it says how many of the oldest messages it leaves
- * out.
- */
-@Composable
-fun EarlierConversationRow(
-    item: TimelineItem.EarlierConversation,
-    onToggle: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val spacing = RafiqTheme.spacing
-    val colors = RafiqTheme.colors
-    val action =
-        stringResource(if (item.expanded) R.string.earlier_conversation_hide else R.string.earlier_conversation_show)
-    Column(modifier = modifier.fillMaxWidth()) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = spacing.minTouchTarget)
-                    .clickable(role = Role.Button, onClickLabel = action, onClick = onToggle)
-                    .padding(vertical = spacing.small),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.small),
-        ) {
-            Text(
-                text = pluralStringResource(R.plurals.earlier_conversation, item.messages, item.messages),
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.labelLarge,
-                color = colors.textMuted,
-            )
-            if (item.loading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(spacing.icon),
-                    color = colors.textMuted,
-                    strokeWidth = spacing.hairline * 2,
-                )
-            } else {
-                Icon(
-                    painter =
-                        painterResource(if (item.expanded) R.drawable.ic_chevron_up else R.drawable.ic_chevron_down),
-                    contentDescription = null,
-                    modifier = Modifier.size(spacing.icon),
-                    tint = colors.textMuted,
-                )
-            }
-        }
-        if (item.notShown > 0) {
-            Text(
-                text = pluralStringResource(R.plurals.earlier_conversation_not_shown, item.notShown, item.notShown),
-                modifier = Modifier.padding(bottom = spacing.small),
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.textMuted,
-            )
-        }
-        if (!item.expanded) HorizontalDivider(color = colors.border, thickness = spacing.hairline)
-    }
-}
-
-@Preview(name = "Earlier conversation", widthDp = 360)
-@Composable
-private fun EarlierConversationRowPreview() {
-    RafiqTheme {
-        Surface(color = MaterialTheme.colorScheme.background) {
-            Column(modifier = Modifier.padding(RafiqTheme.spacing.medium)) {
-                EarlierConversationRow(
-                    TimelineItem.EarlierConversation("earlier:main", 1, "main", messages = 42, expanded = false),
-                    onToggle = {},
-                )
-                EarlierConversationRow(
-                    TimelineItem.EarlierConversation("earlier:main", 1, "main", messages = 1, expanded = true),
-                    onToggle = {},
-                )
-                EarlierConversationRow(
-                    TimelineItem.EarlierConversation(
-                        "earlier:main",
-                        1,
-                        "main",
-                        messages = 1_240,
-                        expanded = true,
-                        loading = true,
-                    ),
-                    onToggle = {},
-                )
-                EarlierConversationRow(
-                    TimelineItem.EarlierConversation(
-                        "earlier:main",
-                        1,
-                        "main",
-                        messages = 1_240,
-                        expanded = true,
-                        notShown = 1_118,
-                    ),
-                    onToggle = {},
-                )
-            }
-        }
-    }
 }
 
 private val previewTools =

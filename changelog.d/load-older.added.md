@@ -1,0 +1,1 @@
+In an earlier conversation, "Load older" at the top shows the next page of older messages, so you can read back to the start of a very long session. To save memory on your phone the row keeps a window of the chat, and "Load newer" at its end brings back what it let go of.

@@ -75,6 +75,28 @@ interface SessionRepository {
             notShown = state.earlier[threadId]?.messages ?: 0,
         )
 
+    /**
+     * [window] with room made for one more page read the way [page] goes: see [roomFor]. It walks the whole window,
+     * so a repository runs it off the main thread.
+     */
+    suspend fun earlierRoom(
+        window: EarlierHistory,
+        page: EarlierPage,
+    ): EarlierHistory = window.roomFor(page)
+
+    /**
+     * [window], an open earlier conversation of [state] as [earlierConversation] or this gave it, moved by one page
+     * the way [page] says: older items read at its top for "Load older", or newer ones at its end for "Load newer".
+     * The window lets go of its far end to stay within the phone's memory (ADR 0023), unless [window] already made
+     * room with [roomFor]. Never throws: a cache that cannot be read gives [window] with [EarlierHistory.failed] set.
+     * A repository with no cache gives [window] as it is.
+     */
+    suspend fun earlierPage(
+        state: SessionScreenState,
+        window: EarlierHistory,
+        page: EarlierPage,
+    ): EarlierHistory = window
+
     /** The agents the bridge can start, for "New session". */
     suspend fun agents(): CommandResult<List<String>>
 

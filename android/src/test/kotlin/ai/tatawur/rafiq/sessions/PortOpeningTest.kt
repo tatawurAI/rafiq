@@ -106,7 +106,7 @@ class PortOpeningTest {
                     openPortResult =
                         CommandResult.Ok(PortOpen.Opened(preview))
                 }
-            val viewModel = SessionViewModel(repository, "s-1")
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.openPort(5173)
@@ -129,7 +129,7 @@ class PortOpeningTest {
                     openPortResult =
                         CommandResult.Ok(PortOpen.Opened(preview))
                 }
-            val viewModel = SessionViewModel(repository, "s-1")
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.openPort(5173)
@@ -149,7 +149,7 @@ class PortOpeningTest {
         runTest(dispatcher) {
             val ports = listOf(OpenPort(5173, preview.label, previewId = preview.id))
             val repository = FakeSessionRepository(testScreen().copy(openPorts = ports).withPreviewCard())
-            val viewModel = SessionViewModel(repository, "s-1")
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.openPort(5173)
@@ -168,7 +168,7 @@ class PortOpeningTest {
                     openPortGates += first
                     openPortGates += second
                 }
-            val viewModel = SessionViewModel(repository, "s-1")
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = dispatcher)
             // Stands in for the screen: it opens each preview it is handed, then reports it opened.
             val browserOpened = mutableListOf<String>()
             backgroundScope.launch {
@@ -197,7 +197,7 @@ class PortOpeningTest {
                     openPortResults += CommandResult.Ok(PortOpen.Opened(preview))
                     openPortResults += CommandResult.NotFound
                 }
-            val viewModel = SessionViewModel(repository, "s-1")
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.openPort(5173)
@@ -217,7 +217,7 @@ class PortOpeningTest {
                 FakeSessionRepository(testScreen().copy(openPorts = ports).withPreviewCard(url = null)).apply {
                     openPortResult = CommandResult.Ok(busy)
                 }
-            val viewModel = SessionViewModel(repository, "s-1")
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.openPort(5173)
@@ -234,7 +234,7 @@ class PortOpeningTest {
                     openPortResult = CommandResult.Ok(busy)
                     closeResult = CommandResult.Offline
                 }
-            val viewModel = SessionViewModel(repository, "s-1")
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.openPort(8000)
@@ -254,7 +254,7 @@ class PortOpeningTest {
                     openPortResults += CommandResult.Ok(PortOpen.Opened(preview))
                     closeResult = CommandResult.NotFound
                 }
-            val viewModel = SessionViewModel(repository, "s-1")
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.openPort(8000)
@@ -268,7 +268,8 @@ class PortOpeningTest {
     fun a_tapped_localhost_link_opens_through_the_port_cards_path() =
         runTest(dispatcher) {
             val repository = FakeSessionRepository(testScreen())
-            val viewModel = SessionViewModel(repository, "s-1", bridgeHost = "studio.example.com")
+            val viewModel =
+                SessionViewModel(repository, "s-1", bridgeHost = "studio.example.com", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.links.onTap("http://localhost:5173/")
@@ -285,7 +286,8 @@ class PortOpeningTest {
                 FakeSessionRepository(testScreen().withPreviewCard()).apply {
                     openPortResult = CommandResult.Ok(PortOpen.Opened(preview))
                 }
-            val viewModel = SessionViewModel(repository, "s-1", bridgeHost = "studio.example.com")
+            val viewModel =
+                SessionViewModel(repository, "s-1", bridgeHost = "studio.example.com", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.links.onTap("http://localhost:5173/settings?tab=2")
@@ -302,7 +304,8 @@ class PortOpeningTest {
                 FakeSessionRepository(testScreen().copy(openPorts = ports).withPreviewCard()).apply {
                     openPortResult = CommandResult.Ok(PortOpen.Opened(preview))
                 }
-            val viewModel = SessionViewModel(repository, "s-1", bridgeHost = "studio.example.com")
+            val viewModel =
+                SessionViewModel(repository, "s-1", bridgeHost = "studio.example.com", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.showPreviews()
@@ -319,7 +322,8 @@ class PortOpeningTest {
         runTest(dispatcher) {
             val ports = listOf(OpenPort(5173, preview.label))
             val repository = FakeSessionRepository(testScreen().copy(openPorts = ports))
-            val viewModel = SessionViewModel(repository, "s-1", bridgeHost = "studio.example.com")
+            val viewModel =
+                SessionViewModel(repository, "s-1", bridgeHost = "studio.example.com", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.showPreviews()
@@ -341,7 +345,8 @@ class PortOpeningTest {
         runTest(dispatcher) {
             val ports = listOf(OpenPort(5173, preview.label))
             val repository = FakeSessionRepository(testScreen().copy(openPorts = ports))
-            val viewModel = SessionViewModel(repository, "s-1", bridgeHost = "studio.example.com")
+            val viewModel =
+                SessionViewModel(repository, "s-1", bridgeHost = "studio.example.com", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.showPreviews()
@@ -361,7 +366,8 @@ class PortOpeningTest {
     fun a_public_address_opens_as_a_tapped_link_would_and_closes_the_sheet() =
         runTest(dispatcher) {
             val repository = FakeSessionRepository(testScreen())
-            val viewModel = SessionViewModel(repository, "s-1", bridgeHost = "studio.example.com")
+            val viewModel =
+                SessionViewModel(repository, "s-1", bridgeHost = "studio.example.com", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.showPreviews()
@@ -384,7 +390,7 @@ class PortOpeningTest {
                     openPortResults += CommandResult.Ok(busy)
                     openPortResults += CommandResult.Ok(PortOpen.Opened(preview))
                 }
-            val viewModel = SessionViewModel(repository, "s-1")
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.openPort(8000, "/docs")
@@ -397,7 +403,8 @@ class PortOpeningTest {
     fun a_tapped_link_to_your_server_reaches_nothing() =
         runTest(dispatcher) {
             val repository = FakeSessionRepository(testScreen())
-            val viewModel = SessionViewModel(repository, "s-1", bridgeHost = "studio.example.com")
+            val viewModel =
+                SessionViewModel(repository, "s-1", bridgeHost = "studio.example.com", listDispatcher = dispatcher)
 
             viewModel.links.onTap("http://studio.example.com:5173/")
             viewModel.links.confirm()
@@ -409,7 +416,7 @@ class PortOpeningTest {
     fun a_port_the_session_no_longer_has_says_so_and_opens_nothing() =
         runTest(dispatcher) {
             val repository = FakeSessionRepository(testScreen())
-            val viewModel = SessionViewModel(repository, "s-1")
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.openPort(5173)
@@ -422,7 +429,7 @@ class PortOpeningTest {
     fun a_gone_session_and_an_old_bridge_say_what_they_are_not_that_the_port_went_away() =
         runTest(dispatcher) {
             val repository = FakeSessionRepository(testScreen())
-            val viewModel = SessionViewModel(repository, "s-1")
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             repository.openPortResult = CommandResult.Failed("session_not_found", "No such session.")
@@ -442,7 +449,7 @@ class PortOpeningTest {
                     openPortResults += CommandResult.Ok(busy)
                     openPortResults += CommandResult.Ok(PortOpen.Opened(preview))
                 }
-            val viewModel = SessionViewModel(repository, "s-1")
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.openPort(5173)
@@ -462,7 +469,7 @@ class PortOpeningTest {
     fun no_on_the_close_prompt_closes_nothing_and_opens_nothing() =
         runTest(dispatcher) {
             val repository = FakeSessionRepository(testScreen()).apply { openPortResult = CommandResult.Ok(busy) }
-            val viewModel = SessionViewModel(repository, "s-1")
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.openPort(8000)
@@ -478,7 +485,7 @@ class PortOpeningTest {
     fun slots_still_busy_after_a_close_say_so_and_ask_nothing_more() =
         runTest(dispatcher) {
             val repository = FakeSessionRepository(testScreen()).apply { openPortResult = CommandResult.Ok(busy) }
-            val viewModel = SessionViewModel(repository, "s-1")
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.openPort(8000)
@@ -509,7 +516,7 @@ class PortOpeningTest {
             val gate = CompletableDeferred<CommandResult<PortOpen>>()
             val ports = listOf(OpenPort(5173, preview.label))
             val repository = FakeSessionRepository(testScreen().copy(openPorts = ports)).apply { openPortGates += gate }
-            val viewModel = SessionViewModel(repository, "s-1")
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.openPort(5173)

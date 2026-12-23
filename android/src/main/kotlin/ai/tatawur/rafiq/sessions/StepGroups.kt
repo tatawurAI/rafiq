@@ -4,7 +4,7 @@ import ai.tatawur.rafiq.client.TimelineItem
 import ai.tatawur.rafiq.protocol.ToolCallStatus
 
 /** One row of the chat list: an item on its own, or steps that came one after another, shown as one card. */
-internal sealed interface TimelineRow {
+sealed interface TimelineRow {
     /** The key of the item it shows, or of a group's first step behind [STEPS_KEY]. Scrolling to an item uses it. */
     val key: String
 

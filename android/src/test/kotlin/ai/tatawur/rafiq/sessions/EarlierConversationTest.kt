@@ -58,7 +58,7 @@ class EarlierConversationTest {
     fun an_opened_row_shows_what_was_read_and_a_newer_conversation_lets_it_go() =
         runTest(dispatcher) {
             val repository = FakeSessionRepository(screen).apply { earlierItems = listOf(message("old", 2)) }
-            val viewModel = SessionViewModel(repository, "s-1")
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
 
             viewModel.toggleEarlierConversation("t-main")
@@ -84,7 +84,7 @@ class EarlierConversationTest {
     fun a_read_still_on_its_way_stops_when_a_newer_conversation_starts() =
         runTest(dispatcher) {
             val repository = FakeSessionRepository(screen).apply { earlierAnswer = CompletableDeferred() }
-            val viewModel = SessionViewModel(repository, "s-1")
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = dispatcher)
             backgroundScope.launch { viewModel.state.collect {} }
             viewModel.toggleEarlierConversation("t-main")
             val row =

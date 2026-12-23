@@ -91,7 +91,7 @@ internal fun Timeline(
 ) {
     val spacing = RafiqTheme.spacing
     val items = state.timeline
-    val rows = remember(items) { groupSteps(items) }
+    val rows = state.rows
     val progress = state.progress
     val echoes = state.echoes
     // The progress line and your unsent prompts follow the items, and the list ends with them.

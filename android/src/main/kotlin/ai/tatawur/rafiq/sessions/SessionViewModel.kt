@@ -34,13 +34,17 @@ import ai.tatawur.rafiq.protocol.api.SendRefusal
 import ai.tatawur.rafiq.protocol.api.TerminalHistory
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -62,6 +66,8 @@ import kotlin.time.Duration.Companion.seconds
  * @property earlierTabs how many threads wait behind the "earlier" tab, or zero for no such tab.
  * @property timeline the selected thread's items, oldest first, with its earlier conversations folded into one row
  *   by [chatTimeline].
+ * @property rows [timeline] as the chat list draws it, with runs of steps grouped by [groupSteps]. The view model
+ *   builds both off the main thread, so the screen only draws them. A copy with a new [timeline] needs new rows too.
  * @property pinned the newest open approval, pinned above the composer.
  * @property sending true while a prompt is on its way. The draft stays until the bridge takes it.
  * @property scrollToKey a timeline item the list should bring into view once, after "Jump to it".
@@ -86,6 +92,7 @@ data class SessionUiState(
     val tabs: List<ThreadTab> = emptyList(),
     val earlierTabs: Int = 0,
     val timeline: List<TimelineItem> = emptyList(),
+    val rows: List<TimelineRow> = groupSteps(timeline),
     val pinned: ApprovalCard? = null,
     val draft: String = "",
     val sending: Boolean = false,
@@ -163,6 +170,8 @@ data class ComposerRefusal(
  * @param nowMs your phone's clock in milliseconds since the Unix epoch, for how long a prompt has waited.
  * @param images reads and re-encodes an image you paste or pick.
  * @param bridgeHost your server's host, which links in the session may not open. Null before pairing.
+ * @param listDispatcher where [state] is built. Building the chat list costs time in proportion to the conversation,
+ *   so it stays off the main thread.
  */
 @Suppress("TooManyFunctions") // One function per action on the screen; splitting would split its state.
 class SessionViewModel(
@@ -172,6 +181,7 @@ class SessionViewModel(
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val images: ImagePreparer = ImagePreparer { null },
     private val bridgeHost: String? = null,
+    private val listDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
     private data class Local(
         val selectedThreadId: String? = null,
@@ -208,7 +218,44 @@ class SessionViewModel(
 
     // The last chat this view drew. Coming back from the background restarts the session's flow, which starts
     // loading again: the view keeps showing this until the new load is ready, never the loading state.
-    private var lastReady: SessionScreenState? = null
+    @Volatile private var lastReady: SessionScreenState? = null
+
+    // The chat list last built, so a change that leaves the session and the open thread alone, such as typing,
+    // does not build it again.
+    @Volatile private var lastChat: ChatList? = null
+
+    /** The selected thread's chat items and rows, and what they were built from, compared by reference. */
+    private class ChatList(
+        val screen: SessionScreenState,
+        val threadId: String?,
+        val expanded: Boolean,
+        val history: EarlierHistory?,
+        val items: List<TimelineItem>,
+        val rows: List<TimelineRow>,
+    ) {
+        fun builtFrom(
+            screen: SessionScreenState,
+            threadId: String?,
+            expanded: Boolean,
+            history: EarlierHistory?,
+        ) = this.screen === screen && this.threadId == threadId && this.expanded == expanded && this.history === history
+    }
+
+    /** The chat list of [selected], built again only when what it reads changed. */
+    private fun chatList(
+        screen: SessionScreenState,
+        selected: ThreadTab?,
+        local: Local,
+    ): ChatList {
+        val threadId = selected?.id
+        val expanded = threadId != null && screen.earlierExpanded(threadId, local.expandedEarlier)
+        // A subagent of an earlier conversation shows what its owner's open row read.
+        val history =
+            threadId?.let { local.earlierRead[it] ?: screen.earlierThreads[it]?.let(local.earlierRead::get) }
+        lastChat?.takeIf { it.builtFrom(screen, threadId, expanded, history) }?.let { return it }
+        val items = threadId?.let { screen.chatTimeline(it, expanded, history) }.orEmpty()
+        return ChatList(screen, threadId, expanded, history, items, groupSteps(items)).also { lastChat = it }
+    }
 
     // The read of each thread's earlier conversation still on its way, with the conversation start it reads for, so
     // folding the row again, or a newer conversation, stops it. A read that finished takes itself out.
@@ -241,6 +288,7 @@ class SessionViewModel(
                     local.showEarlierTabs,
                     screen.hiddenThreads(local.expandedEarlier),
                 )
+            val chat = chatList(screen, selected, local)
             SessionUiState(
                 screen = screen,
                 isLoaded = ready != null,
@@ -248,14 +296,8 @@ class SessionViewModel(
                 selectedThread = selected,
                 tabs = tabRow.shown,
                 earlierTabs = tabRow.earlier,
-                timeline =
-                    selected
-                        ?.let {
-                            // A subagent of an earlier conversation shows what its owner's open row read.
-                            val history =
-                                local.earlierRead[it.id] ?: screen.earlierThreads[it.id]?.let(local.earlierRead::get)
-                            screen.chatTimeline(it.id, screen.earlierExpanded(it.id, local.expandedEarlier), history)
-                        }.orEmpty(),
+                timeline = chat.items,
+                rows = chat.rows,
                 pinned = screen.openApprovals.lastOrNull(),
                 draft = local.draft,
                 draftVersion = local.draftVersion,
@@ -273,11 +315,15 @@ class SessionViewModel(
                 closePrompt = local.closePrompt,
                 previews = local.previews,
             )
-        }.stateIn(
-            viewModelScope,
-            SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            SessionUiState(screen = SessionScreenState(sessionId)),
-        )
+        }
+            // Built off the main thread. A burst of streamed tokens does not queue builds: the screen gets the latest.
+            .conflate()
+            .flowOn(listDispatcher)
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                SessionUiState(screen = SessionScreenState(sessionId)),
+            )
 
     init {
         viewModelScope.launch { markQueuedOnReconnect() }

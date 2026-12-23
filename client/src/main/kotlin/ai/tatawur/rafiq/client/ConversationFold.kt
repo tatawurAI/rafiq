@@ -28,9 +28,10 @@ fun SessionScreenState.chatTimeline(
         } else {
             foldedTimeline(threadId, items, expanded, loaded)
         }
-    // The chat keys its rows by key, and two rows with one key would crash it. The reducer and the read never give
-    // two, so this only guards against a log that does something unforeseen.
-    return shown.distinctBy { it.key }
+    // Keys are only unique within one item type, and the chat keys its rows by type and key: two rows with the same
+    // ones would crash it. The reducer and the read never give two, so this guards against a log that does something
+    // unforeseen, and keeps a message and a step that share an id.
+    return shown.distinctBy { it.javaClass to it.key }
 }
 
 /** [items], the timeline of [threadId], with its earlier conversations folded into one row. See [chatTimeline]. */
@@ -62,8 +63,8 @@ private fun SessionScreenState.foldedTimeline(
 }
 
 /**
- * [read] from the cache and [kept] in the state, in `seq` order. An item read that the thread's [timeline] holds by
- * its key is left out: the state's copy is the newer one, such as a step updated after its conversation ended.
+ * [read] from the cache and [kept] in the state, in `seq` order. An item read that the thread's [timeline] holds, by
+ * type and key, is left out: the state's copy is the newer one, such as a step updated after its conversation ended.
  */
 private fun merged(
     read: List<TimelineItem>,
@@ -71,8 +72,8 @@ private fun merged(
     timeline: List<TimelineItem>,
 ): List<TimelineItem> {
     if (read.isEmpty()) return kept
-    val held = timeline.mapTo(mutableSetOf()) { it.key }
-    return (read.filter { it.key !in held } + kept).sortedBy { it.seq }
+    val held = timeline.mapTo(mutableSetOf()) { it.javaClass to it.key }
+    return (read.filter { (it.javaClass to it.key) !in held } + kept).sortedBy { it.seq }
 }
 
 /** True when you opened [threadId]'s earlier conversation at its current start. */

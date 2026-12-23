@@ -238,4 +238,19 @@ class ConversationFoldTest {
 
         assertEquals(before.threadActivityMs, after.threadActivityMs)
     }
+
+    // Ids are opaque, so a message and a step may share one. The chat shows both.
+    @Test
+    fun a_message_and_a_step_that_share_an_id_both_show() {
+        val step = EventPayload.ToolCall("same", "main", ToolCallKind.READ, "Read", status = ToolCallStatus.COMPLETED)
+        val state = fold(opening + say("old") + started() + say("same") + step)
+
+        val shown = state.chatTimeline("main", expanded = false)
+
+        assertEquals(listOf("earlier:main", "same", "same"), keys(shown))
+        assertEquals(
+            setOf(TimelineItem.Message::class, TimelineItem.Tool::class),
+            shown.drop(1).map { it::class }.toSet(),
+        )
+    }
 }

@@ -5,12 +5,21 @@ import ai.tatawur.rafiq.protocol.ToolCallStatus
 
 /** One row of the chat list: an item on its own, or steps that came one after another, shown as one card. */
 internal sealed interface TimelineRow {
+    /** The key of the item it shows, or of a group's first step behind [STEPS_KEY]. Scrolling to an item uses it. */
     val key: String
+
+    /**
+     * What the chat list keys the row by. Item keys are only unique within one item type, since ids are opaque and a
+     * message and a step could share one, and the list crashes on two rows with one key. So it names the type too.
+     */
+    val listKey: String
 
     data class Single(
         val item: TimelineItem,
     ) : TimelineRow {
         override val key: String get() = item.key
+
+        override val listKey: String get() = typeTag(item) + item.key
     }
 
     /** Two or more tool steps in a row. Keyed by the first, so the group keeps its state as steps join it. */
@@ -19,12 +28,24 @@ internal sealed interface TimelineRow {
     ) : TimelineRow {
         override val key: String get() = STEPS_KEY + tools.first().key
 
+        override val listKey: String get() = key
+
         /** True when this group holds the item [key]. */
         fun holds(key: String): Boolean = tools.any { it.key == key }
     }
 
     companion object {
         const val STEPS_KEY = "steps:"
+
+        // Each ends in a character STEPS_KEY does not, so a typed key never equals a group's key.
+        private fun typeTag(item: TimelineItem): String =
+            when (item) {
+                is TimelineItem.Message -> "message|"
+                is TimelineItem.Tool -> "tool|"
+                is TimelineItem.Notice -> "notice|"
+                is TimelineItem.PortOpened -> "port|"
+                is TimelineItem.EarlierConversation -> "earlier|"
+            }
     }
 }
 
@@ -55,6 +76,10 @@ internal fun groupSteps(items: List<TimelineItem>): List<TimelineRow> {
     endRun()
     return rows
 }
+
+/** What the chat list reuses a row's layout by: the item's type for one item, and none of those for a group. */
+internal val TimelineRow.contentType: Any?
+    get() = (this as? TimelineRow.Single)?.item?.let { it::class }
 
 /** True when this row shows [key]: the item itself, a step in a group, or the step an approval belongs to. */
 internal fun TimelineRow.shows(key: String): Boolean =

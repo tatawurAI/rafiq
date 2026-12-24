@@ -1,5 +1,6 @@
 package ai.tatawur.rafiq.sessions
 
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -75,3 +76,17 @@ internal suspend fun unlessBeaten(scroll: suspend () -> Unit): Boolean =
         currentCoroutineContext().ensureActive()
         false
     }
+
+/**
+ * True when your own scroll stopped at the bottom of the list, or within [slackPx] of it. While a reply streams, it
+ * grows under a finger that has stopped moving, so a drag you ended at the bottom is often a few pixels short by the
+ * time it settles. Only settling uses this. Whether the list sits above its bottom, for the jump button, stays exact.
+ */
+internal fun LazyListLayoutInfo.settledAtBottom(slackPx: Int): Boolean {
+    val last = visibleItemsInfo.lastOrNull()?.takeIf { it.index == totalItemsCount - 1 }
+    return when {
+        totalItemsCount == 0 -> true
+        last == null -> false
+        else -> last.offset + last.size + afterContentPadding - viewportEndOffset <= slackPx
+    }
+}

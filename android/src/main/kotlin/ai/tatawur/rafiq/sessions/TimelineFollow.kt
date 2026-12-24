@@ -12,6 +12,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -35,8 +37,8 @@ internal fun trackBottom(
 /**
  * Decides whether the list follows new content. Only your own scrolling changes it, by drag, mouse wheel, keyboard or
  * TalkBack: [TimelineScroll.userStarted] when it starts, and when it and its fling settle, the list follows again if
- * they ended at the bottom. Scrolls the screen makes itself, counted in [TimelineScroll.screenScrolls], never turn
- * following off.
+ * they ended at the bottom, or within [SETTLE_SLACK] of it. Scrolls the screen makes itself, counted in
+ * [TimelineScroll.screenScrolls], never turn following off.
  */
 @Composable
 private fun FollowWhileAtBottom(
@@ -44,10 +46,11 @@ private fun FollowWhileAtBottom(
     scroll: TimelineScroll,
 ) {
     val yours = remember(listState) { YourScroll() }
+    val slackPx = with(LocalDensity.current) { SETTLE_SLACK.roundToPx() }
     val tell: (YourScroll.Change?) -> Unit = { change ->
         when (change) {
             YourScroll.Change.STARTED -> scroll.userStarted()
-            YourScroll.Change.SETTLED -> scroll.userSettled(atBottom = !listState.canScrollForward)
+            YourScroll.Change.SETTLED -> scroll.userSettled(atBottom = listState.layoutInfo.settledAtBottom(slackPx))
             null -> Unit
         }
     }
@@ -131,6 +134,9 @@ private fun offBottom(listState: LazyListState): State<Boolean> =
     }
 
 private const val OFF_BOTTOM_MS = 400L
+
+/** How far above the bottom your own scroll may stop and still count as at the bottom: about one line of text. */
+private val SETTLE_SLACK = 24.dp
 
 /**
  * Runs the scrolls to the end that this asks for, one [settle] at a time. An ask made while a settle runs does

@@ -253,4 +253,21 @@ class ConversationFoldTest {
             shown.drop(1).map { it::class }.toSet(),
         )
     }
+
+    // The chat skips its de-duplication pass when the timeline knows no two items share a type and key. Two that do
+    // still show once, since the chat list crashes on two rows with one key.
+    @Test
+    fun two_items_of_one_type_and_key_show_once() {
+        fun message(
+            key: String,
+            seq: Long,
+        ) = TimelineItem.Message(key, seq, MessageRole.AGENT, listOf(ContentBlock.Markdown(key)), isStreaming = false)
+        val twice = listOf(message("a", 1), message("a", 2), message("b", 3))
+
+        for (items in listOf(Timeline.of(twice), twice)) {
+            val state = SessionScreenState("ses_1", timelines = mapOf("main" to items))
+
+            assertEquals(listOf("a", "b"), keys(state.chatTimeline("main", expanded = false)))
+        }
+    }
 }

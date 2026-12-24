@@ -48,7 +48,7 @@ class ChatListCostBench {
     fun one_streamed_token_through_to_the_rows() =
         runTest(main) {
             for (size in listOf(SMALL, LARGE)) {
-                var state = SessionReducer.fold(SESSION_ID, conversation(size))
+                var state = SessionReducer.fold(SESSION_ID, LongChat.events(size))
                 val repository = FakeSessionRepository(state)
                 // The list dispatcher is the test's own, so each update is built before the clock stops.
                 val viewModel = SessionViewModel(repository, SESSION_ID, listDispatcher = main)
@@ -56,7 +56,7 @@ class ChatListCostBench {
                 val reduceNs = mutableListOf<Long>()
                 val totalNs = mutableListOf<Long>()
                 repeat(WARM_UP + MEASURED) { round ->
-                    val event = Event(SESSION_ID, state.lastSeq + 1, 0, EventPayload.MessageDelta(STREAMING, MAIN, "x"))
+                    val event = LongChat.token(state)
                     val start = System.nanoTime()
                     state = SessionReducer.reduce(state, event).state
                     val reduced = System.nanoTime()
@@ -80,46 +80,11 @@ class ChatListCostBench {
 
     private fun median(nanos: List<Long>): String = "%.3f".format(nanos.sorted()[nanos.size / 2] / NANOS_PER_MS)
 
-    /**
-     * One conversation of about [events] events, as a long Claude Code turn writes it: a prompt, steps that start and
-     * finish, and a reply. It ends with a reply still streaming, which the benchmark adds tokens to.
-     */
-    private fun conversation(events: Int): List<Event> {
-        val payloads = mutableListOf<EventPayload>()
-        val session = Session(SESSION_ID, "claude-code", "/work/weather-app", "weather-app", AgentState.WORKING, 1, 1)
-        payloads += EventPayload.SessionUpdated(session)
-        payloads += EventPayload.ThreadUpdated(AgentThread(MAIN, SESSION_ID, null, ThreadKind.MAIN, "main"))
-        var turn = 0
-        while (payloads.size < events) {
-            payloads += message("user:$turn", MessageRole.USER, "Make step $turn faster.")
-            repeat(STEPS_PER_TURN) {
-                val id = "tool:$turn:$it"
-                payloads +=
-                    EventPayload.ToolCall(id, MAIN, ToolCallKind.READ, "Read $id", status = ToolCallStatus.IN_PROGRESS)
-                payloads +=
-                    EventPayload.ToolCall(id, MAIN, ToolCallKind.READ, "Read $id", "done", ToolCallStatus.COMPLETED)
-            }
-            payloads += message("agent:$turn", MessageRole.AGENT, "Step $turn is faster now.")
-            turn++
-        }
-        payloads += message(STREAMING, MessageRole.AGENT, "Working on it", streaming = true)
-        return payloads.mapIndexed { i, payload -> Event(SESSION_ID, i + 1L, i.toLong(), payload) }
-    }
-
-    private fun message(
-        id: String,
-        role: MessageRole,
-        text: String,
-        streaming: Boolean = false,
-    ) = EventPayload.Message(id, MAIN, role, listOf(ContentBlock.Markdown(text)), streaming)
-
     private companion object {
-        const val SESSION_ID = "s-1"
-        const val MAIN = "main"
-        const val STREAMING = "agent:streaming"
+        const val SESSION_ID = LongChat.SESSION_ID
+        const val STREAMING = LongChat.STREAMING
         const val SMALL = 5_000
         const val LARGE = 50_000
-        const val STEPS_PER_TURN = 4
         const val WARM_UP = 100
         const val MEASURED = 200
         const val NANOS_PER_MS = 1_000_000.0

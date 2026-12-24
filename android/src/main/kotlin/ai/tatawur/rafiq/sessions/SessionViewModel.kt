@@ -16,6 +16,7 @@ import ai.tatawur.rafiq.client.ThreadTab
 import ai.tatawur.rafiq.client.TimelineItem
 import ai.tatawur.rafiq.client.chatTimeline
 import ai.tatawur.rafiq.client.earlierExpanded
+import ai.tatawur.rafiq.client.hasUserMessage
 import ai.tatawur.rafiq.client.heldBytes
 import ai.tatawur.rafiq.client.hiddenThreads
 import ai.tatawur.rafiq.client.promptEchoes
@@ -29,7 +30,6 @@ import ai.tatawur.rafiq.client.web.ROOT_PATH
 import ai.tatawur.rafiq.client.web.parsePreviewAddress
 import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.EventPayload
-import ai.tatawur.rafiq.protocol.MessageRole
 import ai.tatawur.rafiq.protocol.QUESTION_ANSWERS_OPTION
 import ai.tatawur.rafiq.protocol.api.FileErrorCodes
 import ai.tatawur.rafiq.protocol.api.SendRefusal
@@ -361,7 +361,7 @@ class SessionViewModel(
                 feedback = local.feedback,
                 connection = connection,
                 scrollToKey = local.scrollToKey,
-                echoes = promptEchoes(local.sent, screen.deliveries, screen.userMessageKeys(), local.presumedLost),
+                echoes = promptEchoes(local.sent, screen.deliveries, screen::hasUserMessage, local.presumedLost),
                 refusal = local.refusal,
                 offerHooks = local.hooksMissing && !local.hooksDismissed,
                 attachment = local.attachment,
@@ -982,7 +982,7 @@ class SessionViewModel(
             promptEchoes(
                 sent,
                 screen.deliveries,
-                screen.userMessageKeys(),
+                screen::hasUserMessage,
             ).mapTo(mutableSetOf()) { it.clientId }
         return sent.filter { it.clientId in waiting }
     }
@@ -1005,14 +1005,6 @@ class SessionViewModel(
             timelines.values.any { items ->
                 items.any { it is TimelineItem.Notice && it.key == "preview:$previewId" && it.url != null }
             }
-
-        /** Your messages on the main thread, where your server writes the prompts you send. */
-        fun SessionScreenState.userMessageKeys(): Set<String> =
-            mainThread
-                ?.let { timelines[it.id] }
-                .orEmpty()
-                .filter { it is TimelineItem.Message && it.role == MessageRole.USER }
-                .mapTo(mutableSetOf()) { it.key }
 
         // A prompt your server took but said nothing more about for this long is likely lost at a reconnect.
         // Typing it at once takes about a second, and "not confirmed" comes after about five.

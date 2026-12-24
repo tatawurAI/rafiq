@@ -4,6 +4,9 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * Counts the scrolls the screen makes itself, such as a scroll to the end or "Jump to it", while they run. Any other
@@ -55,3 +58,20 @@ internal class YourScroll {
 
     private fun start(): Change? = if (yours) null else Change.STARTED.also { yours = true }
 }
+
+/**
+ * Runs [scroll], which moves the list, and returns false if another scroll beat it. The list's scrolls take turns by
+ * priority: one the screen starts while your drag or fling holds the list throws [CancellationException] at once, and
+ * one that runs when another of the screen's own starts, such as a settle that takes over from "Jump to it", throws
+ * it when it is cut off. The coroutine itself is still active then, which tells it apart from a real cancellation,
+ * and that one is rethrown.
+ */
+@Suppress("SwallowedException") // The exception is the answer: another scroll won, and that is not an error.
+internal suspend fun unlessBeaten(scroll: suspend () -> Unit): Boolean =
+    try {
+        scroll()
+        true
+    } catch (_: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        false
+    }

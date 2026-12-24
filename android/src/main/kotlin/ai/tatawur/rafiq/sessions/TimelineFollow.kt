@@ -12,10 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
@@ -196,23 +193,6 @@ internal suspend fun settleAtEnd(
 
 /** Scrolls to the end, or returns false when your own scroll holds the list and the scroll gave way to it. */
 private suspend fun EndTarget.tryScrollToEnd(): Boolean = unlessBeaten { scrollToEnd() }
-
-/**
- * Runs [scroll], which moves the list, and returns false if another scroll beat it. The list's scrolls take turns by
- * priority: one the screen starts while your drag or fling holds the list throws [CancellationException] at once, and
- * one that runs when another of the screen's own starts, such as a settle that takes over from "Jump to it", throws
- * it when it is cut off. The coroutine itself is still active then, which tells it apart from a real cancellation,
- * and that one is rethrown.
- */
-@Suppress("SwallowedException") // The exception is the answer: your scroll won, and that is not an error.
-internal suspend fun unlessBeaten(scroll: suspend () -> Unit): Boolean =
-    try {
-        scroll()
-        true
-    } catch (_: CancellationException) {
-        currentCoroutineContext().ensureActive()
-        false
-    }
 
 /** One frame of [settleAtEnd]: stop for your own scroll, scroll again if the bottom moved, or keep watching. */
 internal enum class EndSettle {

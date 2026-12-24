@@ -79,6 +79,41 @@ class ChatFollowTest {
         assertEquals(readingUp, step.next)
     }
 
+    // Seen on the phone: a reply that streamed while you scrolled up pulled the list back to the bottom as your fling
+    // stopped, so you could not read higher up until the reply ended.
+    @Test
+    fun a_reply_that_grows_during_your_drag_does_not_scroll_to_the_end() {
+        val dragging = ChatFollow(lastSeenKey = "m1").userStarted().next
+
+        assertFalse(dragging.contentChanged("m1").scrollToEnd, "the reply grew")
+        assertFalse(dragging.resized(atBottom = false).scrollToEnd, "the last message grew taller")
+    }
+
+    @Test
+    fun a_drag_that_settles_at_the_bottom_follows_again() {
+        val settled =
+            ChatFollow(lastSeenKey = "m1")
+                .userStarted()
+                .next
+                .userSettled(atBottom = true)
+                .next
+
+        assertTrue(settled.contentChanged("m1").scrollToEnd)
+        assertTrue(settled.resized(atBottom = false).scrollToEnd)
+    }
+
+    @Test
+    fun a_message_that_arrives_during_a_drag_that_ends_higher_up_raises_the_pill() {
+        val step = ChatFollow(lastSeenKey = "m1").userStarted().next.contentChanged("m2")
+
+        assertFalse(step.scrollToEnd)
+        assertTrue(
+            step.next
+                .userSettled(atBottom = false)
+                .next.newBelow,
+        )
+    }
+
     @Test
     fun the_jump_button_shows_whenever_the_list_is_above_its_bottom_unless_the_pill_does() {
         assertFalse(ChatFollow().showsJump(atBottom = true))

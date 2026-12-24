@@ -12,11 +12,15 @@ package ai.tatawur.rafiq.sessions
  * @property newBelow true when a message arrived below while you were reading higher up.
  * @property lastSeenKey the key of the newest item when the rule last looked, so content that only
  *   grows, or a screen that is shown again, is not mistaken for a new message.
+ * @property dragging true from the start of your own drag until it and its fling settle. Nothing scrolls to the end
+ *   meanwhile, so a reply that streams does not pull the list back down from under your finger, or just as your
+ *   fling stops.
  */
 internal data class ChatFollow(
     val following: Boolean = true,
     val newBelow: Boolean = false,
     val lastSeenKey: String? = null,
+    val dragging: Boolean = false,
 ) {
     /** One step of the rule: the next value and whether the list must scroll to the bottom now. */
     data class Step(
@@ -25,11 +29,11 @@ internal data class ChatFollow(
     )
 
     /** You sent a message or a quick reply. */
-    fun sent(): Step = Step(copy(following = true, newBelow = false), scrollToEnd = true)
+    fun sent(): Step = Step(copy(following = true, newBelow = false, dragging = false), scrollToEnd = true)
 
     /** The newest item is now [lastKey], or it changed in place. */
     fun contentChanged(lastKey: String?): Step {
-        if (following) return Step(copy(lastSeenKey = lastKey), scrollToEnd = true)
+        if (following && !dragging) return Step(copy(lastSeenKey = lastKey), scrollToEnd = true)
         val arrived = lastKey != null && lastKey != lastSeenKey
         return Step(copy(newBelow = newBelow || arrived, lastSeenKey = lastKey), scrollToEnd = false)
     }
@@ -37,9 +41,12 @@ internal data class ChatFollow(
     /** Chat is shown again, for example after Terminal or another screen. */
     fun returned(): Step = Step(this, scrollToEnd = following)
 
+    /** You started to drag the list. */
+    fun userStarted(): Step = Step(copy(dragging = true), scrollToEnd = false)
+
     /** Your own scroll settled, at the bottom or not. */
     fun userSettled(atBottom: Boolean): Step =
-        Step(copy(following = atBottom, newBelow = newBelow && !atBottom), scrollToEnd = false)
+        Step(copy(following = atBottom, newBelow = newBelow && !atBottom, dragging = false), scrollToEnd = false)
 
     /** You tapped "Jump to latest" or the new messages pill. */
     fun jumpedToLatest(): Step = sent()
@@ -52,7 +59,7 @@ internal data class ChatFollow(
      * or the last message grew. A list that follows goes back to the bottom, so your latest messages do not slide
      * under the composer.
      */
-    fun resized(atBottom: Boolean): Step = Step(this, scrollToEnd = following && !atBottom)
+    fun resized(atBottom: Boolean): Step = Step(this, scrollToEnd = following && !dragging && !atBottom)
 
     /**
      * Whether the jump button shows: you are reading higher up, or the list sits above its bottom anyway. The new

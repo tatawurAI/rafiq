@@ -1,9 +1,16 @@
 package ai.tatawur.rafiq.sessions
 
+import androidx.compose.foundation.MutatePriority
+import androidx.compose.foundation.MutatorMutex
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class EndSettleTest {
     // Seen on the phone: "Jump to latest" stopped short when an image above the last message loaded after the jump.
     @Test
@@ -58,13 +65,32 @@ class EndSettleTest {
             assertEquals(2, target.scrolls)
         }
 
-    private class FakeEnd : EndTarget {
+    // Seen on the phone: you scrolled up while a reply streamed, and after that "Jump to latest" did nothing. A
+    // scroll to the end that started under your drag threw, and the throw ended every later scroll to the end.
+    @Test
+    fun a_scroll_that_your_own_scroll_beats_ends_the_settle_without_throwing() =
+        runTest(UnconfinedTestDispatcher()) {
+            val list = MutatorMutex()
+            backgroundScope.launch { list.mutate(MutatePriority.UserInput) { awaitCancellation() } }
+            val target = FakeEnd(list)
+            var frames = 0
+
+            settleAtEnd(target, newAsk = { false }, frame = { (++frames * FRAME_MS) * NANOS_PER_MS })
+
+            assertEquals(0, target.scrolls)
+            assertEquals(0, frames, "it ends at once")
+        }
+
+    /** A list end that moves through [list] the way the real list does, so a scroll gives way to one held by you. */
+    private class FakeEnd(
+        private val list: MutatorMutex = MutatorMutex(),
+    ) : EndTarget {
         var scrolls = 0
         override val userScrolling = false
         override var aboveBottom = false
 
         override suspend fun scrollToEnd() {
-            scrolls++
+            list.mutate { scrolls++ }
         }
     }
 

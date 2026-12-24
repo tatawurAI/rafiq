@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
  * its latest item without first drawing its oldest.
  */
 @Stable
+@Suppress("TooManyFunctions") // One entry for each thing the chat scroll rule hears about, kept together.
 internal class TimelineScroll(
     rule: ChatFollow = ChatFollow(),
     restored: LazyListState? = null,
@@ -48,6 +49,8 @@ internal class TimelineScroll(
     fun contentChanged(lastKey: String?) = apply(rule.contentChanged(lastKey))
 
     fun returned() = apply(rule.returned())
+
+    fun userStarted() = apply(rule.userStarted())
 
     fun userSettled(atBottom: Boolean) = apply(rule.userSettled(atBottom))
 

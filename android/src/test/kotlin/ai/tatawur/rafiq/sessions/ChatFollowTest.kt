@@ -89,6 +89,19 @@ class ChatFollowTest {
         assertFalse(dragging.resized(atBottom = false).scrollToEnd, "the last message grew taller")
     }
 
+    // A drag that Chat left mid-way, for Terminal or a fold, never settles. It must not keep the list from following.
+    @Test
+    fun coming_back_to_chat_ends_a_drag_that_never_settled() {
+        val back =
+            ChatFollow(lastSeenKey = "m1")
+                .userStarted()
+                .next
+                .returned()
+                .next
+
+        assertTrue(back.contentChanged("m1").scrollToEnd)
+    }
+
     @Test
     fun a_drag_that_settles_at_the_bottom_follows_again() {
         val settled =

@@ -109,7 +109,7 @@ internal fun Timeline(
         if (state.scrollToKey == null) scroll.contentChanged(echoes.lastOrNull()?.clientId ?: items.lastOrNull()?.key)
     }
     LaunchedEffect(listState, scroll) {
-        val end = ListEnd(listState) { lastIndex }
+        val end = ListEnd(listState, scroll.screenScrolls) { lastIndex }
         scroll.followEndRequests { newAsk -> settleAtEnd(end, newAsk) }
     }
     ScrollToKey(state.scrollToKey, rows, listState, scroll, actions.onScrolledToKey)

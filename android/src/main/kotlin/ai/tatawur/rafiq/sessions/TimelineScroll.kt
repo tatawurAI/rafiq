@@ -30,6 +30,9 @@ internal class TimelineScroll(
     var rule by mutableStateOf(rule)
         private set
 
+    /** The scrolls of this thread's list that the screen makes itself, so the rest count as yours. */
+    val screenScrolls = ScreenScrolls()
+
     /**
      * Counts the scrolls to the end asked for, and is 0 until the first. The timeline watches it, so each new ask
      * starts a settle or extends the one running. A flag would lose an ask made in the same frame that the last

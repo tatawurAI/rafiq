@@ -30,38 +30,40 @@ internal fun trackBottom(
     listState: LazyListState,
     scroll: TimelineScroll,
 ): State<Boolean> {
-    FollowWhileAtBottom(listState, scroll::userStarted, scroll::userSettled)
+    FollowWhileAtBottom(listState, scroll)
     StayAtBottom(listState, scroll::resized)
     return offBottom(listState)
 }
 
 /**
- * Decides whether the list follows new content. Only your own scrolling changes it: a drag tells [onDragStart], and
- * when the drag and its fling settle, the list follows again if they ended at the bottom. Scrolls the screen makes
- * itself never turn following off.
+ * Decides whether the list follows new content. Only your own scrolling changes it, by drag, mouse wheel, keyboard or
+ * TalkBack: [TimelineScroll.userStarted] when it starts, and when it and its fling settle, the list follows again if
+ * they ended at the bottom. Scrolls the screen makes itself, counted in [TimelineScroll.screenScrolls], never turn
+ * following off.
  */
 @Composable
 private fun FollowWhileAtBottom(
     listState: LazyListState,
-    onDragStart: () -> Unit,
-    onFollowChange: (Boolean) -> Unit,
+    scroll: TimelineScroll,
 ) {
-    var dragged by remember { mutableStateOf(false) }
+    val yours = remember(listState) { YourScroll() }
+    val tell: (YourScroll.Change?) -> Unit = { change ->
+        when (change) {
+            YourScroll.Change.STARTED -> scroll.userStarted()
+            YourScroll.Change.SETTLED -> scroll.userSettled(atBottom = !listState.canScrollForward)
+            null -> Unit
+        }
+    }
     LaunchedEffect(listState) {
         listState.interactionSource.interactions
             .filterIsInstance<DragInteraction.Start>()
-            .collect {
-                dragged = true
-                onDragStart()
-            }
+            .collect { tell(yours.dragStarted()) }
     }
     LaunchedEffect(listState) {
-        snapshotFlow { listState.isScrollInProgress }
-            .filter { inProgress -> !inProgress && dragged }
-            .collect {
-                dragged = false
-                onFollowChange(!listState.canScrollForward)
-            }
+        // Read together, so a scroll of the screen's own is never seen as running without its count.
+        snapshotFlow { listState.isScrollInProgress to scroll.screenScrolls.active }
+            .distinctUntilChanged()
+            .collect { (inProgress, screens) -> tell(yours.progress(inProgress, screens)) }
     }
 }
 
@@ -156,15 +158,16 @@ internal interface EndTarget {
     suspend fun scrollToEnd()
 }
 
-/** The timeline's list as an [EndTarget]. */
+/** The timeline's list as an [EndTarget]. Its scrolls count as the screen's own in [screens]. */
 internal class ListEnd(
     private val list: LazyListState,
+    private val screens: ScreenScrolls,
     private val lastIndex: () -> Int,
 ) : EndTarget {
     override val userScrolling: Boolean get() = list.isScrollInProgress
     override val aboveBottom: Boolean get() = list.canScrollForward
 
-    override suspend fun scrollToEnd() = list.scrollToEnd(lastIndex())
+    override suspend fun scrollToEnd() = screens.run { list.scrollToEnd(lastIndex()) }
 }
 
 /**
@@ -192,15 +195,17 @@ internal suspend fun settleAtEnd(
 }
 
 /** Scrolls to the end, or returns false when your own scroll holds the list and the scroll gave way to it. */
-private suspend fun EndTarget.tryScrollToEnd(): Boolean = gaveWayToYou { scrollToEnd() }
+private suspend fun EndTarget.tryScrollToEnd(): Boolean = unlessBeaten { scrollToEnd() }
 
 /**
- * Runs [scroll], which moves the list, and returns false if your own drag or fling beat it. The list's scrolls take
- * turns by priority, and one the screen starts while yours holds the list throws [CancellationException] at once.
- * The coroutine itself is still active then, which tells it apart from a real cancellation, and that one is rethrown.
+ * Runs [scroll], which moves the list, and returns false if another scroll beat it. The list's scrolls take turns by
+ * priority: one the screen starts while your drag or fling holds the list throws [CancellationException] at once, and
+ * one that runs when another of the screen's own starts, such as a settle that takes over from "Jump to it", throws
+ * it when it is cut off. The coroutine itself is still active then, which tells it apart from a real cancellation,
+ * and that one is rethrown.
  */
 @Suppress("SwallowedException") // The exception is the answer: your scroll won, and that is not an error.
-internal suspend fun gaveWayToYou(scroll: suspend () -> Unit): Boolean =
+internal suspend fun unlessBeaten(scroll: suspend () -> Unit): Boolean =
     try {
         scroll()
         true
@@ -255,9 +260,9 @@ internal fun ScrollToKey(
         val index = rows.indexOfFirst { it.shows(target) }
         if (index >= 0) {
             scroll.jumpedAway()
-            // Your own scroll may beat this one. The jump is then done all the same, or the screen would keep
+            // Another scroll may beat this one. The jump is then done all the same, or the screen would keep
             // waiting for it and stop telling the scroll rule about new content.
-            gaveWayToYou { listState.animateScrollToItem(index) }
+            unlessBeaten { scroll.screenScrolls.run { listState.animateScrollToItem(index) } }
         }
         onDone()
     }

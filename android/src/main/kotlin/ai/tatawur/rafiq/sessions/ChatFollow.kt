@@ -38,8 +38,11 @@ internal data class ChatFollow(
         return Step(copy(newBelow = newBelow || arrived, lastSeenKey = lastKey), scrollToEnd = false)
     }
 
-    /** Chat is shown again, for example after Terminal or another screen. */
-    fun returned(): Step = Step(this, scrollToEnd = following)
+    /**
+     * Chat is shown again, for example after Terminal or another screen. A drag that Chat left mid-way never settled,
+     * so it no longer counts.
+     */
+    fun returned(): Step = Step(copy(dragging = false), scrollToEnd = following)
 
     /** You started to drag the list. */
     fun userStarted(): Step = Step(copy(dragging = true), scrollToEnd = false)

@@ -51,7 +51,7 @@ class TimelineTest {
         val before = chat("streaming")
 
         assertNotEquals(before, chat("streamed"))
-        assertTrue(compared[0] <= 1, "compared $compared items to tell two versions apart")
+        assertTrue(compared[0] <= 1, "compared ${compared[0]} items to tell two versions apart")
 
         assertEquals(before, chat("streaming"))
         assertEquals(before.hashCode(), chat("streaming").hashCode())

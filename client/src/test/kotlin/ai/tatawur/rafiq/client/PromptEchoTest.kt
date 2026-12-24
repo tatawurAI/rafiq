@@ -1,8 +1,12 @@
 package ai.tatawur.rafiq.client
 
+import ai.tatawur.rafiq.protocol.AgentThread
+import ai.tatawur.rafiq.protocol.ContentBlock
 import ai.tatawur.rafiq.protocol.DeliveryState
 import ai.tatawur.rafiq.protocol.Event
 import ai.tatawur.rafiq.protocol.EventPayload
+import ai.tatawur.rafiq.protocol.MessageRole
+import ai.tatawur.rafiq.protocol.ThreadKind
 import ai.tatawur.rafiq.protocol.api.SendRefusal
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -70,8 +74,26 @@ class PromptEchoTest {
     @Test
     fun a_bang_line_written_as_its_own_message_replaces_the_echo_before_delivered_arrives() {
         // Your server writes `user:<client id>` for a `!` line, one event before DELIVERED.
-        val echoes = promptEchoes(sent, emptyMap(), messageKeys = setOf("user:c-1"))
+        val echoes = promptEchoes(sent, emptyMap(), written = setOf("user:c-1")::contains)
 
         assertEquals(listOf("c-2"), echoes.map { it.clientId })
+    }
+
+    @Test
+    fun only_your_message_on_the_main_thread_counts_as_written() {
+        val events =
+            listOf(
+                EventPayload.ThreadUpdated(AgentThread("main", "s-1", null, ThreadKind.MAIN, "main")),
+                EventPayload.Message("user:c-1", "main", MessageRole.USER, listOf(ContentBlock.Markdown("!ls"))),
+                EventPayload.Message("user:c-2", "main", MessageRole.AGENT, listOf(ContentBlock.Markdown("hi"))),
+                EventPayload.ThreadUpdated(AgentThread("sub", "s-1", "main", ThreadKind.SUBAGENT, "sub")),
+                EventPayload.Message("user:c-3", "sub", MessageRole.USER, listOf(ContentBlock.Markdown("go"))),
+            ).mapIndexed { index, payload -> Event("s-1", index + 1L, 0, payload) }
+        val state = SessionReducer.fold("s-1", events)
+
+        assertEquals(
+            listOf(true, false, false, false),
+            listOf("user:c-1", "user:c-2", "user:c-3", "user:c-4").map(state::hasUserMessage),
+        )
     }
 }

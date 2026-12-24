@@ -30,7 +30,9 @@ fun SessionScreenState.chatTimeline(
     // ones would crash it. The reducer and the read never give two, so this guards against a log that does something
     // unforeseen, and keeps a message and a step that share an id. The read is deduplicated once, in [view], and
     // against these items.
-    val items = timelines[threadId].orEmpty().distinctBy { it.javaClass to it.key }
+    // The reducer's timeline knows when no two of its items share a type and key, so the usual chat is not walked.
+    val all = timelines[threadId].orEmpty()
+    val items = if (all is Timeline && all.distinctSlots) all else all.distinctBy { it.javaClass to it.key }
     val loaded = history?.takeIf { conversationStarts[it.threadId] == it.start }
     return if (loaded != null && loaded.threadId != threadId) {
         val view = loaded.view(threadId, items, items)
@@ -49,9 +51,15 @@ private fun SessionScreenState.foldedTimeline(
     paging: EarlierPage?,
 ): List<TimelineItem> {
     val start = conversationStarts[threadId] ?: Long.MIN_VALUE
-    val live = liveKeys(items)
+    // A timeline is in seq order, so the items from before the start are a prefix, found without a walk. The
+    // current conversation after it is taken as a view, not copied, so a streamed event does not copy the chat.
+    val cut = items.countBefore(start)
+    val before = items.subList(0, cut)
+    val after = items.subList(cut, items.size)
+    val live = if (before.isEmpty()) emptySet() else liveKeys(items)
     // Cards that were live when their conversation ended stay in the timeline, and fold once they are not.
-    val (stayed, current) = items.partition { it.seq < start && it.key !in live }
+    val (kept, stayed) = before.partition { it.key in live }
+    val current = if (kept.isEmpty()) after else Joined(listOf(kept, after))
     val record = earlier[threadId] ?: EarlierFold()
     if (record.items == 0 && stayed.isEmpty()) return items
     val window = loaded.takeIf { expanded }
@@ -217,5 +225,16 @@ fun SessionScreenState.hiddenThreads(expandedAt: Map<String, Long>): Set<String>
     earlierThreads
         .filterValues { owner -> expandedAt[owner] != conversationStarts[owner] }
         .keys
+
+/** How many of these items, which are in seq order, come before [seq]. */
+private fun List<TimelineItem>.countBefore(seq: Long): Int {
+    var low = 0
+    var high = size
+    while (low < high) {
+        val middle = (low + high) ushr 1
+        if (this[middle].seq < seq) low = middle + 1 else high = middle
+    }
+    return low
+}
 
 private const val EARLIER_KEY = "earlier:"

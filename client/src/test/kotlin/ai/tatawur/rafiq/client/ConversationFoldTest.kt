@@ -35,7 +35,13 @@ class ConversationFoldTest {
     private fun events(payloads: List<EventPayload>) =
         payloads.mapIndexed { i, payload -> Event("ses_1", i + 1L, 0, payload) }
 
-    private fun fold(payloads: List<EventPayload>) = SessionReducer.fold("ses_1", events(payloads))
+    // The chat finds a conversation start by binary search, so every fold here checks the order it relies on.
+    private fun fold(payloads: List<EventPayload>) =
+        SessionReducer.fold("ses_1", events(payloads)).also { state ->
+            for ((thread, items) in state.timelines) {
+                assertTrue(items.zipWithNext().all { (a, b) -> a.seq <= b.seq }, "$thread is not in seq order")
+            }
+        }
 
     private fun thread(
         id: String,
@@ -252,5 +258,33 @@ class ConversationFoldTest {
             setOf(TimelineItem.Message::class, TimelineItem.Tool::class),
             shown.drop(1).map { it::class }.toSet(),
         )
+    }
+
+    // The chat skips its de-duplication pass when the timeline knows no two items share a type and key. Two that do
+    // still show once, since the chat list crashes on two rows with one key.
+    @Test
+    fun two_items_of_one_type_and_key_show_once() {
+        fun message(
+            key: String,
+            seq: Long,
+        ) = TimelineItem.Message(key, seq, MessageRole.AGENT, listOf(ContentBlock.Markdown(key)), isStreaming = false)
+        val twice = listOf(message("a", 1), message("a", 2), message("b", 3))
+
+        for (items in listOf(Timeline.of(twice), twice)) {
+            val state = SessionScreenState("ses_1", timelines = mapOf("main" to items))
+
+            assertEquals(listOf("a", "b"), keys(state.chatTimeline("main", expanded = false)))
+        }
+    }
+
+    // A step that finishes after later items keeps its place and its seq, so the timeline stays in seq order.
+    @Test
+    fun a_step_that_finishes_after_a_later_message_keeps_its_place() {
+        fun step(status: ToolCallStatus) =
+            EventPayload.ToolCall("call_1", "main", ToolCallKind.READ, "Read", status = status)
+        val state =
+            fold(opening + step(ToolCallStatus.IN_PROGRESS) + say("a") + step(ToolCallStatus.COMPLETED) + say("b"))
+
+        assertEquals(listOf("call_1", "a", "b"), keys(state.chatTimeline("main", expanded = false)))
     }
 }

@@ -12,6 +12,10 @@ import kotlinx.collections.immutable.toPersistentList
  * so folding a long history is not quadratic in its length (ADR 0023). To everything else it is a plain read-only
  * list, and it equals any list with the same items.
  *
+ * Its items are in `seq` order. Events are reduced in order and an item is added at the end, a change keeps the item's
+ * place and its `seq`, and a merge sorts by `seq`. The chat relies on that to find a conversation start by binary
+ * search, so a new way to build a timeline must keep it.
+ *
  * Each type and key is meant to be in a timeline once, as the reducer keeps it. Should two items share one, the index
  * finds the first, and changing either keeps both in the list.
  */
@@ -22,6 +26,24 @@ internal class Timeline private constructor(
     override val size: Int get() = items.size
 
     override fun get(index: Int): TimelineItem = items[index]
+
+    /**
+     * True when no two items share a type and key. The index holds one place per type and key that is in the list,
+     * so it has as many as the list has items only then.
+     */
+    val distinctSlots: Boolean get() = places.size == items.size
+
+    // From the end, where an event changes a timeline: the state after an event and the one before it differ in the
+    // last items, so the flows that skip an equal state tell them apart at once, not after a walk of the whole chat.
+    override fun equals(other: Any?): Boolean {
+        if (other === this) return true
+        if (other !is Timeline) return super.equals(other)
+        if (other.size != size) return false
+        for (i in size - 1 downTo 0) if (items[i] != other.items[i]) return false
+        return true
+    }
+
+    override fun hashCode(): Int = super.hashCode()
 
     /** Where the item of type [T] with [key] is, or -1. Keys are only unique within one item type. */
     inline fun <reified T : TimelineItem> indexOfKey(key: String): Int = placeOf(T::class.java, key)

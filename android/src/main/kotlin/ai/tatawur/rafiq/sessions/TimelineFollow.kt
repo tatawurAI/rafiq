@@ -12,6 +12,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -27,34 +29,55 @@ internal fun trackBottom(
     listState: LazyListState,
     scroll: TimelineScroll,
 ): State<Boolean> {
-    FollowWhileAtBottom(listState, scroll::userSettled)
+    FollowWhileAtBottom(listState, scroll)
     StayAtBottom(listState, scroll::resized)
     return offBottom(listState)
 }
 
 /**
- * Decides whether the list follows new content. Only your own scrolling changes it: when a drag
- * and its fling settle, the list follows again if they ended at the bottom. Scrolls the screen
- * makes itself never turn following off.
+ * Decides whether the list follows new content. Only your own scrolling changes it, by drag, mouse wheel, keyboard or
+ * TalkBack: [TimelineScroll.userStarted] when it starts, and when it and its fling settle, the list follows again if
+ * they ended at the bottom, or for a drag within [SETTLE_SLACK] of it. Scrolls the screen makes itself, counted in
+ * [TimelineScroll.screenScrolls], never turn following off.
  */
 @Composable
 private fun FollowWhileAtBottom(
     listState: LazyListState,
-    onFollowChange: (Boolean) -> Unit,
+    scroll: TimelineScroll,
 ) {
-    var dragged by remember { mutableStateOf(false) }
+    val yours = remember(listState) { YourScroll() }
+    val slackPx = with(LocalDensity.current) { SETTLE_SLACK.roundToPx() }
+    val tell: (YourScroll.Change?) -> Unit = { change ->
+        when (change) {
+            YourScroll.Change.STARTED -> {
+                scroll.userStarted()
+            }
+
+            YourScroll.Change.DRAG_SETTLED, YourScroll.Change.SCROLL_SETTLED -> {
+                val at =
+                    settledAt(
+                        byDrag = change == YourScroll.Change.DRAG_SETTLED,
+                        aboveBottom = listState.canScrollForward,
+                        nearBottom = listState.layoutInfo.settledAtBottom(slackPx),
+                    )
+                scroll.userSettled(at.atBottom, at.shortOfBottom)
+            }
+
+            null -> {
+                Unit
+            }
+        }
+    }
     LaunchedEffect(listState) {
         listState.interactionSource.interactions
             .filterIsInstance<DragInteraction.Start>()
-            .collect { dragged = true }
+            .collect { tell(yours.dragStarted()) }
     }
     LaunchedEffect(listState) {
-        snapshotFlow { listState.isScrollInProgress }
-            .filter { inProgress -> !inProgress && dragged }
-            .collect {
-                dragged = false
-                onFollowChange(!listState.canScrollForward)
-            }
+        // Read together, so a scroll of the screen's own is never seen as running without its count.
+        snapshotFlow { listState.isScrollInProgress to scroll.screenScrolls.active }
+            .distinctUntilChanged()
+            .collect { (inProgress, screens) -> tell(yours.progress(inProgress, screens)) }
     }
 }
 
@@ -126,10 +149,14 @@ private fun offBottom(listState: LazyListState): State<Boolean> =
 
 private const val OFF_BOTTOM_MS = 400L
 
+/** How far above the bottom your own scroll may stop and still count as at the bottom: about one line of text. */
+private val SETTLE_SLACK = 24.dp
+
 /**
  * Runs the scrolls to the end that this asks for, one [settle] at a time. An ask made while a settle runs does
  * not restart it: the settle takes it and keeps watching for longer. An ask it did not take, because your own scroll
- * ended it first, starts the next settle once it returns, so no ask is lost.
+ * ended it first, starts the next settle once it returns, so no ask is lost. A [settle] must not throw when your own
+ * scroll beats it: that would end this for as long as Chat is shown, and with it every later scroll to the end.
  */
 internal suspend fun TimelineScroll.followEndRequests(settle: suspend (newAsk: () -> Boolean) -> Unit) {
     snapshotFlow { endRequest }.collect {
@@ -148,21 +175,22 @@ internal interface EndTarget {
     suspend fun scrollToEnd()
 }
 
-/** The timeline's list as an [EndTarget]. */
+/** The timeline's list as an [EndTarget]. Its scrolls count as the screen's own in [screens]. */
 internal class ListEnd(
     private val list: LazyListState,
+    private val screens: ScreenScrolls,
     private val lastIndex: () -> Int,
 ) : EndTarget {
     override val userScrolling: Boolean get() = list.isScrollInProgress
     override val aboveBottom: Boolean get() = list.canScrollForward
 
-    override suspend fun scrollToEnd() = list.scrollToEnd(lastIndex())
+    override suspend fun scrollToEnd() = screens.run { list.scrollToEnd(lastIndex()) }
 }
 
 /**
  * Scrolls to the end, then keeps the list there while rows settle: an image that loads, a message that lays out late
  * or catch-up that is still arriving can push the bottom down. It watches until [END_SETTLE_NS] pass with no new ask
- * taken through [newAsk], and your own scroll ends it at once.
+ * taken through [newAsk], and your own scroll ends it at once, also when it beats one of the settle's scrolls.
  *
  * @param frame waits for the next frame and returns its time in nanoseconds.
  */
@@ -171,18 +199,20 @@ internal suspend fun settleAtEnd(
     newAsk: () -> Boolean,
     frame: suspend () -> Long = { withFrameNanos { it } },
 ) {
-    target.scrollToEnd()
-    var deadline = frame() + END_SETTLE_NS
-    while (true) {
+    var watching = target.tryScrollToEnd()
+    var deadline = if (watching) frame() + END_SETTLE_NS else 0L
+    while (watching) {
         val now = frame()
         val step = EndSettle.next(userScrolling = target.userScrolling, aboveBottom = target.aboveBottom)
-        if (step == EndSettle.DONE) return
+        if (step == EndSettle.DONE) break
         // Taken before the deadline check, so an ask is either part of this settle or left for the next one.
         if (newAsk()) deadline = now + END_SETTLE_NS
-        if (now >= deadline) return
-        if (step == EndSettle.SCROLL) target.scrollToEnd()
+        watching = now < deadline && (step != EndSettle.SCROLL || target.tryScrollToEnd())
     }
 }
+
+/** Scrolls to the end, or returns false when your own scroll holds the list and the scroll gave way to it. */
+private suspend fun EndTarget.tryScrollToEnd(): Boolean = unlessBeaten { scrollToEnd() }
 
 /** One frame of [settleAtEnd]: stop for your own scroll, scroll again if the bottom moved, or keep watching. */
 internal enum class EndSettle {
@@ -227,11 +257,23 @@ internal fun ScrollToKey(
 ) {
     LaunchedEffect(target) {
         if (target == null) return@LaunchedEffect
-        val index = rows.indexOfFirst { it.shows(target) }
-        if (index >= 0) {
-            scroll.jumpedAway()
-            listState.animateScrollToItem(index)
-        }
-        onDone()
+        scroll.bringIntoView(rows.indexOfFirst { it.shows(target) }, { listState.animateScrollToItem(it) }, onDone)
     }
+}
+
+/**
+ * Moves the list to the row at [index] with [animate], unless it is -1, then tells [onDone]. Another scroll may beat
+ * this one: the jump is then done all the same, or the screen would keep waiting for it and stop telling the scroll
+ * rule about new content.
+ */
+internal suspend fun TimelineScroll.bringIntoView(
+    index: Int,
+    animate: suspend (index: Int) -> Unit,
+    onDone: () -> Unit,
+) {
+    if (index >= 0) {
+        jumpedAway()
+        unlessBeaten { screenScrolls.run { animate(index) } }
+    }
+    onDone()
 }

@@ -1,9 +1,12 @@
 package ai.tatawur.rafiq.sessions
 
+import androidx.compose.foundation.MutatePriority
+import androidx.compose.foundation.MutatorMutex
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -78,4 +81,67 @@ class TimelineScrollTest {
 
             assertEquals(listOf("settle 1 started", "settle 1 ended", "settle 2 started", "settle 2 ended"), settles)
         }
+
+    // Seen on the phone: after you scrolled up while a reply streamed, "Jump to latest", sending and following new
+    // messages all stopped scrolling to the end until you left Chat.
+    @Test
+    fun a_settle_that_gave_way_to_your_scroll_leaves_later_asks_served() =
+        runTest(UnconfinedTestDispatcher()) {
+            val list = MutatorMutex()
+            val yourDrag = backgroundScope.launch { list.mutate(MutatePriority.UserInput) { awaitCancellation() } }
+            var scrolls = 0
+            val scroll = TimelineScroll()
+            val target =
+                object : EndTarget {
+                    override val userScrolling = false
+                    override val aboveBottom = false
+
+                    override suspend fun scrollToEnd() {
+                        list.mutate { scrolls++ }
+                    }
+                }
+            var nowNs = 0L
+            backgroundScope.launch {
+                scroll.followEndRequests { newAsk ->
+                    settleAtEnd(target, newAsk, frame = {
+                        nowNs += FRAME_NS
+                        nowNs
+                    })
+                }
+            }
+
+            scroll.contentChanged("msg-2")
+            Snapshot.sendApplyNotifications()
+            yourDrag.cancel()
+            scroll.jumpedToLatest()
+            Snapshot.sendApplyNotifications()
+
+            assertEquals(1, scrolls, "the jump scrolled to the end")
+        }
+
+    // A "Jump to it" that another scroll cut off, such as a settle that took over, must still count as done. The screen
+    // waits for it before it tells the scroll rule about new content again.
+    @Test
+    fun a_jump_to_a_row_that_another_scroll_cuts_off_is_still_done() =
+        runTest(UnconfinedTestDispatcher()) {
+            val list = MutatorMutex()
+            val scroll = TimelineScroll()
+            var done = false
+            val jump =
+                launch {
+                    scroll.bringIntoView(index = 3, animate = { list.mutate { awaitCancellation() } }, onDone = {
+                        done =
+                            true
+                    })
+                }
+
+            list.mutate {}
+            jump.join()
+
+            assertTrue(done)
+        }
+
+    private companion object {
+        const val FRAME_NS = 16_000_000L
+    }
 }

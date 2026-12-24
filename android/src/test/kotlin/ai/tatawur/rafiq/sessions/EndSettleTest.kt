@@ -1,9 +1,17 @@
 package ai.tatawur.rafiq.sessions
 
+import androidx.compose.foundation.MutatePriority
+import androidx.compose.foundation.MutatorMutex
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class EndSettleTest {
     // Seen on the phone: "Jump to latest" stopped short when an image above the last message loaded after the jump.
     @Test
@@ -58,13 +66,54 @@ class EndSettleTest {
             assertEquals(2, target.scrolls)
         }
 
-    private class FakeEnd : EndTarget {
+    // Seen on the phone: you scrolled up while a reply streamed, and after that "Jump to latest" did nothing. A
+    // scroll to the end that started under your drag threw, and the throw ended every later scroll to the end.
+    @Test
+    fun a_scroll_that_your_own_scroll_beats_ends_the_settle_without_throwing() =
+        runTest(UnconfinedTestDispatcher()) {
+            val list = MutatorMutex()
+            backgroundScope.launch { list.mutate(MutatePriority.UserInput) { awaitCancellation() } }
+            val target = FakeEnd(list)
+            var frames = 0
+
+            settleAtEnd(target, newAsk = { false }, frame = { (++frames * FRAME_MS) * NANOS_PER_MS })
+
+            assertEquals(0, target.scrolls)
+            assertEquals(0, frames, "it ends at once")
+        }
+
+    // Chat leaving the screen cancels a settle mid-scroll. It must end there, not carry on as if your scroll had beaten
+    // it: the caller would take the next ask and scroll a list that is gone.
+    @Test
+    fun a_settle_cancelled_mid_scroll_is_cancelled_not_beaten() =
+        runTest(UnconfinedTestDispatcher()) {
+            var carriedOn = false
+            val settle =
+                launch {
+                    settleAtEnd(FakeEnd(during = { awaitCancellation() }), newAsk = { false }, frame = { 0L })
+                    carriedOn = true
+                }
+
+            settle.cancel()
+            settle.join()
+
+            assertFalse(carriedOn)
+        }
+
+    /** A list end that moves through [list] the way the real list does, so a scroll gives way to one held by you. */
+    private class FakeEnd(
+        private val list: MutatorMutex = MutatorMutex(),
+        private val during: suspend () -> Unit = {},
+    ) : EndTarget {
         var scrolls = 0
         override val userScrolling = false
         override var aboveBottom = false
 
         override suspend fun scrollToEnd() {
-            scrolls++
+            list.mutate {
+                scrolls++
+                during()
+            }
         }
     }
 

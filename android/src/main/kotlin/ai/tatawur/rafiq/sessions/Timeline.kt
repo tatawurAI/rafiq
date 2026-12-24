@@ -55,6 +55,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -113,6 +114,9 @@ internal fun Timeline(
     }
     ScrollToKey(state.scrollToKey, rows, listState, scroll, actions.onScrolledToKey)
 
+    // What each item saved, such as an expanded card or half-entered answers, kept outside the list below so it
+    // outlives a fresh start of the list. It holds only the saved values, not the rows.
+    val saved = rememberSaveableStateHolder()
     Box(modifier = Modifier.fillMaxSize()) {
         // A new earlier window starts the list afresh. The list keeps items that left the screen for reuse, and each
         // holds the rows it was drawn from, so without this a window "Load older" let go of stays in memory until you
@@ -128,20 +132,9 @@ internal fun Timeline(
                     ),
                 verticalArrangement = Arrangement.spacedBy(spacing.smallMedium),
             ) {
-                items(rows, key = { it.listKey }, contentType = { it.contentType }) {
-                    when (val row = it) {
-                        is TimelineRow.Steps -> {
-                            StepsCard(row.key, row.tools, actions.onShowChange)
-                        }
-
-                        is TimelineRow.Single -> {
-                            val answerBelow = answersBelow(pinnedAnsweredBelow, row.item, state.pinned?.id)
-                            TimelineEntry(row.item, state.answering, answerBelow, actions) { threadId ->
-                                // Opening or folding history is not new content: the list stays where you are.
-                                scroll.userSettled(atBottom = false)
-                                actions.onToggleEarlierConversation(threadId)
-                            }
-                        }
+                items(rows, key = { it.listKey }, contentType = { it.contentType }) { row ->
+                    saved.SaveableStateProvider(row.listKey) {
+                        TimelineRowItem(row, state.pinned?.id, state.answering, pinnedAnsweredBelow, actions, scroll)
                     }
                 }
                 items(echoes, key = { "echo:${it.clientId}" }) { echo -> PromptEchoItem(echo) }
@@ -153,6 +146,32 @@ internal fun Timeline(
         when {
             rule.newBelow -> NewMessagesPill(onClick = scroll::jumpedToLatest, modifier = toBottom)
             rule.showsJump(atBottom = !offBottom) -> JumpToLatestButton(scroll::jumpedToLatest, toBottom)
+        }
+    }
+}
+
+/** One row of the chat list: a run of steps as one card, or a single item. */
+@Composable
+private fun TimelineRowItem(
+    row: TimelineRow,
+    pinnedId: String?,
+    answering: Set<String>,
+    pinnedAnsweredBelow: Boolean,
+    actions: SessionActions,
+    scroll: TimelineScroll,
+) {
+    when (row) {
+        is TimelineRow.Steps -> {
+            StepsCard(row.key, row.tools, actions.onShowChange)
+        }
+
+        is TimelineRow.Single -> {
+            val answerBelow = answersBelow(pinnedAnsweredBelow, row.item, pinnedId)
+            TimelineEntry(row.item, answering, answerBelow, actions) { threadId ->
+                // Opening or folding history is not new content: the list stays where you are.
+                scroll.userSettled(atBottom = false)
+                actions.onToggleEarlierConversation(threadId)
+            }
         }
     }
 }

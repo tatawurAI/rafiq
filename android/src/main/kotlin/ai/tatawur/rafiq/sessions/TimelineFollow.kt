@@ -209,7 +209,7 @@ internal suspend fun unlessBeaten(scroll: suspend () -> Unit): Boolean =
     try {
         scroll()
         true
-    } catch (e: CancellationException) {
+    } catch (_: CancellationException) {
         currentCoroutineContext().ensureActive()
         false
     }
@@ -257,13 +257,23 @@ internal fun ScrollToKey(
 ) {
     LaunchedEffect(target) {
         if (target == null) return@LaunchedEffect
-        val index = rows.indexOfFirst { it.shows(target) }
-        if (index >= 0) {
-            scroll.jumpedAway()
-            // Another scroll may beat this one. The jump is then done all the same, or the screen would keep
-            // waiting for it and stop telling the scroll rule about new content.
-            unlessBeaten { scroll.screenScrolls.run { listState.animateScrollToItem(index) } }
-        }
-        onDone()
+        scroll.bringIntoView(rows.indexOfFirst { it.shows(target) }, { listState.animateScrollToItem(it) }, onDone)
     }
+}
+
+/**
+ * Moves the list to the row at [index] with [animate], unless it is -1, then tells [onDone]. Another scroll may beat
+ * this one: the jump is then done all the same, or the screen would keep waiting for it and stop telling the scroll
+ * rule about new content.
+ */
+internal suspend fun TimelineScroll.bringIntoView(
+    index: Int,
+    animate: suspend (index: Int) -> Unit,
+    onDone: () -> Unit,
+) {
+    if (index >= 0) {
+        jumpedAway()
+        unlessBeaten { screenScrolls.run { animate(index) } }
+    }
+    onDone()
 }

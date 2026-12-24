@@ -119,6 +119,28 @@ class TimelineScrollTest {
             assertEquals(1, scrolls, "the jump scrolled to the end")
         }
 
+    // A "Jump to it" that another scroll cut off, such as a settle that took over, must still count as done. The screen
+    // waits for it before it tells the scroll rule about new content again.
+    @Test
+    fun a_jump_to_a_row_that_another_scroll_cuts_off_is_still_done() =
+        runTest(UnconfinedTestDispatcher()) {
+            val list = MutatorMutex()
+            val scroll = TimelineScroll()
+            var done = false
+            val jump =
+                launch {
+                    scroll.bringIntoView(index = 3, animate = { list.mutate { awaitCancellation() } }, onDone = {
+                        done =
+                            true
+                    })
+                }
+
+            list.mutate {}
+            jump.join()
+
+            assertTrue(done)
+        }
+
     private companion object {
         const val FRAME_NS = 16_000_000L
     }

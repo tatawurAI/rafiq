@@ -49,9 +49,20 @@ private fun FollowWhileAtBottom(
     val slackPx = with(LocalDensity.current) { SETTLE_SLACK.roundToPx() }
     val tell: (YourScroll.Change?) -> Unit = { change ->
         when (change) {
-            YourScroll.Change.STARTED -> scroll.userStarted()
-            YourScroll.Change.SETTLED -> scroll.userSettled(atBottom = listState.layoutInfo.settledAtBottom(slackPx))
-            null -> Unit
+            YourScroll.Change.STARTED -> {
+                scroll.userStarted()
+            }
+
+            YourScroll.Change.SETTLED -> {
+                scroll.userSettled(
+                    atBottom = listState.layoutInfo.settledAtBottom(slackPx),
+                    shortOfBottom = listState.canScrollForward,
+                )
+            }
+
+            null -> {
+                Unit
+            }
         }
     }
     LaunchedEffect(listState) {

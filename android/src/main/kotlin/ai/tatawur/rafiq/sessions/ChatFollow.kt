@@ -47,9 +47,18 @@ internal data class ChatFollow(
     /** You started to drag the list. */
     fun userStarted(): Step = Step(copy(dragging = true), scrollToEnd = false)
 
-    /** Your own scroll settled, at the bottom or not. */
-    fun userSettled(atBottom: Boolean): Step =
-        Step(copy(following = atBottom, newBelow = newBelow && !atBottom, dragging = false), scrollToEnd = false)
+    /**
+     * Your own scroll settled, at the bottom or not. One that counts as at the bottom but stopped [shortOfBottom], a
+     * few pixels above it, is taken the rest of the way, so the jump button does not show for a list that follows.
+     */
+    fun userSettled(
+        atBottom: Boolean,
+        shortOfBottom: Boolean = false,
+    ): Step =
+        Step(
+            copy(following = atBottom, newBelow = newBelow && !atBottom, dragging = false),
+            scrollToEnd = atBottom && shortOfBottom,
+        )
 
     /** You tapped "Jump to latest" or the new messages pill. */
     fun jumpedToLatest(): Step = sent()

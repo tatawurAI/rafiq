@@ -102,6 +102,18 @@ class ChatFollowTest {
         assertTrue(back.contentChanged("m1").scrollToEnd)
     }
 
+    // A scroll that stopped a few pixels short of the bottom counts as at the bottom. Left there, the list would follow
+    // with the jump button showing until the next message arrived.
+    @Test
+    fun a_scroll_that_settles_just_short_of_the_bottom_is_taken_the_rest_of_the_way() {
+        val step = readingUp.userSettled(atBottom = true, shortOfBottom = true)
+
+        assertTrue(step.scrollToEnd)
+        assertTrue(step.next.following)
+        assertFalse(readingUp.userSettled(atBottom = true, shortOfBottom = false).scrollToEnd, "already at the bottom")
+        assertFalse(readingUp.userSettled(atBottom = false, shortOfBottom = true).scrollToEnd, "reading higher up")
+    }
+
     @Test
     fun a_drag_that_settles_at_the_bottom_follows_again() {
         val settled =

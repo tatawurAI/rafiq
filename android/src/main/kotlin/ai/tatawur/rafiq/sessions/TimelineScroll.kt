@@ -55,7 +55,10 @@ internal class TimelineScroll(
 
     fun userStarted() = apply(rule.userStarted())
 
-    fun userSettled(atBottom: Boolean) = apply(rule.userSettled(atBottom))
+    fun userSettled(
+        atBottom: Boolean,
+        shortOfBottom: Boolean = false,
+    ) = apply(rule.userSettled(atBottom, shortOfBottom))
 
     fun jumpedToLatest() = apply(rule.jumpedToLatest())
 

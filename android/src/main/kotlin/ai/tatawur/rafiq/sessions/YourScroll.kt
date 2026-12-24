@@ -35,16 +35,20 @@ internal class ScreenScrolls {
 /**
  * Tells your own scrolls apart from the screen's, so the chat rule hears when one starts and when it settles. A
  * drag says so at once. Any other scroll counts as yours when the list scrolls while none of the screen's own
- * scrolls runs. Yours settles when the list stops scrolling, after its fling.
+ * scrolls runs. Yours settles when the list stops scrolling, after its fling, and says whether a drag was part of it.
  */
 internal class YourScroll {
     private var yours = false
+    private var byDrag = false
 
     /** What the rule hears. */
-    enum class Change { STARTED, SETTLED }
+    enum class Change { STARTED, DRAG_SETTLED, SCROLL_SETTLED }
 
     /** You started a drag. */
-    fun dragStarted(): Change? = start()
+    fun dragStarted(): Change? {
+        byDrag = true
+        return start()
+    }
 
     /** The list started or stopped scrolling. [screens] is true while one of the screen's own scrolls runs. */
     fun progress(
@@ -52,9 +56,18 @@ internal class YourScroll {
         screens: Boolean,
     ): Change? =
         when {
-            inProgress && !screens -> start()
-            !inProgress && yours -> Change.SETTLED.also { yours = false }
-            else -> null
+            inProgress && !screens -> {
+                start()
+            }
+
+            !inProgress && yours -> {
+                yours = false
+                (if (byDrag) Change.DRAG_SETTLED else Change.SCROLL_SETTLED).also { byDrag = false }
+            }
+
+            else -> {
+                null
+            }
         }
 
     private fun start(): Change? = if (yours) null else Change.STARTED.also { yours = true }
@@ -75,6 +88,29 @@ internal suspend fun unlessBeaten(scroll: suspend () -> Unit): Boolean =
     } catch (_: CancellationException) {
         currentCoroutineContext().ensureActive()
         false
+    }
+
+/** Where your settled scroll left the list, as the chat rule takes it. */
+internal data class Settled(
+    val atBottom: Boolean,
+    val shortOfBottom: Boolean,
+)
+
+/**
+ * Where your settled scroll left the list. A drag that stopped [nearBottom] counts as at the bottom, and if it is
+ * still [aboveBottom] it is taken the rest of the way: a reply that streams grows under a finger that has stopped.
+ * Any other scroll, a mouse wheel, a trackpad, a keyboard or TalkBack, counts only exactly at the bottom. It moves in
+ * small steps, and one that stopped a line above the bottom on purpose must not be pulled back down.
+ */
+internal fun settledAt(
+    byDrag: Boolean,
+    aboveBottom: Boolean,
+    nearBottom: Boolean,
+): Settled =
+    if (byDrag) {
+        Settled(atBottom = nearBottom, shortOfBottom = nearBottom && aboveBottom)
+    } else {
+        Settled(atBottom = !aboveBottom, shortOfBottom = false)
     }
 
 /**

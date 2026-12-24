@@ -1,6 +1,7 @@
 package ai.tatawur.rafiq.sessions
 
-import ai.tatawur.rafiq.sessions.YourScroll.Change.SETTLED
+import ai.tatawur.rafiq.sessions.YourScroll.Change.DRAG_SETTLED
+import ai.tatawur.rafiq.sessions.YourScroll.Change.SCROLL_SETTLED
 import ai.tatawur.rafiq.sessions.YourScroll.Change.STARTED
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
@@ -14,7 +15,7 @@ class YourScrollTest {
         val yours = YourScroll()
 
         assertEquals(STARTED, yours.progress(inProgress = true, screens = false))
-        assertEquals(SETTLED, yours.progress(inProgress = false, screens = false))
+        assertEquals(SCROLL_SETTLED, yours.progress(inProgress = false, screens = false))
     }
 
     @Test
@@ -32,6 +33,17 @@ class YourScrollTest {
 
         assertEquals(STARTED, yours.dragStarted())
         assertNull(yours.progress(inProgress = true, screens = false), "already told")
-        assertEquals(SETTLED, yours.progress(inProgress = false, screens = false))
+        assertEquals(DRAG_SETTLED, yours.progress(inProgress = false, screens = false))
+    }
+
+    @Test
+    fun a_drag_that_joins_a_scroll_makes_it_a_drag_and_the_next_scroll_is_not_one() {
+        val yours = YourScroll()
+        yours.progress(inProgress = true, screens = false)
+
+        assertNull(yours.dragStarted(), "already told")
+        assertEquals(DRAG_SETTLED, yours.progress(inProgress = false, screens = false))
+        yours.progress(inProgress = true, screens = false)
+        assertEquals(SCROLL_SETTLED, yours.progress(inProgress = false, screens = false))
     }
 }

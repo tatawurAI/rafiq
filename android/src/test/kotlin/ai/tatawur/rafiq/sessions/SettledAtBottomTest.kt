@@ -3,6 +3,7 @@ package ai.tatawur.rafiq.sessions
 import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -31,6 +32,28 @@ class SettledAtBottomTest {
     @Test
     fun an_empty_list_is_at_its_bottom() {
         assertTrue(FakeLayout(items = emptyList(), total = 0).settledAtBottom(SLACK_PX))
+    }
+
+    @Test
+    fun a_drag_that_stops_just_short_is_at_the_bottom_and_taken_the_rest_of_the_way() {
+        assertEquals(
+            Settled(atBottom = true, shortOfBottom = true),
+            settledAt(byDrag = true, aboveBottom = true, nearBottom = true),
+        )
+    }
+
+    // A mouse wheel or trackpad scrolls in small steps. One that stopped a line above the bottom on purpose must not
+    // count as at the bottom and be pulled back down.
+    @Test
+    fun a_scroll_with_no_drag_counts_only_exactly_at_the_bottom() {
+        assertEquals(
+            Settled(atBottom = false, shortOfBottom = false),
+            settledAt(byDrag = false, aboveBottom = true, nearBottom = true),
+        )
+        assertEquals(
+            Settled(atBottom = true, shortOfBottom = false),
+            settledAt(byDrag = false, aboveBottom = false, nearBottom = true),
+        )
     }
 
     /** A list of 10 items whose last ends [gap] pixels below the viewport, past the padding under it. */

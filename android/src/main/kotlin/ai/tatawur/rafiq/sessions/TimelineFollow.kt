@@ -37,7 +37,7 @@ internal fun trackBottom(
 /**
  * Decides whether the list follows new content. Only your own scrolling changes it, by drag, mouse wheel, keyboard or
  * TalkBack: [TimelineScroll.userStarted] when it starts, and when it and its fling settle, the list follows again if
- * they ended at the bottom, or within [SETTLE_SLACK] of it. Scrolls the screen makes itself, counted in
+ * they ended at the bottom, or for a drag within [SETTLE_SLACK] of it. Scrolls the screen makes itself, counted in
  * [TimelineScroll.screenScrolls], never turn following off.
  */
 @Composable
@@ -53,11 +53,14 @@ private fun FollowWhileAtBottom(
                 scroll.userStarted()
             }
 
-            YourScroll.Change.SETTLED -> {
-                scroll.userSettled(
-                    atBottom = listState.layoutInfo.settledAtBottom(slackPx),
-                    shortOfBottom = listState.canScrollForward,
-                )
+            YourScroll.Change.DRAG_SETTLED, YourScroll.Change.SCROLL_SETTLED -> {
+                val at =
+                    settledAt(
+                        byDrag = change == YourScroll.Change.DRAG_SETTLED,
+                        aboveBottom = listState.canScrollForward,
+                        nearBottom = listState.layoutInfo.settledAtBottom(slackPx),
+                    )
+                scroll.userSettled(at.atBottom, at.shortOfBottom)
             }
 
             null -> {

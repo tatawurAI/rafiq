@@ -29,6 +29,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -187,6 +190,45 @@ class EarlierConversationTest {
         }
 
     @Test
+    fun the_list_starts_afresh_when_the_window_changes_and_not_while_the_chat_streams() =
+        runTest(dispatcher) {
+            val repository =
+                FakeSessionRepository(screen).apply {
+                    earlierItems = listOf(message("old", 3))
+                    earlierHasOlder = true
+                    pageWindow = { kept ->
+                        kept.copy(
+                            timelines =
+                                mapOf("t-main" to listOf(message("older", 2)) + kept.timelines.getValue("t-main")),
+                            fromSeq = 2,
+                            hasOlder = false,
+                        )
+                    }
+                }
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = dispatcher)
+            backgroundScope.launch { viewModel.state.collect {} }
+            assertNull(viewModel.state.value.earlierWindow)
+
+            viewModel.toggleEarlierConversation("t-main")
+            val opened = viewModel.state.value.earlierWindow
+            assertNotNull(opened)
+            repository.screen.update {
+                it.copy(timelines = mapOf("t-main" to listOf(message("new", 6), message("next", 7))), lastSeq = 7)
+            }
+            assertEquals(listOf("earlier:t-main", "old", "new", "next"), keys(viewModel))
+            assertEquals(opened, viewModel.state.value.earlierWindow, "a streamed message keeps the list")
+
+            viewModel.loadEarlierPage("t-main", EarlierPage.OLDER)
+            val older = viewModel.state.value.earlierWindow
+            assertEquals(listOf("earlier:t-main", "older", "old", "new", "next"), keys(viewModel))
+            assertNotNull(older)
+            assertNotEquals(opened, older)
+
+            viewModel.toggleEarlierConversation("t-main")
+            assertNull(viewModel.state.value.earlierWindow)
+        }
+
+    @Test
     fun a_page_read_that_comes_back_after_the_row_folded_is_dropped() =
         runTest(dispatcher) {
             val pending = CompletableDeferred<Unit>()
@@ -256,9 +298,12 @@ class EarlierConversationTest {
             backgroundScope.launch { viewModel.state.collect {} }
             viewModel.toggleEarlierConversation("t-main")
             val opened = viewModel.earlierHeldBytes
+            val openedWindow = viewModel.state.value.earlierWindow
 
             viewModel.loadEarlierPage("t-main", EarlierPage.OLDER)
             val whileReading = viewModel.earlierHeldBytes
+            // The list lets go of the far end too, not only the view model.
+            assertNotEquals(openedWindow, viewModel.state.value.earlierWindow)
             repository.pageAnswer?.complete(Unit)
 
             assertTrue(opened > WINDOW_BYTES - PAGE_BYTES)
@@ -322,7 +367,9 @@ class EarlierConversationTest {
 
             viewModel.loadEarlierPage("t-main", EarlierPage.NEWER)
             assertEquals(null, viewModel.state.value.scrollToKey, "nothing moves before the page lands")
+            val before = viewModel.state.value.earlierWindow
             repository.pageAnswer?.complete(Unit)
+            assertNotEquals(before, viewModel.state.value.earlierWindow)
 
             assertEquals("old-2", viewModel.state.value.scrollToKey)
             assertEquals(listOf("earlier:t-main", "old-1", "old-2", "old-3", "new"), keys(viewModel))

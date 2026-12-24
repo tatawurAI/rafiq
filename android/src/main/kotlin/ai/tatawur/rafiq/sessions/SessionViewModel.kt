@@ -58,6 +58,20 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.seconds
 
 /**
+ * Which window of an earlier conversation the chat shows: the thread whose row read it, the conversation start it was
+ * read for, and the `seq` range it holds. Load older, Load newer and folding the row change it. Events in the current
+ * conversation do not.
+ */
+data class EarlierWindowKey(
+    val threadId: String,
+    val start: Long,
+    val fromSeq: Long,
+    val untilSeq: Long,
+) {
+    constructor(window: EarlierHistory) : this(window.threadId, window.start, window.fromSeq, window.untilSeq)
+}
+
+/**
  * Everything the session view shows.
  *
  * @property isLoaded false while the session's history loads after you open it. The view then shows a loading
@@ -71,6 +85,8 @@ import kotlin.time.Duration.Companion.seconds
  *   by [chatTimeline].
  * @property rows [timeline] as the chat list draws it, with runs of steps grouped by [groupSteps]. The view model
  *   builds both off the main thread, so the screen only draws them. A copy with a new [timeline] needs new rows too.
+ * @property earlierWindow which window of an earlier conversation [timeline] shows, or null for none. It changes only
+ *   when that window does, so the list can let go of the items it kept for reuse from the window before.
  * @property pinned the newest open approval, pinned above the composer.
  * @property sending true while a prompt is on its way. The draft stays until the bridge takes it.
  * @property scrollToKey a timeline item the list should bring into view once, after "Jump to it".
@@ -96,6 +112,7 @@ data class SessionUiState(
     val earlierTabs: Int = 0,
     val timeline: List<TimelineItem> = emptyList(),
     val rows: List<TimelineRow> = emptyList(),
+    val earlierWindow: EarlierWindowKey? = null,
     val pinned: ApprovalCard? = null,
     val draft: String = "",
     val sending: Boolean = false,
@@ -332,6 +349,10 @@ class SessionViewModel(
                 earlierTabs = tabRow.earlier,
                 timeline = chat.items,
                 rows = chat.rows,
+                earlierWindow =
+                    chat.inputs.history
+                        ?.value
+                        ?.let(::EarlierWindowKey),
                 pinned = screen.openApprovals.lastOrNull(),
                 draft = local.draft,
                 draftVersion = local.draftVersion,

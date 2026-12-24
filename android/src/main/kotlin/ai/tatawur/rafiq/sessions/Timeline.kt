@@ -55,6 +55,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -113,41 +114,77 @@ internal fun Timeline(
     }
     ScrollToKey(state.scrollToKey, rows, listState, scroll, actions.onScrolledToKey)
 
+    // What each item saved, such as an expanded card or half-entered answers, kept outside the list below so it
+    // outlives a fresh start of the list. It holds only the saved values, not the rows.
+    val saved = rememberSaveableStateHolder()
     Box(modifier = Modifier.fillMaxSize()) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding =
-                PaddingValues(
-                    horizontal = spacing.medium,
-                    vertical = if (compact) spacing.small else spacing.medium,
-                ),
-            verticalArrangement = Arrangement.spacedBy(spacing.smallMedium),
-        ) {
-            items(rows, key = { it.listKey }, contentType = { it.contentType }) {
-                when (val row = it) {
-                    is TimelineRow.Steps -> {
-                        StepsCard(row.key, row.tools, actions.onShowChange)
-                    }
-
-                    is TimelineRow.Single -> {
-                        val answerBelow = answersBelow(pinnedAnsweredBelow, row.item, state.pinned?.id)
-                        TimelineEntry(row.item, state.answering, answerBelow, actions) { threadId ->
-                            // Opening or folding history is not new content: the list stays where you are.
-                            scroll.userSettled(atBottom = false)
-                            actions.onToggleEarlierConversation(threadId)
-                        }
+        // A new earlier window starts the list afresh. The list keeps items that left the screen for reuse, and each
+        // holds the rows it was drawn from, so without this a window "Load older" let go of stays in memory until you
+        // scroll. The scroll position lives in listState and carries over, and what the items saved in [saved].
+        key(ListGeneration(state.earlierWindow)) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding =
+                    PaddingValues(
+                        horizontal = spacing.medium,
+                        vertical = if (compact) spacing.small else spacing.medium,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(spacing.smallMedium),
+            ) {
+                items(rows, key = { it.listKey }, contentType = { it.contentType }) { row ->
+                    saved.SaveableStateProvider(row.listKey) {
+                        TimelineRowItem(row, state.pinned?.id, state.answering, pinnedAnsweredBelow, actions, scroll)
                     }
                 }
+                items(echoes, key = { "echo:${it.clientId}" }) { echo -> PromptEchoItem(echo) }
+                if (progress != null) item(key = "progress") { ProgressLine(progress) }
             }
-            items(echoes, key = { "echo:${it.clientId}" }) { echo -> PromptEchoItem(echo) }
-            if (progress != null) item(key = "progress") { ProgressLine(progress) }
         }
         val rule = scroll.rule
         val toBottom = Modifier.align(Alignment.BottomCenter)
         when {
             rule.newBelow -> NewMessagesPill(onClick = scroll::jumpedToLatest, modifier = toBottom)
             rule.showsJump(atBottom = !offBottom) -> JumpToLatestButton(scroll::jumpedToLatest, toBottom)
+        }
+    }
+}
+
+/**
+ * The earlier window the chat list was started for, as the key that starts it afresh. It is equal only for the same
+ * [window], and its hash never changes: an item's `rememberSaveable` values are saved under a hash of the keys around
+ * it, so a hash that changed with the window would leave every item's saved values behind.
+ */
+internal class ListGeneration(
+    val window: EarlierWindowKey?,
+) {
+    override fun equals(other: Any?): Boolean = other is ListGeneration && other.window == window
+
+    override fun hashCode(): Int = 0
+}
+
+/** One row of the chat list: a run of steps as one card, or a single item. */
+@Composable
+private fun TimelineRowItem(
+    row: TimelineRow,
+    pinnedId: String?,
+    answering: Set<String>,
+    pinnedAnsweredBelow: Boolean,
+    actions: SessionActions,
+    scroll: TimelineScroll,
+) {
+    when (row) {
+        is TimelineRow.Steps -> {
+            StepsCard(row.key, row.tools, actions.onShowChange)
+        }
+
+        is TimelineRow.Single -> {
+            val answerBelow = answersBelow(pinnedAnsweredBelow, row.item, pinnedId)
+            TimelineEntry(row.item, answering, answerBelow, actions) { threadId ->
+                // Opening or folding history is not new content: the list stays where you are.
+                scroll.userSettled(atBottom = false)
+                actions.onToggleEarlierConversation(threadId)
+            }
         }
     }
 }

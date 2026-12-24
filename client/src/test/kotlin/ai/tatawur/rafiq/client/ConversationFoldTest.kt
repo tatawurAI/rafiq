@@ -35,7 +35,13 @@ class ConversationFoldTest {
     private fun events(payloads: List<EventPayload>) =
         payloads.mapIndexed { i, payload -> Event("ses_1", i + 1L, 0, payload) }
 
-    private fun fold(payloads: List<EventPayload>) = SessionReducer.fold("ses_1", events(payloads))
+    // The chat finds a conversation start by binary search, so every fold here checks the order it relies on.
+    private fun fold(payloads: List<EventPayload>) =
+        SessionReducer.fold("ses_1", events(payloads)).also { state ->
+            for ((thread, items) in state.timelines) {
+                assertTrue(items.zipWithNext().all { (a, b) -> a.seq <= b.seq }, "$thread is not in seq order")
+            }
+        }
 
     private fun thread(
         id: String,
@@ -269,5 +275,16 @@ class ConversationFoldTest {
 
             assertEquals(listOf("a", "b"), keys(state.chatTimeline("main", expanded = false)))
         }
+    }
+
+    // A step that finishes after later items keeps its place and its seq, so the timeline stays in seq order.
+    @Test
+    fun a_step_that_finishes_after_a_later_message_keeps_its_place() {
+        fun step(status: ToolCallStatus) =
+            EventPayload.ToolCall("call_1", "main", ToolCallKind.READ, "Read", status = status)
+        val state =
+            fold(opening + step(ToolCallStatus.IN_PROGRESS) + say("a") + step(ToolCallStatus.COMPLETED) + say("b"))
+
+        assertEquals(listOf("call_1", "a", "b"), keys(state.chatTimeline("main", expanded = false)))
     }
 }

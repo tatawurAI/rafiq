@@ -12,6 +12,10 @@ import kotlinx.collections.immutable.toPersistentList
  * so folding a long history is not quadratic in its length (ADR 0023). To everything else it is a plain read-only
  * list, and it equals any list with the same items.
  *
+ * Its items are in `seq` order. Events are reduced in order and an item is added at the end, a change keeps the item's
+ * place and its `seq`, and a merge sorts by `seq`. The chat relies on that to find a conversation start by binary
+ * search, so a new way to build a timeline must keep it.
+ *
  * Each type and key is meant to be in a timeline once, as the reducer keeps it. Should two items share one, the index
  * finds the first, and changing either keeps both in the list.
  */

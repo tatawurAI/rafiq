@@ -45,7 +45,8 @@ class ChatListCostTest {
             viewModel.send()
             assertEquals(1, viewModel.state.value.echoes.size)
 
-            val perToken =
+            // Each round also groups the same chat on its own, so both medians come from the same runs.
+            val rounds =
                 List(WARM_UP + MEASURED) {
                     val before = threads.currentThreadAllocatedBytes
                     state = SessionReducer.reduce(state, LongChat.token(state)).state
@@ -56,12 +57,14 @@ class ChatListCostTest {
                             .last()
                             .key,
                     )
-                    threads.currentThreadAllocatedBytes - before
-                }.drop(WARM_UP).sorted()[MEASURED / 2]
+                    val token = threads.currentThreadAllocatedBytes - before
+                    val beforeGrouping = threads.currentThreadAllocatedBytes
+                    groupSteps(viewModel.state.value.timeline)
+                    token to threads.currentThreadAllocatedBytes - beforeGrouping
+                }.drop(WARM_UP)
+            val perToken = rounds.map { it.first }.sorted()[MEASURED / 2]
+            val grouping = rounds.map { it.second }.sorted()[MEASURED / 2]
             val chat = viewModel.state.value.timeline
-            val before = threads.currentThreadAllocatedBytes
-            groupSteps(chat)
-            val grouping = threads.currentThreadAllocatedBytes - before
             collecting.cancel()
 
             assertTrue(

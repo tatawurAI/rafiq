@@ -120,8 +120,8 @@ internal fun Timeline(
     Box(modifier = Modifier.fillMaxSize()) {
         // A new earlier window starts the list afresh. The list keeps items that left the screen for reuse, and each
         // holds the rows it was drawn from, so without this a window "Load older" let go of stays in memory until you
-        // scroll. The scroll position lives in listState and carries over.
-        key(state.earlierWindow) {
+        // scroll. The scroll position lives in listState and carries over, and what the items saved in [saved].
+        key(ListGeneration(state.earlierWindow)) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
@@ -148,6 +148,19 @@ internal fun Timeline(
             rule.showsJump(atBottom = !offBottom) -> JumpToLatestButton(scroll::jumpedToLatest, toBottom)
         }
     }
+}
+
+/**
+ * The earlier window the chat list was started for, as the key that starts it afresh. It is equal only for the same
+ * [window], and its hash never changes: an item's `rememberSaveable` values are saved under a hash of the keys around
+ * it, so a hash that changed with the window would leave every item's saved values behind.
+ */
+internal class ListGeneration(
+    val window: EarlierWindowKey?,
+) {
+    override fun equals(other: Any?): Boolean = other is ListGeneration && other.window == window
+
+    override fun hashCode(): Int = 0
 }
 
 /** One row of the chat list: a run of steps as one card, or a single item. */

@@ -11,10 +11,19 @@ plugins {
 
 android {
     namespace = "ai.tatawur.rafiq"
-    compileSdk =
-        libs.versions.android.compileSdk
-            .get()
-            .toInt()
+    compileSdk {
+        version =
+            release(
+                libs.versions.android.compileSdk
+                    .get()
+                    .toInt(),
+            ) {
+                minorApiLevel =
+                    libs.versions.android.compileSdkMinor
+                        .get()
+                        .toInt()
+            }
+    }
 
     defaultConfig {
         // termlib ships native code for four ABIs. Rafiq runs on arm64 phones only.

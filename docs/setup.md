@@ -11,7 +11,7 @@ The examples use `box.example.ts.net` for your server's name. Use your own.
 - The bridge installed on your server, as [install.md](install.md) shows, so `rafiq-bridge` is on your `PATH`. To build it from source instead, see the [README](../README.md#quickstart).
 - Claude Code installed on your server and signed in, and its ACP adapter `claude-agent-acp`, as the [README](../README.md#requirements) shows.
 - git 2.31 or newer on your server, for the diff view. With an older git, or none, the bridge logs why at start-up and shows no diffs. Files still open.
-- To build the app: it compiles against Android SDK Platform 37 (`platforms;android-37.0`) with Build-Tools 37.0.0, and still targets API 36.
+- To build the app: it compiles against Android SDK Platform 37.2 (`platforms;android-37.2`) with Build-Tools 37.0.0, and still targets API 36.
 
 ## 1. Turn on HTTPS certificates for your tailnet
 

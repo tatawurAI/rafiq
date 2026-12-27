@@ -9,6 +9,8 @@ jvmTarget = "21"
 kotlin = "2.5.0"
 agp = "9.5.3"
 android-compileSdk = "37"
+# Compose 1.13 and termlib 0.4 need the 37.1 platform or later.
+android-compileSdkMinor = "2"
 android-targetSdk = "36"
 android-minSdk = "31"
 

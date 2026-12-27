@@ -84,16 +84,22 @@ internal class ToolCallTracker(
 
     /**
      * What the app shows under the call: text output and the files an edit touched. Terminal output
-     * is not included, because the bridge does not offer the terminal capability. Long output is cut,
-     * since events are stored, replayed and pushed, and a read tool's output is a whole file.
+     * is not included, because the bridge does not offer the terminal capability, and neither is a
+     * link to another session. Long output is cut, since events are stored, replayed and pushed, and
+     * a read tool's output is a whole file.
      */
     private fun output(content: List<ToolCallContent>): String? {
         val parts =
             content.mapNotNull { item ->
                 when (item) {
                     is ToolCallContent.Content -> contentText(item.content)
+
                     is ToolCallContent.Diff -> "Edited ${displayPath(item.path)}"
+
                     is ToolCallContent.Terminal -> null
+
+                    // A link to another agent session, such as a subagent's: only an id, nothing to read.
+                    is ToolCallContent.Session -> null
                 }
             }
         if (parts.isEmpty()) return null

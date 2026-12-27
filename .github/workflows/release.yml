@@ -154,7 +154,7 @@ jobs:
       - name: Install Android SDK platform 37
         run: |
           set -euo pipefail
-          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0"
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0"
 
       # Gradle runs with no secrets in its environment, so nothing in the build, a plugin or a dependency
       # can read the signing key. The output is the unsigned APK.

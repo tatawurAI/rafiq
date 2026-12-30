@@ -2,6 +2,7 @@ package ai.tatawur.rafiq.sessions
 
 import ai.tatawur.rafiq.client.TimelineItem
 import ai.tatawur.rafiq.protocol.ToolCallStatus
+import java.util.IdentityHashMap
 
 /** One row of the chat list: an item on its own, or steps that came one after another, shown as one card. */
 sealed interface TimelineRow {
@@ -53,16 +54,23 @@ sealed interface TimelineRow {
 /**
  * [items] as chat rows: steps that follow one another become one [TimelineRow.Steps], so a run of commands does not
  * push the conversation off the screen. A step that waits for your approval always stands alone, where you see it.
+ *
+ * A row of [previous] that shows the very same items is used again, so a row whose items did not change is the same
+ * object as before, and the chat can skip drawing it again.
  */
-internal fun groupSteps(items: List<TimelineItem>): List<TimelineRow> {
-    val rows = mutableListOf<TimelineRow>()
+internal fun groupSteps(
+    items: List<TimelineItem>,
+    previous: List<TimelineRow> = emptyList(),
+): List<TimelineRow> {
+    val rows = ArrayList<TimelineRow>()
+    val reuse = RowReuse(previous)
     val run = mutableListOf<TimelineItem.Tool>()
 
     fun endRun() {
         when (run.size) {
             0 -> Unit
-            1 -> rows += TimelineRow.Single(run.single())
-            else -> rows += TimelineRow.Steps(run.toList())
+            1 -> rows += reuse.single(run.single())
+            else -> rows += reuse.steps(run)
         }
         run.clear()
     }
@@ -71,12 +79,63 @@ internal fun groupSteps(items: List<TimelineItem>): List<TimelineRow> {
             run += item
         } else {
             endRun()
-            rows += TimelineRow.Single(item)
+            rows += reuse.single(item)
         }
     }
     endRun()
     return rows
 }
+
+/**
+ * Finds the rows of the last build that can be used again. Builds come in order, and between two of them usually only
+ * the last row changed, so it walks [previous] alongside the new rows. A row whose first item has the same type and
+ * key, but is a new object, was replaced in place. Anything else, such as an earlier window that moved, falls back to
+ * a lookup by first item, made once.
+ */
+private class RowReuse(
+    private val previous: List<TimelineRow>,
+) {
+    private var next = 0
+    private var byFirst: IdentityHashMap<TimelineItem, TimelineRow>? = null
+
+    fun single(item: TimelineItem): TimelineRow = (find(item) as? TimelineRow.Single) ?: TimelineRow.Single(item)
+
+    fun steps(run: List<TimelineItem.Tool>): TimelineRow =
+        (find(run.first()) as? TimelineRow.Steps)?.takeIf { it.tools.sameItems(run) }
+            ?: TimelineRow.Steps(run.toList())
+
+    private fun find(first: TimelineItem): TimelineRow? {
+        val map = byFirst
+        val row = previous.getOrNull(next)
+        return when {
+            map != null -> map[first]
+            row == null -> null
+            row.first === first -> row.also { next++ }
+            row.first.javaClass == first.javaClass && row.first.key == first.key -> null.also { next++ }
+            else -> lookUp()[first]
+        }
+    }
+
+    private fun lookUp(): IdentityHashMap<TimelineItem, TimelineRow> =
+        IdentityHashMap<TimelineItem, TimelineRow>(previous.size - next).also { map ->
+            for (index in next until previous.size) map[previous[index].first] = previous[index]
+            byFirst = map
+        }
+
+    private val TimelineRow.first: TimelineItem
+        get() =
+            when (this) {
+                is TimelineRow.Single -> item
+                is TimelineRow.Steps -> tools.first()
+            }
+
+    private fun List<TimelineItem.Tool>.sameItems(other: List<TimelineItem.Tool>): Boolean =
+        size == other.size && indices.all { this[it] === other[it] }
+}
+
+/** True when this row is the card of the step that carries approval [approvalId]. */
+internal fun TimelineRow.carries(approvalId: String): Boolean =
+    ((this as? TimelineRow.Single)?.item as? TimelineItem.Tool)?.approval?.id == approvalId
 
 /** What the chat list reuses a row's layout by: the item's type for one item, and none of those for a group. */
 internal val TimelineRow.contentType: Any?

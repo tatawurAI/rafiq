@@ -3,6 +3,7 @@ package ai.tatawur.rafiq.sessions
 import ai.tatawur.rafiq.client.ApprovalCard
 import ai.tatawur.rafiq.client.CommandResult
 import ai.tatawur.rafiq.client.ConnectionState
+import ai.tatawur.rafiq.client.EarlierFold
 import ai.tatawur.rafiq.client.EarlierHistory
 import ai.tatawur.rafiq.client.EarlierPage
 import ai.tatawur.rafiq.client.EchoState
@@ -30,6 +31,7 @@ import ai.tatawur.rafiq.client.web.ROOT_PATH
 import ai.tatawur.rafiq.client.web.parsePreviewAddress
 import ai.tatawur.rafiq.protocol.AgentState
 import ai.tatawur.rafiq.protocol.EventPayload
+import ai.tatawur.rafiq.protocol.OpenPort
 import ai.tatawur.rafiq.protocol.QUESTION_ANSWERS_OPTION
 import ai.tatawur.rafiq.protocol.api.FileErrorCodes
 import ai.tatawur.rafiq.protocol.api.SendRefusal
@@ -58,20 +60,6 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Which window of an earlier conversation the chat shows: the thread whose row read it, the conversation start it was
- * read for, and the `seq` range it holds. Load older, Load newer and folding the row change it. Events in the current
- * conversation do not.
- */
-data class EarlierWindowKey(
-    val threadId: String,
-    val start: Long,
-    val fromSeq: Long,
-    val untilSeq: Long,
-) {
-    constructor(window: EarlierHistory) : this(window.threadId, window.start, window.fromSeq, window.untilSeq)
-}
-
-/**
  * Everything the session view shows.
  *
  * @property isLoaded false while the session's history loads after you open it. The view then shows a loading
@@ -85,9 +73,9 @@ data class EarlierWindowKey(
  *   by [chatTimeline].
  * @property rows [timeline] as the chat list draws it, with runs of steps grouped by [groupSteps]. The view model
  *   builds both off the main thread, so the screen only draws them. A copy with a new [timeline] needs new rows too.
- * @property earlierWindow which window of an earlier conversation [timeline] shows, or null for none. It changes only
- *   when that window does, so the list can let go of the items it kept for reuse from the window before.
  * @property pinned the newest open approval, pinned above the composer.
+ * @property pinnedRow the index in [rows] of the card that carries [pinned], or -1 when none does. Found off the main
+ *   thread, so the screen does not look through the rows each time the state changes.
  * @property sending true while a prompt is on its way. The draft stays until the bridge takes it.
  * @property scrollToKey a timeline item the list should bring into view once, after "Jump to it".
  * @property echoes prompts you sent to a session in tmux that the agent does not have yet, oldest first.
@@ -112,8 +100,8 @@ data class SessionUiState(
     val earlierTabs: Int = 0,
     val timeline: List<TimelineItem> = emptyList(),
     val rows: List<TimelineRow> = emptyList(),
-    val earlierWindow: EarlierWindowKey? = null,
     val pinned: ApprovalCard? = null,
+    val pinnedRow: Int = -1,
     val draft: String = "",
     val sending: Boolean = false,
     val answering: Set<String> = emptySet(),
@@ -248,16 +236,30 @@ class SessionViewModel(
     // How many times this view built the chat list. For tests of how often it does.
     private val chatBuildCount = AtomicInteger()
 
+    // The answers in flight the state last showed, kept while they are the same.
+    @Volatile private var lastAnswering: Set<String> = emptySet()
+
     /**
-     * Everything the selected thread's chat list is built from. A data class, so an input added here takes part in
-     * the comparison without more code. The session state and the earlier read are compared by reference: the reducer
-     * gives a new state for each event that changes it.
+     * Everything the selected thread's chat list is built from, and nothing else, so an event of another thread, a
+     * turn's progress or a change of status leaves the list as it was. A data class, so an input added here takes
+     * part in the comparison without more code. The timeline and the earlier read are compared by reference: the
+     * reducer gives a thread a new timeline only for an event that changes it.
+     *
+     * @property timeline the thread's timeline in the session state.
+     * @property start the thread's latest conversation start, which decides what folds.
+     * @property earlier what the state kept of the thread's earlier conversations, for the row's counts.
+     * @property openPorts the ports that listen, which keep their cards out of the fold.
+     * @property historyStart the conversation start of the thread that owns [history], which decides if it applies.
      */
     private data class ChatInputs(
-        val screen: Same<SessionScreenState>,
         val threadId: String?,
+        val timeline: Same<List<TimelineItem>>?,
+        val start: Long?,
+        val earlier: EarlierFold?,
+        val openPorts: List<OpenPort>,
         val expanded: Boolean,
         val history: Same<EarlierHistory>?,
+        val historyStart: Long?,
         val paging: EarlierPage?,
     )
 
@@ -270,12 +272,25 @@ class SessionViewModel(
         override fun hashCode(): Int = System.identityHashCode(value)
     }
 
-    /** The selected thread's chat items and rows, and the [inputs] they were built from. */
+    /**
+     * The selected thread's chat items and rows, and the [inputs] they were built from. It also remembers the row of
+     * the last approval it was asked about, so a new state with the same rows does not look for it again.
+     */
     private class ChatList(
         val inputs: ChatInputs,
         val items: List<TimelineItem>,
         val rows: List<TimelineRow>,
-    )
+    ) {
+        @Volatile private var pinned: Pair<String?, Int>? = null
+
+        /** The index in [rows] of the card that carries approval [approvalId], or -1 when none does. */
+        fun rowOf(approvalId: String?): Int {
+            pinned?.takeIf { it.first == approvalId }?.let { return it.second }
+            val index = approvalId?.let { id -> rows.indexOfFirst { it.carries(id) } } ?: -1
+            pinned = approvalId to index
+            return index
+        }
+    }
 
     /** The chat list of [selected], built again only when its inputs changed. */
     private fun chatList(
@@ -289,11 +304,40 @@ class SessionViewModel(
         val history =
             threadId?.let { local.earlierRead[it] ?: screen.earlierThreads[it]?.let(local.earlierRead::get) }
         val paging = threadId?.let(local.earlierPaging::get)
-        val inputs = ChatInputs(Same(screen), threadId, expanded, history?.let(::Same), paging)
-        lastChat?.takeIf { it.inputs == inputs }?.let { return it }
+        val inputs =
+            ChatInputs(
+                threadId = threadId,
+                timeline = threadId?.let(screen.timelines::get)?.let(::Same),
+                start = threadId?.let(screen.conversationStarts::get),
+                earlier = threadId?.let(screen.earlier::get),
+                openPorts = screen.openPorts,
+                expanded = expanded,
+                history = history?.let(::Same),
+                historyStart = history?.let { screen.conversationStarts[it.threadId] },
+                paging = paging,
+            )
+        val last = lastChat
+        if (last != null && last.inputs == inputs) return last
         chatBuildCount.incrementAndGet()
         val items = threadId?.let { screen.chatTimeline(it, expanded, history, paging) }.orEmpty()
-        return ChatList(inputs, items, groupSteps(items)).also { lastChat = it }
+        return ChatList(inputs, items, groupSteps(items, last?.rows.orEmpty())).also { lastChat = it }
+    }
+
+    /**
+     * [local]'s answers in flight that are still open, as the same set as last time when that has not changed, so the
+     * chat's rows see no new set on every update.
+     */
+    private fun answering(
+        local: Local,
+        screen: SessionScreenState,
+    ): Set<String> {
+        val open =
+            if (local.answering.isEmpty()) {
+                emptySet()
+            } else {
+                local.answering.filterTo(mutableSetOf()) { id -> screen.openApprovals.any { it.id == id } }
+            }
+        return lastAnswering.takeIf { it == open } ?: open.also { lastAnswering = it }
     }
 
     /** How many times this view built the chat list. For tests of how often it does. */
@@ -329,7 +373,6 @@ class SessionViewModel(
                 screen.threads.firstOrNull { it.id == local.selectedThreadId }
                     ?: screen.mainThread
                     ?: screen.threads.firstOrNull()
-            val openIds = screen.openApprovals.mapTo(mutableSetOf()) { it.id }
             val tabRow =
                 threadTabRow(
                     screen.threads,
@@ -340,6 +383,7 @@ class SessionViewModel(
                     screen.hiddenThreads(local.expandedEarlier),
                 )
             val chat = chatList(screen, selected, local)
+            val pinned = screen.openApprovals.lastOrNull()
             SessionUiState(
                 screen = screen,
                 isLoaded = ready != null,
@@ -349,15 +393,12 @@ class SessionViewModel(
                 earlierTabs = tabRow.earlier,
                 timeline = chat.items,
                 rows = chat.rows,
-                earlierWindow =
-                    chat.inputs.history
-                        ?.value
-                        ?.let(::EarlierWindowKey),
-                pinned = screen.openApprovals.lastOrNull(),
+                pinned = pinned,
+                pinnedRow = chat.rowOf(pinned?.id),
                 draft = local.draft,
                 draftVersion = local.draftVersion,
                 sending = local.sending,
-                answering = local.answering intersect openIds,
+                answering = answering(local, screen),
                 feedback = local.feedback,
                 connection = connection,
                 scrollToKey = local.scrollToKey,

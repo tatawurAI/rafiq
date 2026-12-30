@@ -7,6 +7,8 @@ import ai.tatawur.rafiq.protocol.ToolCallKind
 import ai.tatawur.rafiq.protocol.ToolCallStatus
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotSame
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class StepGroupsTest {
@@ -55,6 +57,45 @@ class StepGroupsTest {
 
         assertEquals(StepsSummary(3, tool("t3", ToolCallStatus.IN_PROGRESS), running = true, failed = 1), summary)
     }
+
+    // Each build of the chat made a new row for every item, so the screen drew every visible row again per token.
+    @Test
+    fun a_build_from_an_unchanged_timeline_gives_the_very_same_rows() {
+        val items = listOf(message("m1"), tool("t1"), tool("t2"), message("m2"), tool("t3"))
+        val first = groupSteps(items)
+
+        val second = groupSteps(items.toList(), first)
+
+        assertEquals(first.size, second.size)
+        first.zip(second).forEach { (was, now) -> assertSame(was, now) }
+    }
+
+    @Test
+    fun only_the_rows_whose_items_changed_are_made_again() {
+        val m1 = message("m1")
+        val t1 = tool("t1")
+        val t2 = tool("t2")
+        val first = groupSteps(listOf(m1, t1, t2, message("m2")))
+
+        // The reply was replaced by a longer one, a step joined the group, and an older message came in front.
+        val second = groupSteps(listOf(message("m0"), m1, t1, t2, tool("t4"), message("m2")), first)
+
+        assertSame(first[0], second[1])
+        assertNotSame(first[1], second[2], "a group that gained a step is a new row")
+        assertEquals(listOf("t1", "t2", "t4"), (second[2] as TimelineRow.Steps).tools.map { it.key })
+        assertNotSame(first[2], second[3])
+
+        // Built again from the same items, as after an event of another thread: nothing is made again.
+        groupSteps(second.items(), second).zip(second).forEach { (now, was) -> assertSame(was, now) }
+    }
+
+    private fun List<TimelineRow>.items(): List<TimelineItem> =
+        flatMap { row ->
+            when (row) {
+                is TimelineRow.Single -> listOf(row.item)
+                is TimelineRow.Steps -> row.tools
+            }
+        }
 
     private fun approvalCard(): ApprovalCard =
         ApprovalCard(

@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.HorizontalDivider
@@ -49,13 +50,11 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -101,7 +100,7 @@ internal fun Timeline(
     val listState = scroll.listState(rows.lastIndex + trailing)
     val lastIndex by rememberUpdatedState(rows.lastIndex + trailing)
     val offBottom by trackBottom(listState, scroll)
-    ReportPinnedCard(listState, rows, state.pinned?.id, onPinnedCardOnScreen)
+    ReportPinnedCard(listState, state.pinnedRow, onPinnedCardOnScreen)
 
     // Runs each time Chat is shown again, for example after Terminal or another screen.
     LaunchedEffect(Unit) { scroll.returned() }
@@ -114,32 +113,25 @@ internal fun Timeline(
     }
     ScrollToKey(state.scrollToKey, rows, listState, scroll, actions.onScrolledToKey)
 
-    // What each item saved, such as an expanded card or half-entered answers, kept outside the list below so it
-    // outlives a fresh start of the list. It holds only the saved values, not the rows.
-    val saved = rememberSaveableStateHolder()
+    val latestRows = rememberUpdatedState(rows)
+    val pinnedId = state.pinned?.id
+    val answering = state.answering
     Box(modifier = Modifier.fillMaxSize()) {
-        // A new earlier window starts the list afresh. The list keeps items that left the screen for reuse, and each
-        // holds the rows it was drawn from, so without this a window "Load older" let go of stays in memory until you
-        // scroll. The scroll position lives in listState and carries over, and what the items saved in [saved].
-        key(ListGeneration(state.earlierWindow)) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding =
-                    PaddingValues(
-                        horizontal = spacing.medium,
-                        vertical = if (compact) spacing.small else spacing.medium,
-                    ),
-                verticalArrangement = Arrangement.spacedBy(spacing.smallMedium),
-            ) {
-                items(rows, key = { it.listKey }, contentType = { it.contentType }) { row ->
-                    saved.SaveableStateProvider(row.listKey) {
-                        TimelineRowItem(row, state.pinned?.id, state.answering, pinnedAnsweredBelow, actions, scroll)
-                    }
-                }
-                items(echoes, key = { "echo:${it.clientId}" }) { echo -> PromptEchoItem(echo) }
-                if (progress != null) item(key = "progress") { ProgressLine(progress) }
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding =
+                PaddingValues(
+                    horizontal = spacing.medium,
+                    vertical = if (compact) spacing.small else spacing.medium,
+                ),
+            verticalArrangement = Arrangement.spacedBy(spacing.smallMedium),
+        ) {
+            chatRows(latestRows, rows.size) { row ->
+                TimelineRowItem(row, pinnedId, answering, pinnedAnsweredBelow, actions, scroll)
             }
+            items(echoes, key = { "echo:${it.clientId}" }) { echo -> PromptEchoItem(echo) }
+            if (progress != null) item(key = "progress") { ProgressLine(progress) }
         }
         val rule = scroll.rule
         val toBottom = Modifier.align(Alignment.BottomCenter)
@@ -151,16 +143,21 @@ internal fun Timeline(
 }
 
 /**
- * The earlier window the chat list was started for, as the key that starts it afresh. It is equal only for the same
- * [window], and its hash never changes: an item's `rememberSaveable` values are saved under a hash of the keys around
- * it, so a hash that changed with the window would leave every item's saved values behind.
+ * The chat's [rows] as items of the list, [count] of them, each drawn by [row].
+ *
+ * The list keeps items that left the screen for reuse, and each one keeps the lambdas it was drawn from until it is
+ * used again. These read the rows through [rows], which always holds the newest list, so a list that "Load older",
+ * "Load newer" or a fold replaced is not kept alive by them (ADR 0023). For the same reason [row] must not hold a list
+ * of rows, or the state they came in.
  */
-internal class ListGeneration(
-    val window: EarlierWindowKey?,
+internal fun LazyListScope.chatRows(
+    rows: State<List<TimelineRow>>,
+    count: Int,
+    row: @Composable (TimelineRow) -> Unit,
 ) {
-    override fun equals(other: Any?): Boolean = other is ListGeneration && other.window == window
-
-    override fun hashCode(): Int = 0
+    items(count, key = { rows.value[it].listKey }, contentType = { rows.value[it].contentType }) { index ->
+        row(rows.value[index])
+    }
 }
 
 /** One row of the chat list: a run of steps as one card, or a single item. */
@@ -305,28 +302,17 @@ private fun NewMessagesPillPreview() {
 }
 
 /**
- * Tells [onChange] whether the tool card carrying approval [pinnedId] is mostly on screen: at
- * least half of it, or half the viewport for a card taller than that.
+ * Tells [onChange] whether the row at [index], the tool card carrying the pinned approval, is mostly on screen: at
+ * least half of it, or half the viewport for a card taller than that. -1 for none.
  */
 @Composable
 private fun ReportPinnedCard(
     listState: LazyListState,
-    rows: List<TimelineRow>,
-    pinnedId: String?,
+    index: Int,
     onChange: (Boolean) -> Unit,
 ) {
     val latestOnChange by rememberUpdatedState(onChange)
-    LaunchedEffect(listState, rows, pinnedId) {
-        val index =
-            if (pinnedId ==
-                null
-            ) {
-                -1
-            } else {
-                rows.indexOfFirst {
-                    ((it as? TimelineRow.Single)?.item as? TimelineItem.Tool)?.approval?.id == pinnedId
-                }
-            }
+    LaunchedEffect(listState, index) {
         snapshotFlow {
             val layout = listState.layoutInfo
             val card = layout.visibleItemsInfo.firstOrNull { it.index == index } ?: return@snapshotFlow false

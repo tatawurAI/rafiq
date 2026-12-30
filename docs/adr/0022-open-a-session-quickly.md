@@ -33,7 +33,7 @@ Android ends the app's process when it is in the background for a while, and the
 - **Used only when it matches.** The first open with no kept fold reads the session's snapshot. It is used only when its format is this build's, it decodes, and the event at its `seq` is still cached as it was. Otherwise it is dropped and the cache folded from the start, as before. So a snapshot from another build, with a reducer that may fold differently, is never used. Neither is one ahead of a cache that was dropped, nor one from a log your server has since reset.
 - **Dropped with the cache.** Dropping a session's cache, and unpairing or pairing with another server, drop its snapshot in the same transaction. A write on its way when the cache is dropped does not land.
 
-On the JVM, for a 50,000-event session of 21 conversations, the first open after a restart takes about 8 ms from the snapshot against about 220 ms to fold the whole cache.
+On the JVM, for a 50,000-event session of 21 conversations, the first open after a restart took 6 to 28 ms from the snapshot, against 210 to 390 ms to fold the whole cache. Its snapshot came to 1.3 MiB with tool output of random letters, which compresses worse than real output.
 
 ## Consequences
 

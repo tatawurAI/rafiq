@@ -33,7 +33,7 @@ import kotlin.coroutines.resumeWithException
 /** The OkHttp clients the app shares. Both use the platform's default trust store (ADR 0012). */
 internal object BridgeClients {
     private const val CONNECT_TIMEOUT_S = 10L
-    private const val CALL_TIMEOUT_S = 20L
+    internal const val CALL_TIMEOUT_S = 20L
 
     // OkHttp fails a socket when a ping's pong has not come back by the next ping, so a link that died
     // silently is noticed within one to two intervals. The bridge (Ktor) answers pings on its own. Five

@@ -109,6 +109,7 @@ dependencies {
     implementation(libs.zxing.core)
 
     // JVM unit tests for the screens' state holders.
+    testImplementation(testFixtures(project(":client")))
     testImplementation(libs.kotlin.test)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(platform(libs.junit.bom))

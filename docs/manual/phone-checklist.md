@@ -466,16 +466,16 @@ self.addEventListener('fetch', function () {});
 
 Covers how fast the app opens and scrolls a long session. It uses the scripts in [scripts/perf](../../scripts/perf/README.md), which replay one fixed session so every run sees the same load. Run it for each build you want to compare, on the same phone, and write the medians in the rows. A budget file turns the rows into a gate.
 
-Before you start, follow "Run it on your phone" in [scripts/perf/README.md](../../scripts/perf/README.md). Charge the phone above 30%. Let it cool below 38 C. The script refuses to run otherwise.
+Use the benchmark app only, never your real app. Before you start, follow "Run it on your phone" in [scripts/perf/README.md](../../scripts/perf/README.md). To compare versions, build each with `scripts/perf/build-tag.sh` and install them one after another, and add `--poll-only` to every run. Charge the phone above 30%. Let it cool below 38 C. The script refuses to run otherwise.
 
 | ID | Do | You should see | Result |
 |---|---|---|---|
-| SP-1 | Run `scripts/perf/run.sh --label "<build>" --steps cold`. | Five cold opens. The table shows the cold launch, the cold open of the long session, and memory after open. Write the medians and p90 here. | [ ] pass [ ] fail |
+| SP-1 | Run `scripts/perf/run.sh --label "<build>" --steps cold`. | Five process-cold opens. The table shows the cold launch, the cold open of the long session, and memory after open. Write the medians and p90 here. | [ ] pass [ ] fail |
 | SP-2 | Run `scripts/perf/run.sh --label "<build>" --steps warm`. | Ten reopens after 3 s and ten after 30 s. The reopen after 3 s is not slower than the cold open. | [ ] pass [ ] fail |
 | SP-3 | Run `scripts/perf/run.sh --label "<build>" --steps stream`. | A 60 s streamed reply with two busy subagents. The table shows the share of janky frames and the p50, p90 and p99 frame times. | [ ] pass [ ] fail |
 | SP-4 | Run `scripts/perf/run.sh --label "<build>" --steps scroll`. | The chat scrolls up about 200 rows. The table shows the janky frames and the p90 frame time. If "Load older" shows, the time until its rows arrive is in the table. | [ ] pass [ ] fail |
 | SP-5 | Run the whole script with `--budget` and your budget file. | Exit status 0 and "All budgets met." A number over its limit exits 1 and names the measure. | [ ] pass [ ] fail |
-| SP-6 | Run `adb shell cmd package compile -m speed-profile -f ai.tatawur.rafiq`, then SP-1 again. | The same or faster than SP-1. Note both medians: a gap means the install left the app with less compiled code. | [ ] pass [ ] fail |
+| SP-6 | Run `adb shell cmd package compile -m speed-profile -f ai.tatawur.rafiq.benchmark`, then SP-1 again. | The same or faster than SP-1. Note both medians: a gap means the install left the app with less compiled code. | [ ] pass [ ] fail |
 
 ## 9. Sign-off
 

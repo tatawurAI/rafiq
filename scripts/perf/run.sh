@@ -3,8 +3,9 @@
 # See scripts/perf/README.md for the setup. Needs: adb, curl, python3, perl (all on a stock Mac with the SDK tools).
 #
 # Usage: run.sh --label <text> [options]
-#   --label TEXT        What is installed, for the report, for example "0.1.0 release" or "main benchmark". Required.
-#   --package ID        App id to measure. Default ai.tatawur.rafiq.benchmark. A release APK is ai.tatawur.rafiq.
+#   --label TEXT        What is installed, for the report, for example "v0.1.0 benchmark". Required.
+#   --package ID        App id to measure. Must end in .benchmark: this never touches your real app. Default
+#                       ai.tatawur.rafiq.benchmark.
 #   --serial ID         adb device, when more than one is attached.
 #   --control URL       The fake bridge's control port. Default http://127.0.0.1:8742.
 #   --steps LIST        Comma list of cold,warm,stream,scroll. Default all.
@@ -69,6 +70,7 @@ while [ $# -gt 0 ]; do
   shift 2
 done
 [ -n "$label" ] || die 2 "--label is required"
+case "$package" in *.benchmark) ;; *) die 2 "--package must be a benchmark app id (ending in .benchmark), never your real app" ;; esac
 [ "$budget" = - ] || [ -f "$budget" ] || die 2 "budget file $budget not found"
 command -v adb >/dev/null || die 2 "adb not found; set PATH to the SDK's platform-tools"
 curl -fsS -m 5 -XPOST "$control/perf/status" >/dev/null || die 2 "the fake bridge's control port $control does not answer"

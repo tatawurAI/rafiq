@@ -5,16 +5,19 @@ import ai.tatawur.rafiq.client.SessionLoad
 import ai.tatawur.rafiq.client.SessionReducer
 import ai.tatawur.rafiq.client.SessionScreenState
 import ai.tatawur.rafiq.protocol.Event
+import ai.tatawur.rafiq.protocol.Session
 
 /**
  * Keeps a session's view on its loading state while its history arrives, then shows it once. Each method returns
  * what the view shows next, or null for nothing new. Once released, every state passes straight through, so a
  * reconnect later on applies events as they arrive.
  *
- * @param cached the fold of the cached events.
+ * @param cached the fold of the cached events, or what the app knows of the session before it reads the cache.
+ * @param header the session to name while it loads when the fold has none yet, as from the session list.
  */
 internal class CatchUpHold(
     cached: SessionScreenState,
+    private val header: Session? = cached.session,
 ) {
     private var latest = cached
 
@@ -23,10 +26,10 @@ internal class CatchUpHold(
         private set
 
     /** What the view shows first: the loading state, with no spinner yet. */
-    fun first(): SessionLoad = SessionLoad.Loading(latest.session, showProgress = false)
+    fun first(): SessionLoad = SessionLoad.Loading(latest.session ?: header, showProgress = false)
 
     /** The load has taken long enough to show a spinner, if it is still going. */
-    fun slow(): SessionLoad? = if (holding) SessionLoad.Loading(latest.session, showProgress = true) else null
+    fun slow(): SessionLoad? = if (holding) SessionLoad.Loading(latest.session ?: header, showProgress = true) else null
 
     /** An event was cached and folded into [next]. */
     fun applied(next: SessionScreenState): SessionLoad? {

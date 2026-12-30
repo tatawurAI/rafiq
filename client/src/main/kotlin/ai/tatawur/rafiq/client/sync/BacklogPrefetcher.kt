@@ -2,27 +2,34 @@ package ai.tatawur.rafiq.client.sync
 
 import ai.tatawur.rafiq.protocol.api.SessionSummary
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Loads the history of the sessions you are most likely to open next, before you open them, so the view's own
- * request at open finds little or nothing new (ADR 0022). After each list answer it takes the [limit] most recently
- * updated sessions, and for each one whose summary's `last_seq` is ahead of what the app has, it loads the missing
- * history, one session at a time.
+ * Tops up the cached history of the sessions you are most likely to open next, before you open them, so the view's
+ * own request at open finds little or nothing new (ADR 0022). After each list answer it takes the [limit] most
+ * recently updated sessions, and for each one the app has cached before whose summary's `last_seq` is ahead of the
+ * cache, it loads the missing history, one session at a time. A session the app has never cached is left alone: its
+ * whole history comes when you open it, not in the background.
  *
  * A session with a kept fold is compared with it in memory, so an answer with nothing new does no IO at all. A
  * session with no kept fold is compared with the cache's highest `seq`, and its history is only cached, not folded:
  * folding a whole history the app may never show would hold it all in memory.
  *
  * It is quiet: a failure changes nothing on screen, and an error from the cache, such as a full disk, is a failure
- * like any other. A session whose load failed, or moved nothing, waits before it is tried again, twice as long after
- * each failure. A 404 is a failure too, because it can mean only that one session is out of sight for now. When two
- * sessions answer 404 and none has ever loaded since [reset], the bridge is taken to predate the route, and nothing is
- * tried again until [reset]. A session whose view is open is left to that view.
+ * like any other, passed to [onFailed] for the log. A session whose load failed, or moved nothing, waits before it is
+ * tried again, twice as long after each failure, up to ten minutes. A session your server does not know now answers
+ * a failure like any other. Only a 404 that says the route itself is missing counts as [Loaded.NOT_FOUND]: when two
+ * sessions answer that and none has ever loaded since [reset], the bridge is taken to predate the route, and nothing
+ * is tried again until [reset]. A session whose view is open is left to that view.
  *
  * @param load loads the history of a session after the given `seq`, using its kept fold when it has one.
  * @param nowMs the wall clock in milliseconds since the Unix epoch.
  * @param firstWaitMs how long a session waits after its first failure.
+ * @param onFailed called with each error a load threw, for the log.
  */
 internal class BacklogPrefetcher(
     private val folds: SessionFolds,
@@ -32,6 +39,7 @@ internal class BacklogPrefetcher(
     private val nowMs: () -> Long,
     private val firstWaitMs: Long,
     private val limit: Int = DEFAULT_LIMIT,
+    private val onFailed: (SyncFailure) -> Unit = {},
 ) {
     private val failures = ConcurrentHashMap<String, Failure>()
 
@@ -89,9 +97,9 @@ internal class BacklogPrefetcher(
     /**
      * Loads [sessionId] if it is behind [lastSeq], or returns null when it was not loaded. Whatever the cache or the
      * link throws, such as a full disk, is a failure like any other and the next try waits: a quiet load must never
-     * crash the app, and nothing on screen depends on it, so there is nothing to report.
+     * crash the app, and nothing on screen depends on it, so it goes only to [onFailed].
      */
-    @Suppress("TooGenericExceptionCaught", "SwallowedException") // See above: every error is a quiet failure.
+    @Suppress("TooGenericExceptionCaught") // See above: every error is a quiet failure.
     private suspend fun tryLoad(
         sessionId: String,
         lastSeq: Long,
@@ -105,12 +113,13 @@ internal class BacklogPrefetcher(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failed: Exception) {
+            onFailed(SyncFailure.of(SyncFailure.Kind.BACKGROUND, sessionId, seq = null, failed))
             Loaded.INCOMPLETE
         }
 
     /**
-     * The `seq` to load [sessionId] after, or null when it is open, waiting after a failure, or not behind [lastSeq].
-     * The kept fold is checked first, in memory, so a session with nothing new costs no query.
+     * The `seq` to load [sessionId] after, or null when it is open, waiting after a failure, never cached, or not
+     * behind [lastSeq]. The kept fold is checked first, in memory, so a session with nothing new costs no query.
      */
     private suspend fun behindAt(
         sessionId: String,
@@ -119,7 +128,8 @@ internal class BacklogPrefetcher(
         val waiting = failures[sessionId]?.let { nowMs() < it.retryAtMs } == true
         val kept = folds.peek(sessionId)
         val skip = opening.isOpen(sessionId) || waiting || (kept != null && kept.lastSeq >= lastSeq)
-        return if (skip) null else (kept?.lastSeq ?: store.lastSeq(sessionId)).takeIf { it < lastSeq }
+        // A session never cached has nothing to top up: a first load is the view's, when you open it.
+        return if (skip) null else (kept?.lastSeq ?: store.lastSeq(sessionId)).takeIf { it in 1..<lastSeq }
     }
 
     private fun Failure?.next(): Failure {
@@ -152,22 +162,32 @@ internal enum class Loaded {
     /** Part or none of it: the bridge could not be reached, failed, or sent something the fold cannot continue. */
     INCOMPLETE,
 
-    /** 404: the bridge has no such route, or the session is not one it can show now. */
+    /** 404 without a code of the route's own: the bridge has no such route. */
     NOT_FOUND,
 }
 
 /** The sessions whose view is open now. A session can be open in more than one view, as on two screens. */
 internal class OpenSessions {
     private val counts = ConcurrentHashMap<String, Int>()
+    private val total = MutableStateFlow(0)
+
+    /** How many views are open, of any session. The background loads wait while it is above zero. */
+    val views: StateFlow<Int> = total.asStateFlow()
 
     /** A view of [sessionId] opened. */
     fun enter(sessionId: String) {
         counts.merge(sessionId, 1, Int::plus)
+        total.update { it + 1 }
     }
 
     /** A view of [sessionId] closed. */
     fun leave(sessionId: String) {
-        counts.computeIfPresent(sessionId) { _, count -> (count - 1).takeIf { it > 0 } }
+        var left = false
+        counts.computeIfPresent(sessionId) { _, count ->
+            left = true
+            (count - 1).takeIf { it > 0 }
+        }
+        if (left) total.update { it - 1 }
     }
 
     /** True while any view of [sessionId] is open. */

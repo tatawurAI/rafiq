@@ -59,7 +59,7 @@ The bridge keeps an append-only event log per session. Each event has a sequence
 
 ### Opening a session
 
-Opening a session shows a loading state, asks your server for the history after what the app has in one request, and draws the chat once ([ADR 0020](adr/0020-load-a-session-in-one-request.md)). The app keeps the folded chat of recently used sessions in memory, and while the session list is on screen it loads the history of the five most recently updated sessions in the background. So the request at open is usually small, and the chat shows with no spinner: the loading state shows one only after 150 ms ([ADR 0022](adr/0022-open-a-session-quickly.md)). The app reads its cache in pages and keeps only each thread's current conversation in memory, so a session that ran for a week opens as quickly as a short one ([ADR 0023](adr/0023-keep-only-the-current-conversation.md)).
+Opening a session shows a loading state, asks your server for the history after what the app has in one request, and draws the chat once ([ADR 0020](adr/0020-load-a-session-in-one-request.md)). The app keeps the folded chat of recently used sessions in memory, and while the session list is on screen and no session is open it tops up the cached history of the five most recently updated sessions in the background. So the request at open is usually small, and the chat shows with no spinner: the loading state shows one only after 150 ms ([ADR 0022](adr/0022-open-a-session-quickly.md)). The app reads its cache in pages and keeps only each thread's current conversation in memory, so a session that ran for a week opens as quickly as a short one ([ADR 0023](adr/0023-keep-only-the-current-conversation.md)).
 
 ## Event model
 

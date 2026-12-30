@@ -8,6 +8,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
@@ -16,7 +17,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * The timeline runs its scroll to the end from an effect keyed on [TimelineScroll.endRequest]. Compose sees that key
+ * The timeline runs its scrolls to the end from an effect keyed on [TimelineScroll.endRequest]. Compose sees that key
  * only as it is when the next frame reads it, so these tests watch it the same way: through [snapshotFlow], with
  * [Snapshot.sendApplyNotifications] standing in for the frame.
  */
@@ -55,20 +56,20 @@ class TimelineScrollTest {
         assertFalse(scroll.takeEndRequest())
     }
 
-    // An ask during a settle must neither cancel it nor be lost. One it did not take starts the next settle after.
+    // An ask during a scroll to the end must neither cancel it nor be lost: it gets its own scroll after.
     @Test
-    fun an_ask_during_a_settle_waits_for_it_and_then_gets_its_own() =
+    fun an_ask_during_a_scroll_waits_for_it_and_then_gets_its_own() =
         runTest(UnconfinedTestDispatcher()) {
             val scroll = TimelineScroll()
-            val settles = mutableListOf<String>()
+            val scrolls = mutableListOf<String>()
             val firstDone = CompletableDeferred<Unit>()
             var started = 0
             backgroundScope.launch {
                 scroll.followEndRequests {
-                    val name = "settle ${++started}"
-                    settles += "$name started"
-                    if (name == "settle 1") firstDone.await()
-                    settles += "$name ended"
+                    val name = "scroll ${++started}"
+                    scrolls += "$name started"
+                    if (name == "scroll 1") firstDone.await()
+                    scrolls += "$name ended"
                 }
             }
 
@@ -79,36 +80,19 @@ class TimelineScrollTest {
             firstDone.complete(Unit)
             Snapshot.sendApplyNotifications()
 
-            assertEquals(listOf("settle 1 started", "settle 1 ended", "settle 2 started", "settle 2 ended"), settles)
+            assertEquals(listOf("scroll 1 started", "scroll 1 ended", "scroll 2 started", "scroll 2 ended"), scrolls)
         }
 
     // Seen on the phone: after you scrolled up while a reply streamed, "Jump to latest", sending and following new
     // messages all stopped scrolling to the end until you left Chat.
     @Test
-    fun a_settle_that_gave_way_to_your_scroll_leaves_later_asks_served() =
+    fun a_scroll_that_gave_way_to_your_scroll_leaves_later_asks_served() =
         runTest(UnconfinedTestDispatcher()) {
             val list = MutatorMutex()
             val yourDrag = backgroundScope.launch { list.mutate(MutatePriority.UserInput) { awaitCancellation() } }
             var scrolls = 0
             val scroll = TimelineScroll()
-            val target =
-                object : EndTarget {
-                    override val userScrolling = false
-                    override val aboveBottom = false
-
-                    override suspend fun scrollToEnd() {
-                        list.mutate { scrolls++ }
-                    }
-                }
-            var nowNs = 0L
-            backgroundScope.launch {
-                scroll.followEndRequests { newAsk ->
-                    settleAtEnd(target, newAsk, frame = {
-                        nowNs += FRAME_NS
-                        nowNs
-                    })
-                }
-            }
+            backgroundScope.launch { scroll.followEndRequests { list.mutate { scrolls++ } } }
 
             scroll.contentChanged("msg-2")
             Snapshot.sendApplyNotifications()
@@ -117,6 +101,71 @@ class TimelineScrollTest {
             Snapshot.sendApplyNotifications()
 
             assertEquals(1, scrolls, "the jump scrolled to the end")
+        }
+
+    // Seen on the phone: "Jump to latest" stopped short when an image above the last message loaded after the jump. A
+    // message, table or code block that lays out over several frames does the same while a reply streams.
+    @Test
+    fun a_row_that_lays_out_late_after_a_scroll_to_the_end_is_followed() =
+        runTest(UnconfinedTestDispatcher()) {
+            val (scroll, scrolls) = followed()
+
+            scroll.contentChanged("msg-2")
+            Snapshot.sendApplyNotifications()
+            nowNs += HALF_SECOND_NS
+            // Only the last row's end moved: a row above it grew.
+            scroll.laidOut(movesTheBottom = false, atBottom = false)
+            Snapshot.sendApplyNotifications()
+
+            assertEquals(2, scrolls(), "scrolled again to the new bottom")
+        }
+
+    // A card you open higher up, well after the last scroll to the end, pushes the bottom down. The list stays put.
+    @Test
+    fun a_card_opened_after_the_rows_settled_does_not_move_the_list() =
+        runTest(UnconfinedTestDispatcher()) {
+            val (scroll, scrolls) = followed()
+
+            scroll.contentChanged("msg-2")
+            Snapshot.sendApplyNotifications()
+            nowNs += TimelineScroll.SETTLE_NS
+            scroll.laidOut(movesTheBottom = false, atBottom = false)
+            Snapshot.sendApplyNotifications()
+
+            assertEquals(1, scrolls())
+        }
+
+    // Your own scroll ends the time in which late rows are followed, so it is not pulled back down after it settles.
+    @Test
+    fun your_scroll_ends_the_following_of_late_rows() =
+        runTest(UnconfinedTestDispatcher()) {
+            val (scroll, scrolls) = followed()
+
+            scroll.contentChanged("msg-2")
+            Snapshot.sendApplyNotifications()
+            // You drag and stop at the bottom, so the list follows again, then open a card above the last row.
+            scroll.userStarted()
+            scroll.userSettled(atBottom = true)
+            scroll.laidOut(movesTheBottom = false, atBottom = false)
+            Snapshot.sendApplyNotifications()
+
+            assertEquals(1, scrolls())
+        }
+
+    @Test
+    fun nothing_scrolls_while_you_read_higher_up() =
+        runTest(UnconfinedTestDispatcher()) {
+            val (scroll, scrolls) = followed()
+
+            scroll.contentChanged("msg-2")
+            Snapshot.sendApplyNotifications()
+            // "Jump to it" took you to an older row just after the scroll, then the bottom moved.
+            scroll.jumpedAway()
+            scroll.laidOut(movesTheBottom = true, atBottom = false)
+            scroll.laidOut(movesTheBottom = false, atBottom = false)
+            Snapshot.sendApplyNotifications()
+
+            assertEquals(1, scrolls())
         }
 
     // A "Jump to it" that another scroll cut off, such as a settle that took over, must still count as done. The screen
@@ -141,7 +190,17 @@ class TimelineScrollTest {
             assertTrue(done)
         }
 
+    private var nowNs = 0L
+
+    /** A scroll whose clock is [nowNs], with its asks for the end served, and how many scrolls ran. */
+    private fun TestScope.followed(): Pair<TimelineScroll, () -> Int> {
+        val scroll = TimelineScroll(clock = { nowNs })
+        var scrolls = 0
+        backgroundScope.launch { scroll.followEndRequests { scrolls++ } }
+        return scroll to { scrolls }
+    }
+
     private companion object {
-        const val FRAME_NS = 16_000_000L
+        const val HALF_SECOND_NS = 500_000_000L
     }
 }

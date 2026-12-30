@@ -24,6 +24,7 @@ import androidx.compose.runtime.setValue
 internal class TimelineScroll(
     rule: ChatFollow = ChatFollow(),
     restored: LazyListState? = null,
+    private val clock: () -> Long = System::nanoTime,
 ) {
     private var list: LazyListState? = restored
 
@@ -44,6 +45,9 @@ internal class TimelineScroll(
     // The last ask the timeline took, so Chat shown again does not redo an ask it already scrolled for.
     private var endRequestTaken = 0
 
+    // Until when, by [clock], a move of the list's bottom counts as rows still laying out after a scroll to the end.
+    private var settlingUntil: Long? = null
+
     fun listState(lastIndex: Int): LazyListState =
         list ?: LazyListState(firstVisibleItemIndex = lastIndex.coerceAtLeast(0)).also { list = it }
 
@@ -53,7 +57,10 @@ internal class TimelineScroll(
 
     fun returned() = apply(rule.returned())
 
-    fun userStarted() = apply(rule.userStarted())
+    fun userStarted() {
+        settlingUntil = null
+        apply(rule.userStarted())
+    }
 
     fun userSettled(
         atBottom: Boolean,
@@ -66,6 +73,25 @@ internal class TimelineScroll(
 
     fun resized(atBottom: Boolean) = apply(rule.resized(atBottom))
 
+    /**
+     * The list laid out again while nothing scrolled it. [movesTheBottom] says whether the change always moves the
+     * bottom, as [ListShape.movesTheBottom] decides. Any other change counts too for [SETTLE_NS] after a scroll to the
+     * end: a row above the last that lays out late, or an image that loads, pushes the bottom down then. Later, such a
+     * change is a card you opened, and the list stays where it is.
+     */
+    fun laidOut(
+        movesTheBottom: Boolean,
+        atBottom: Boolean,
+    ) {
+        val settling = settlingUntil?.let { clock() < it } ?: false
+        if (movesTheBottom || settling) resized(atBottom)
+    }
+
+    /** The timeline scrolled to the end. Rows that lay out late are followed for [SETTLE_NS] from now. */
+    fun scrolledToEnd() {
+        settlingUntil = clock() + SETTLE_NS
+    }
+
     /** True once for each ask in [endRequest] since the last call. The timeline then scrolls to the end. */
     fun takeEndRequest(): Boolean = (endRequest > endRequestTaken).also { endRequestTaken = endRequest }
 
@@ -75,6 +101,9 @@ internal class TimelineScroll(
     }
 
     companion object {
+        /** How long after a scroll to the end a move of the bottom is taken as rows still laying out, in ns. */
+        const val SETTLE_NS = 1_500_000_000L
+
         private const val FOLLOWING = "following"
         private const val NEW_BELOW = "new_below"
         private const val LAST_KEY = "last_key"

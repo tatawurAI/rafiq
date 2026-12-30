@@ -187,6 +187,28 @@ class EarlierConversationTest {
         }
 
     @Test
+    fun load_older_brings_the_item_below_it_into_view_once_the_page_lands() =
+        runTest(dispatcher) {
+            val repository =
+                FakeSessionRepository(screen).apply {
+                    earlierItems = listOf(message("old-1", 3), message("old-2", 4))
+                    earlierHasOlder = true
+                    pageItems = listOf(message("older", 2), message("old-1", 3), message("old-2", 4))
+                    pageAnswer = CompletableDeferred()
+                }
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = dispatcher)
+            backgroundScope.launch { viewModel.state.collect {} }
+            viewModel.toggleEarlierConversation("t-main")
+
+            viewModel.loadEarlierPage("t-main", EarlierPage.OLDER)
+            assertEquals(null, viewModel.state.value.scrollToKey, "nothing moves before the page lands")
+            repository.pageAnswer?.complete(Unit)
+
+            assertEquals("old-1", viewModel.state.value.scrollToKey)
+            assertEquals(listOf("earlier:t-main", "older", "old-1", "old-2", "new"), keys(viewModel))
+        }
+
+    @Test
     fun a_page_read_that_comes_back_after_the_row_folded_is_dropped() =
         runTest(dispatcher) {
             val pending = CompletableDeferred<Unit>()

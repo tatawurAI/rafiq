@@ -77,7 +77,8 @@ import kotlin.time.Duration.Companion.seconds
  * @property pinnedRow the index in [rows] of the card that carries [pinned], or -1 when none does. Found off the main
  *   thread, so the screen does not look through the rows each time the state changes.
  * @property sending true while a prompt is on its way. The draft stays until the bridge takes it.
- * @property scrollToKey a timeline item the list should bring into view once, after "Jump to it".
+ * @property scrollToKey a timeline item the list should bring into view once, after "Jump to it", "Load older" or
+ *   "Load newer".
  * @property echoes prompts you sent to a session in tmux that the agent does not have yet, oldest first.
  * @property refusal why your server would not type the last prompt, shown in the composer. The draft stays.
  * @property offerHooks true when Chat for this session needs the reader's hooks and you have not set them
@@ -530,9 +531,11 @@ class SessionViewModel(
         val job =
             viewModelScope.launch(start = CoroutineStart.LAZY) {
                 val kept = makeRoom(threadId, page, source) ?: return@launch
-                // The item just above "Load newer". Once newer ones land below it, the list brings it into view, so
-                // you read on from where you were, also when the oldest items you scrolled past went at once.
-                val anchor = if (page == EarlierPage.NEWER) kept.timelines[threadId]?.lastOrNull()?.key else null
+                // The item just above "Load newer", or just below "Load older". Once the page lands beside it, the
+                // list brings it into view, so you read on from where you were. Without it the list holds the row
+                // with the button in place, and older items push the one you read far below the screen.
+                val items = kept.timelines[threadId]
+                val anchor = if (page == EarlierPage.NEWER) items?.lastOrNull()?.key else items?.firstOrNull()?.key
                 val moved = repository.earlierPage(screen, kept, page)
                 local.update { now ->
                     // By identity: the window it moved must still be the one the row shows.

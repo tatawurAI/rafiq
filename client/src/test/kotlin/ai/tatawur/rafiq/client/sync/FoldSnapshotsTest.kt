@@ -68,14 +68,16 @@ class FoldSnapshotsTest {
         runTest {
             val log = LongSession.events(3_000, conversations = 5)
             val store = PageReads(InMemoryEventStore().apply { appendAll(log.take(2_000)) })
-            val before = SessionFolds(GuardedEventStore(store), PAIRED, snapshots = snapshots(store))
+            // Guarded as the app's repository guards it, so the snapshot calls must pass through the guard.
+            val guarded = GuardedEventStore(store)
+            val before = SessionFolds(guarded, PAIRED, snapshots = snapshots(guarded))
             before.current(LongSession.SESSION_ID, PAIRED)
             advanceUntilIdle()
             store.appendAll(log.drop(2_000))
             store.readFrom.clear()
 
             // A new process: nothing in memory, the same cache.
-            val after = SessionFolds(GuardedEventStore(store), PAIRED, snapshots = snapshots(store))
+            val after = SessionFolds(guarded, PAIRED, snapshots = snapshots(guarded))
             val state = after.current(LongSession.SESSION_ID, PAIRED)
 
             assertEquals(SessionReducer.fold(LongSession.SESSION_ID, log), state)

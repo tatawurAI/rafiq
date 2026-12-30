@@ -32,7 +32,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.ProducerScope
 import kotlinx.coroutines.completeWith
 import kotlinx.coroutines.coroutineScope
@@ -342,16 +341,17 @@ class SyncingSessionRepository(
         current: () -> SessionScreenState,
         commit: suspend (SessionScreenState) -> Unit,
     ): Boolean =
-        try {
-            folds.inView(sessionId) {
+        folds.inView(sessionId) {
+            try {
                 // A background load may have cached part of the history before this view stopped it.
                 val loaded = folds.current(sessionId, paired.baseUrl)
                 if (loaded.lastSeq > current().lastSeq) commit(loaded)
                 loader.load(current(), confirm = true, commit = commit) == Loaded.COMPLETE
+            } catch (failed: CacheException) {
+                // Still inside the session's loader lock, so no background write of it lands after the drop.
+                dropCache(sessionId, failed)
+                false
             }
-        } catch (failed: CacheException) {
-            dropCache(sessionId, failed)
-            false
         }
 
     /** [SessionFolds.current], or an empty fold after a cache error, which drops the session's cached history. */
@@ -362,13 +362,15 @@ class SyncingSessionRepository(
         try {
             folds.current(sessionId, pairedWith)
         } catch (failed: CacheException) {
-            dropCache(sessionId, failed)
+            // In the session's loader lock, which stops a background load of it first, as the view's load does.
+            folds.inView(sessionId) { dropCache(sessionId, failed) }
             SessionScreenState(sessionId)
         }
 
     /**
      * Drops the cached history and fold of [sessionId] after a cache error, so the next load starts clean, and reports
-     * it once. A cache too broken to delete from is left as it is: its next read fails the same way and lands here.
+     * it once. Call it inside [SessionFolds.inView] for the session, so it never overlaps a background write of it. A
+     * cache too broken to delete from is left as it is: its next read fails the same way and lands here.
      */
     @Suppress("SwallowedException") // Reported above; a second error from the same cache adds nothing.
     private suspend fun dropCache(
@@ -612,9 +614,10 @@ class SyncingSessionRepository(
 
     /**
      * Keeps one session's socket going until cancelled or the token is refused. An event that fails to apply
-     * [APPLY_ATTEMPTS] times in a row, as when the reducer throws on it or the cache cannot store it, stops the stream
-     * on it: the link shows as offline with the chat as far as it got, and nothing is tried again until the stream
-     * starts over, as when the app comes back to the foreground.
+     * [APPLY_ATTEMPTS] times in a row is reported once and then tried less often, with the link shown as offline until
+     * the next try and the chat as far as it got. A cache that cannot store it, as when the disk is full or the
+     * database is busy, may recover at any moment, so it is tried at the longest backoff. Any other failure, as when
+     * the reducer throws, will most likely fail again, so it is tried every [STUCK_RETRY]. Neither stops for good.
      */
     @Suppress("CyclomaticComplexMethod") // One loop over the ways a socket ends, each with its own wait.
     private suspend fun stream(
@@ -637,11 +640,14 @@ class SyncingSessionRepository(
                 return
             }
             val failure = result.failure
-            if (failure != null && failing.again(failure.seq) >= APPLY_ATTEMPTS) {
-                onFailed(SyncFailure.of(SyncFailure.Kind.APPLY, current().sessionId, failure.seq, failure.thrown))
-                link.value = ConnectionState.Offline(retryAtMs = null)
-                watch.down()
-                awaitCancellation()
+            val times = failure?.let { failing.again(it.seq) } ?: 0
+            if (failure != null && times >= APPLY_ATTEMPTS) {
+                if (times == APPLY_ATTEMPTS) {
+                    onFailed(SyncFailure.of(SyncFailure.Kind.APPLY, current().sessionId, failure.seq, failure.thrown))
+                }
+                val transient = failure.thrown is CacheException
+                waitToRetry(if (transient) backoff.delayFor(LONGEST_BACKOFF) else STUCK_RETRY, watch)
+                continue
             }
             when {
                 // A change on your tailnet fixes it, not a new pairing: say so, keep the token, retry slowly.
@@ -921,8 +927,12 @@ class SyncingSessionRepository(
         // A load that answers sooner shows no spinner at all, only the chat (ADR 0022).
         val PROGRESS_DELAY = 150.milliseconds
 
-        // An event that fails this often in a row will fail every time: replaying it again only hides the failure.
+        // An event that fails this often in a row is reported, and then tried less often.
         const val APPLY_ATTEMPTS = 3
+
+        // How often an event that failed to apply for a reason other than the cache is tried again. It will most
+        // likely fail again, but a stuck chat must not stay stuck if it does not.
+        val STUCK_RETRY = 60.seconds
     }
 }
 

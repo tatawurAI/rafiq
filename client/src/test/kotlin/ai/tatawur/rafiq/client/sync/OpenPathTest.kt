@@ -7,6 +7,7 @@ import ai.tatawur.rafiq.protocol.Event
 import ai.tatawur.rafiq.protocol.api.SessionBacklog
 import ai.tatawur.rafiq.protocol.api.SessionSummary
 import ai.tatawur.rafiq.protocol.protocolJson
+import android.database.sqlite.SQLiteException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -22,8 +23,11 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * What a session's view sees when opening it is slow or fails on your phone: a long cached history to fold, a cache
@@ -88,20 +92,58 @@ class OpenPathTest {
         }
 
     @Test
-    fun an_event_that_keeps_failing_to_apply_stops_the_stream_and_says_so() =
+    fun an_event_the_cache_cannot_store_for_a_while_is_applied_once_it_can() =
         runTest {
             val store = FailingWrites().apply { log.take(30).forEach { append(it) } }
-            // The history at open is current, and the socket then brings an event the cache cannot store.
-            store.singlesFail = true
+            // The history at open is current. The socket then brings an event the cache cannot store five times in a
+            // row, as on a disk that is full for a while.
+            store.singleFailures = 5
+            val repository = repository(LogBridge(log.take(30)), StreamingSource(log), store)
+            val seen = mutableListOf<SessionLoad>()
+
+            backgroundScope.launch { repository.openSession(SESSION).collect { seen += it } }
+            advanceTimeBy(10.minutes)
+
+            assertEquals(lastSeq, (seen.last() as SessionLoad.Ready).state.lastSeq, "the stream kept going")
+            assertEquals(log, store.events(SESSION))
+            assertEquals(ConnectionState.Live, repository.connection.value)
+            assertEquals(listOf(SyncFailure(SyncFailure.Kind.APPLY, SESSION, 31, DISK_FULL)), failures)
+        }
+
+    @Test
+    fun an_event_that_keeps_failing_to_apply_is_reported_once_and_tried_once_a_minute() =
+        runTest {
+            val store = FailingWrites().apply { log.take(30).forEach { append(it) } }
+            // Not a storage error, so it will most likely fail every time.
+            store.singleFailures = Int.MAX_VALUE
+            store.singleError = ::StoreBug
             val source = StreamingSource(log)
             val repository = repository(LogBridge(log.take(30)), source, store)
 
             backgroundScope.launch { repository.openSession(SESSION).collect {} }
-            advanceTimeBy(10.minutes)
+            advanceTimeBy(10.seconds)
+            assertEquals(3, source.opened, "three quick tries on the same event")
+            val offline = repository.connection.value
+            assertIs<ConnectionState.Offline>(offline)
+            assertTrue(checkNotNull(offline.retryAtMs) > testScheduler.currentTime, "it says when it tries again")
 
-            assertEquals(3, source.opened, "three tries on the same event, then no more")
-            assertEquals(ConnectionState.Offline(retryAtMs = null), repository.connection.value)
-            assertEquals(listOf(SyncFailure(SyncFailure.Kind.APPLY, SESSION, 31, DISK_FULL)), failures)
+            advanceTimeBy(50.seconds)
+            assertEquals(3, source.opened)
+            advanceTimeBy(5.seconds)
+            assertEquals(4, source.opened, "then once a minute")
+            assertEquals(listOf(SyncFailure(SyncFailure.Kind.APPLY, SESSION, 31, StoreBug::class.java.name)), failures)
+        }
+
+    @Test
+    fun a_bug_in_the_cache_at_open_is_not_taken_for_a_broken_cache() =
+        runTest {
+            val store = FailingReads(failFirst = 1, error = ::StoreBug).apply { log.take(30).forEach { append(it) } }
+            val repository = repository(LogBridge(log), IdleSource(), store)
+
+            assertFailsWith<StoreBug> { repository.openSession(SESSION).first { it is SessionLoad.Ready } }
+
+            assertEquals(log.take(30), store.events(SESSION), "the cached history stays")
+            assertEquals(emptyList(), failures)
         }
 
     @Test
@@ -229,15 +271,22 @@ class OpenPathTest {
         }
     }
 
-    /** A cache on a full disk once a test says so: writes in one batch, or of one event, fail. */
+    /**
+     * A cache that fails writes once a test says so: every write in one batch, and the next [singleFailures] writes of
+     * one event, each with [singleError].
+     */
     private class FailingWrites(
         private val store: InMemoryEventStore = InMemoryEventStore(),
     ) : EventStore by store {
         var batchesFail = false
-        var singlesFail = false
+        var singleFailures = 0
+        var singleError: () -> Exception = ::DiskFull
 
         override suspend fun append(event: Event) {
-            if (singlesFail) throw DiskFull()
+            if (singleFailures > 0) {
+                singleFailures--
+                throw singleError()
+            }
             store.append(event)
         }
 
@@ -247,9 +296,10 @@ class OpenPathTest {
         }
     }
 
-    /** A cache whose first [failFirst] folds of the history fail, as a locked database does for a moment. */
+    /** A cache whose first [failFirst] folds of the history fail with [error], as a locked database does at times. */
     private class FailingReads(
         private var failFirst: Int,
+        private val error: () -> Exception = ::DatabaseLocked,
         private val store: InMemoryEventStore = InMemoryEventStore(),
     ) : EventStore by store {
         override suspend fun eventsPage(
@@ -259,7 +309,7 @@ class OpenPathTest {
         ): List<Event> {
             if (limit > 1 && failFirst > 0) {
                 failFirst--
-                throw DatabaseLocked()
+                throw error()
             }
             return store.eventsPage(sessionId, afterSeq, limit)
         }
@@ -283,9 +333,12 @@ class OpenPathTest {
     }
 
     // Stand-ins for the platform's SQLite errors, which this module cannot name.
-    private class DiskFull : RuntimeException("database or disk is full")
+    private class DiskFull : SQLiteException("database or disk is full")
 
-    private class DatabaseLocked : RuntimeException("database is locked")
+    private class DatabaseLocked : SQLiteException("database is locked")
+
+    // A bug in the store, not a broken cache: what a row that fails to encode would throw.
+    private class StoreBug : IllegalStateException("cannot encode the row")
 
     private companion object {
         const val SESSION = "ses_0"

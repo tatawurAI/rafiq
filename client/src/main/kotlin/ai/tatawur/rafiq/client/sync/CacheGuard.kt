@@ -7,16 +7,18 @@ import java.io.IOException
 
 /**
  * The event cache failed: a full disk, a locked or damaged database, or a read the store could not finish. The sync
- * code catches this type alone, so a cache error is told apart from a bug in the code around it, which still fails
- * loudly.
+ * code catches this type alone, so a storage error is told apart from a bug, in the store or around it, which still
+ * fails loudly.
  */
 internal class CacheException(
     cause: Throwable,
 ) : IOException(cause)
 
 /**
- * [store] with every failure but cancellation turned into a [CacheException]. The store's own errors are
- * platform types, such as Android's SQLite exceptions, that this plain Kotlin module cannot name.
+ * [store] with its storage errors turned into a [CacheException]: an [IOException], or a SQL exception of the
+ * platform, such as Android's `SQLiteFullException`, which this plain Kotlin module knows only by its class name.
+ * Anything else the store throws, such as a row it fails to encode, is a bug and passes through unchanged, so it is
+ * never mistaken for a broken cache and the cached history is not dropped for it.
  */
 @Suppress("TooManyFunctions") // One function per method of the port it guards.
 internal class GuardedEventStore(
@@ -50,7 +52,7 @@ internal class GuardedEventStore(
 
     override suspend fun clear() = guarded { store.clear() }
 
-    @Suppress("TooGenericExceptionCaught") // The point: whatever the platform's store throws becomes one known type.
+    @Suppress("TooGenericExceptionCaught") // Storage errors become one known type; every other one is rethrown as is.
     private inline fun <T> guarded(block: () -> T): T =
         try {
             block()
@@ -59,9 +61,17 @@ internal class GuardedEventStore(
         } catch (failed: CacheException) {
             throw failed
         } catch (failed: Exception) {
-            throw CacheException(failed)
+            throw if (failed.isStorageError()) CacheException(failed) else failed
         }
 }
+
+/** An [IOException], or a SQL exception of the platform's database, which extends one of [SQL_EXCEPTIONS]. */
+private fun Exception.isStorageError(): Boolean =
+    this is IOException || generateSequence<Class<*>>(javaClass) { it.superclass }.any { it.name in SQL_EXCEPTIONS }
+
+// Android's SQLite errors, SQLiteFullException and SQLiteDatabaseLockedException among them, extend the first. A
+// store on the JVM throws the second.
+private val SQL_EXCEPTIONS = setOf("android.database.SQLException", "java.sql.SQLException")
 
 /**
  * A failure the sync code recovered from, for the app's log. It names the session and the `seq`, never what an event

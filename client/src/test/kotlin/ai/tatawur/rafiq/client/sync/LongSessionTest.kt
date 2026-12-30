@@ -114,7 +114,7 @@ class LongSessionTest {
 
     private fun TestScope.repository(store: EventStore) =
         SyncingSessionRepository(
-            http = UpToDate(events),
+            http = BacklogBridge(events, LongSession.SESSION_ID),
             source = { _, _ ->
                 flow {
                     emit(SocketFrame.Opened)
@@ -132,18 +132,6 @@ class LongSessionTest {
 
     private suspend fun SyncingSessionRepository.ready(): SessionScreenState =
         (openSession(LongSession.SESSION_ID).first { it is SessionLoad.Ready } as SessionLoad.Ready).state
-
-    /** Your server, with nothing newer than the cache: it answers the events after the asked `seq`. */
-    private class UpToDate(
-        private val log: List<Event>,
-    ) : HttpTransport {
-        override suspend fun execute(request: HttpRequest): HttpResponse {
-            val after = request.url.substringAfter("after=").toLong()
-            val rest = log.filter { it.seq > after }
-            val body = SessionBacklog(rest, rest.lastOrNull()?.seq ?: after, more = false)
-            return HttpResponse(OK, protocolJson.encodeToString(SessionBacklog.serializer(), body))
-        }
-    }
 
     /** A cache that notes how many rows each read returns, the largest and all together. */
     private class PageWatch(

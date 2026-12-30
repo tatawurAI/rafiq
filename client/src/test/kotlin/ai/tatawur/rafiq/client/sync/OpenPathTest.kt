@@ -98,7 +98,7 @@ class OpenPathTest {
             // The history at open is current. The socket then brings an event the cache cannot store five times in a
             // row, as on a disk that is full for a while.
             store.singleFailures = 5
-            val repository = repository(LogBridge(log.take(30)), StreamingSource(log), store)
+            val repository = repository(LogBridge(log.take(30)), ReplayingSource(log), store)
             val seen = mutableListOf<SessionLoad>()
 
             backgroundScope.launch { repository.openSession(SESSION).collect { seen += it } }
@@ -117,20 +117,20 @@ class OpenPathTest {
             // Not a storage error, so it will most likely fail every time.
             store.singleFailures = Int.MAX_VALUE
             store.singleError = ::StoreBug
-            val source = StreamingSource(log)
+            val source = ReplayingSource(log)
             val repository = repository(LogBridge(log.take(30)), source, store)
 
             backgroundScope.launch { repository.openSession(SESSION).collect {} }
             advanceTimeBy(10.seconds)
-            assertEquals(3, source.opened, "three quick tries on the same event")
+            assertEquals(3, source.requestedAfter.size, "three quick tries on the same event")
             val offline = repository.connection.value
             assertIs<ConnectionState.Offline>(offline)
             assertTrue(checkNotNull(offline.retryAtMs) > testScheduler.currentTime, "it says when it tries again")
 
             advanceTimeBy(50.seconds)
-            assertEquals(3, source.opened)
+            assertEquals(3, source.requestedAfter.size)
             advanceTimeBy(5.seconds)
-            assertEquals(4, source.opened, "then once a minute")
+            assertEquals(4, source.requestedAfter.size, "then once a minute")
             assertEquals(listOf(SyncFailure(SyncFailure.Kind.APPLY, SESSION, 31, StoreBug::class.java.name)), failures)
         }
 
@@ -150,7 +150,7 @@ class OpenPathTest {
     fun a_streamed_event_does_not_walk_the_whole_chat_and_the_fold_is_kept_when_the_view_stops() =
         runTest {
             val store = FoldReads().apply { log.take(30).forEach { append(it) } }
-            val repository = repository(LogBridge(log.take(30)), StreamingSource(log), store)
+            val repository = repository(LogBridge(log.take(30)), ReplayingSource(log), store)
             val view = backgroundScope.launch { repository.openSession(SESSION).collect {} }
             advanceTimeBy(1_000)
             val walks = repository.foldSizeWalks()
@@ -208,6 +208,8 @@ class OpenPathTest {
     private class LogBridge(
         private val log: List<Event>,
     ) : HttpTransport {
+        private val backlog = BacklogBridge(log, SESSION)
+
         override suspend fun execute(request: HttpRequest): HttpResponse {
             if (request.url.endsWith("/sessions/summaries")) {
                 val session = checkNotNull(SessionReducer.fold(SESSION, log).session)
@@ -217,41 +219,7 @@ class OpenPathTest {
                     protocolJson.encodeToString(ListSerializer(SessionSummary.serializer()), summaries),
                 )
             }
-            val after = request.url.substringAfter("after=").toLong()
-            val rest = log.filter { it.seq > after }
-            val backlog = SessionBacklog(rest, rest.lastOrNull()?.seq ?: after, more = false)
-            return HttpResponse(OK, protocolJson.encodeToString(SessionBacklog.serializer(), backlog))
-        }
-    }
-
-    /** A socket that replays [log] after `after`, then stays open. Counts how often it was opened. */
-    private class StreamingSource(
-        private val log: List<Event>,
-    ) : EventSource {
-        var opened = 0
-
-        override fun open(
-            url: String,
-            token: String,
-        ) = flow {
-            opened++
-            val after = url.substringAfter("after=").toLong()
-            emit(SocketFrame.Opened)
-            log.filter { it.seq > after }.forEach {
-                emit(SocketFrame.Text(protocolJson.encodeToString(Event.serializer(), it)))
-            }
-            awaitCancellation()
-        }
-    }
-
-    /** A socket that opens and then has nothing to say. */
-    private class IdleSource : EventSource {
-        override fun open(
-            url: String,
-            token: String,
-        ) = flow {
-            emit(SocketFrame.Opened)
-            awaitCancellation()
+            return backlog.execute(request)
         }
     }
 

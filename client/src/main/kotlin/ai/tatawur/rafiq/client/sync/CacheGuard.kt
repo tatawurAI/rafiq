@@ -41,6 +41,15 @@ internal class GuardedEventStore(
 
     override suspend fun forgetSession(sessionId: String) = guarded { store.forgetSession(sessionId) }
 
+    override suspend fun snapshot(sessionId: String): StoredSnapshot? = guarded { store.snapshot(sessionId) }
+
+    override suspend fun putSnapshot(
+        snapshot: StoredSnapshot,
+        limits: SnapshotLimits,
+    ) = guarded { store.putSnapshot(snapshot, limits) }
+
+    override suspend fun forgetSnapshot(sessionId: String) = guarded { store.forgetSnapshot(sessionId) }
+
     override suspend fun append(event: Event) = guarded { store.append(event) }
 
     override suspend fun appendAll(events: List<Event>) = guarded { store.appendAll(events) }

@@ -16,6 +16,8 @@ import ai.tatawur.rafiq.protocol.Session
 import ai.tatawur.rafiq.protocol.ThreadKind
 import ai.tatawur.rafiq.protocol.ToolCallKind
 import ai.tatawur.rafiq.protocol.ToolCallStatus
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 
 /**
  * One row of the session list.
@@ -43,16 +45,17 @@ data class SessionListItem(
  * @property questions the questions the agent asks, or null for a permission. A set is answered as a whole with
  *   [ai.tatawur.rafiq.protocol.QUESTION_ANSWERS_OPTION]; one question with a single choice by its options.
  */
+@Serializable
 data class ApprovalCard(
-    val id: String,
-    val sessionId: String,
-    val threadId: String?,
-    val toolCallId: String,
-    val description: String,
-    val options: List<ApprovalOption>,
-    val expiresAtMs: Long?,
-    val detail: ApprovalDetail? = null,
-    val questions: List<ApprovalQuestion>? = null,
+    @SerialName("id") val id: String,
+    @SerialName("session_id") val sessionId: String,
+    @SerialName("thread_id") val threadId: String?,
+    @SerialName("tool_call_id") val toolCallId: String,
+    @SerialName("description") val description: String,
+    @SerialName("options") val options: List<ApprovalOption>,
+    @SerialName("expires_at_ms") val expiresAtMs: Long?,
+    @SerialName("detail") val detail: ApprovalDetail? = null,
+    @SerialName("questions") val questions: List<ApprovalQuestion>? = null,
 ) {
     /** True when the questions are answered as one set, on a screen that shows them, never by a single button. */
     val answersAsSet: Boolean get() = questions != null && options.any { it.id == QUESTION_ANSWERS_OPTION }
@@ -72,13 +75,14 @@ data class ApprovalCard(
  *
  * @property openApprovals how many approvals on this thread wait on you, for the tab's badge.
  */
+@Serializable
 data class ThreadTab(
-    val id: String,
-    val parentThreadId: String?,
-    val kind: ThreadKind,
-    val title: String,
-    val status: AgentState,
-    val openApprovals: Int,
+    @SerialName("id") val id: String,
+    @SerialName("parent_thread_id") val parentThreadId: String?,
+    @SerialName("kind") val kind: ThreadKind,
+    @SerialName("title") val title: String,
+    @SerialName("status") val status: AgentState,
+    @SerialName("open_approvals") val openApprovals: Int,
 )
 
 /**
@@ -107,21 +111,22 @@ data class ThreadTab(
  * @property earlier what each thread's earlier conversations held, keyed by thread id. Their items are not kept in
  *   [timelines]: a new conversation lets them go, and opening its row reads them from the cache (ADR 0023).
  */
+@Serializable
 data class SessionScreenState(
-    val sessionId: String,
-    val session: Session? = null,
-    val threads: List<ThreadTab> = emptyList(),
-    val timelines: Map<String, List<TimelineItem>> = emptyMap(),
-    val openApprovals: List<ApprovalCard> = emptyList(),
-    val lastSeq: Long = 0,
-    val progress: Map<String, EventPayload.TurnProgress> = emptyMap(),
-    val deliveries: Map<String, EventPayload.PromptDelivery> = emptyMap(),
-    val authOutcomes: Map<String, AuthOutcome> = emptyMap(),
-    val openPorts: List<OpenPort> = emptyList(),
-    val threadActivityMs: Map<String, Long> = emptyMap(),
-    val conversationStarts: Map<String, Long> = emptyMap(),
-    val earlierThreads: Map<String, String> = emptyMap(),
-    val earlier: Map<String, EarlierFold> = emptyMap(),
+    @SerialName("session_id") val sessionId: String,
+    @SerialName("session") val session: Session? = null,
+    @SerialName("threads") val threads: List<ThreadTab> = emptyList(),
+    @SerialName("timelines") val timelines: Map<String, List<TimelineItem>> = emptyMap(),
+    @SerialName("open_approvals") val openApprovals: List<ApprovalCard> = emptyList(),
+    @SerialName("last_seq") val lastSeq: Long = 0,
+    @SerialName("progress") val progress: Map<String, EventPayload.TurnProgress> = emptyMap(),
+    @SerialName("deliveries") val deliveries: Map<String, EventPayload.PromptDelivery> = emptyMap(),
+    @SerialName("auth_outcomes") val authOutcomes: Map<String, AuthOutcome> = emptyMap(),
+    @SerialName("open_ports") val openPorts: List<OpenPort> = emptyList(),
+    @SerialName("thread_activity_ms") val threadActivityMs: Map<String, Long> = emptyMap(),
+    @SerialName("conversation_starts") val conversationStarts: Map<String, Long> = emptyMap(),
+    @SerialName("earlier_threads") val earlierThreads: Map<String, String> = emptyMap(),
+    @SerialName("earlier") val earlier: Map<String, EarlierFold> = emptyMap(),
 ) {
     /** The main thread, once its `thread_updated` event has arrived. Prompts go to it. */
     val mainThread: ThreadTab?
@@ -159,11 +164,12 @@ data class SessionScreenState(
  * @property starts the `seq` of each `conversation_started` on the thread, oldest first. An earlier conversation runs
  *   from one start, or from the start of the log, up to the next.
  */
+@Serializable
 data class EarlierFold(
-    val items: Int = 0,
-    val messages: Int = 0,
-    val firstSeq: Long = Long.MAX_VALUE,
-    val starts: List<Long> = emptyList(),
+    @SerialName("items") val items: Int = 0,
+    @SerialName("messages") val messages: Int = 0,
+    @SerialName("first_seq") val firstSeq: Long = Long.MAX_VALUE,
+    @SerialName("starts") val starts: List<Long> = emptyList(),
 )
 
 /**
@@ -215,28 +221,33 @@ enum class EarlierPage { OLDER, NEWER }
  *
  * @property seq the `seq` of the event that first created the item.
  */
+@Serializable
 sealed interface TimelineItem {
     val key: String
     val seq: Long
 
     /** A chat bubble. A repeated message id replaces the bubble's content. */
+    @Serializable
+    @SerialName("message")
     data class Message(
-        override val key: String,
-        override val seq: Long,
-        val role: MessageRole,
-        val blocks: List<ContentBlock>,
-        val isStreaming: Boolean,
+        @SerialName("key") override val key: String,
+        @SerialName("seq") override val seq: Long,
+        @SerialName("role") val role: MessageRole,
+        @SerialName("blocks") val blocks: List<ContentBlock>,
+        @SerialName("is_streaming") val isStreaming: Boolean,
     ) : TimelineItem
 
     /** A collapsible tool-call card. [approval] is set while an approval for this call is open. */
+    @Serializable
+    @SerialName("tool")
     data class Tool(
-        override val key: String,
-        override val seq: Long,
-        val kind: ToolCallKind,
-        val inputSummary: String,
-        val output: String?,
-        val status: ToolCallStatus,
-        val approval: ApprovalCard?,
+        @SerialName("key") override val key: String,
+        @SerialName("seq") override val seq: Long,
+        @SerialName("kind") val kind: ToolCallKind,
+        @SerialName("input_summary") val inputSummary: String,
+        @SerialName("output") val output: String?,
+        @SerialName("status") val status: ToolCallStatus,
+        @SerialName("approval") val approval: ApprovalCard?,
     ) : TimelineItem
 
     /**
@@ -246,13 +257,15 @@ sealed interface TimelineItem {
      * @property url what tapping the notice opens, when it opens something.
      * @property detail what a sign-in or preview card needs beyond the line, or null for other notices.
      */
+    @Serializable
+    @SerialName("notice")
     data class Notice(
-        override val key: String,
-        override val seq: Long,
-        val kind: NoticeKind,
-        val text: String,
-        val url: String?,
-        val detail: NoticeDetail? = null,
+        @SerialName("key") override val key: String,
+        @SerialName("seq") override val seq: Long,
+        @SerialName("kind") val kind: NoticeKind,
+        @SerialName("text") val text: String,
+        @SerialName("url") val url: String?,
+        @SerialName("detail") val detail: NoticeDetail? = null,
     ) : TimelineItem
 
     /**
@@ -268,16 +281,18 @@ sealed interface TimelineItem {
      * @property hasOlder true when the open row can read older items than it shows, with "Load older".
      * @property failed true when the last "Load older" could not read the cache.
      */
+    @Serializable
+    @SerialName("earlier_conversation")
     data class EarlierConversation(
-        override val key: String,
-        override val seq: Long,
-        val threadId: String,
-        val messages: Int,
-        val expanded: Boolean,
-        val loading: Boolean = false,
-        val notShown: Int = 0,
-        val hasOlder: Boolean = false,
-        val failed: Boolean = false,
+        @SerialName("key") override val key: String,
+        @SerialName("seq") override val seq: Long,
+        @SerialName("thread_id") val threadId: String,
+        @SerialName("messages") val messages: Int,
+        @SerialName("expanded") val expanded: Boolean,
+        @SerialName("loading") val loading: Boolean = false,
+        @SerialName("not_shown") val notShown: Int = 0,
+        @SerialName("has_older") val hasOlder: Boolean = false,
+        @SerialName("failed") val failed: Boolean = false,
     ) : TimelineItem
 
     /**
@@ -289,13 +304,15 @@ sealed interface TimelineItem {
      * @property loading true while they are being read.
      * @property failed true when the last "Load newer" could not read the cache.
      */
+    @Serializable
+    @SerialName("earlier_newer")
     data class EarlierNewer(
-        override val key: String,
-        override val seq: Long,
-        val threadId: String,
-        val notShown: Int,
-        val loading: Boolean = false,
-        val failed: Boolean = false,
+        @SerialName("key") override val key: String,
+        @SerialName("seq") override val seq: Long,
+        @SerialName("thread_id") val threadId: String,
+        @SerialName("not_shown") val notShown: Int,
+        @SerialName("loading") val loading: Boolean = false,
+        @SerialName("failed") val failed: Boolean = false,
     ) : TimelineItem
 
     /**
@@ -304,15 +321,18 @@ sealed interface TimelineItem {
      *
      * @property label what is listening, as `<command name> on port <n>`. Untrusted text, shown as plain text.
      */
+    @Serializable
+    @SerialName("port_opened")
     data class PortOpened(
-        override val key: String,
-        override val seq: Long,
-        val port: Int,
-        val label: String,
+        @SerialName("key") override val key: String,
+        @SerialName("seq") override val seq: Long,
+        @SerialName("port") val port: Int,
+        @SerialName("label") val label: String,
     ) : TimelineItem
 }
 
 /** The fields of a sign-in or preview event that its card and its in-app browser act on. */
+@Serializable
 sealed interface NoticeDetail {
     /**
      * From an `auth_required` event.
@@ -322,13 +342,15 @@ sealed interface NoticeDetail {
      * @property code the code to enter, for a device-code flow.
      * @property callbackPort the port the sign-in browser intercepts, for a redirect flow.
      */
+    @Serializable
+    @SerialName("sign_in")
     data class SignIn(
-        val authId: String,
-        val provider: String,
-        val kind: AuthKind,
-        val host: String?,
-        val code: String?,
-        val callbackPort: Int?,
+        @SerialName("auth_id") val authId: String,
+        @SerialName("provider") val provider: String,
+        @SerialName("kind") val kind: AuthKind,
+        @SerialName("host") val host: String?,
+        @SerialName("code") val code: String?,
+        @SerialName("callback_port") val callbackPort: Int?,
     ) : NoticeDetail
 
     /**
@@ -337,23 +359,35 @@ sealed interface NoticeDetail {
      * @property label untrusted text from the process name. Shown as plain text only.
      * @property port the dev server's port on your server.
      */
+    @Serializable
+    @SerialName("preview")
     data class Preview(
-        val previewId: String,
-        val label: String,
-        val port: Int,
+        @SerialName("preview_id") val previewId: String,
+        @SerialName("label") val label: String,
+        @SerialName("port") val port: Int,
     ) : NoticeDetail
 }
 
 /** What a [TimelineItem.Notice] reports. */
+@Serializable
 enum class NoticeKind {
+    @SerialName("auth_required")
     AUTH_REQUIRED,
+
+    @SerialName("preview")
     PREVIEW,
+
+    @SerialName("file_changed")
     FILE_CHANGED,
+
+    @SerialName("unknown_event")
     UNKNOWN_EVENT,
 
     /** Nobody answered an approval from a phone in time, so it went back to the desk. Text: the request. */
+    @SerialName("ask_at_desk")
     ASK_AT_DESK,
 
     /** Chat may be missing part of a turn. Terminal shows all of it. Text: the bridge's reason code. */
+    @SerialName("chat_incomplete")
     CHAT_INCOMPLETE,
 }

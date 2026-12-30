@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+  <!-- The benchmark build is a release build that scripts/perf can measure. `shell` lets `adb shell` read its frame
+       times and memory without making the app debuggable. The network config trusts the system store, plus one test
+       CA when the build was given -Prafiq.perfCa. -->
+  <application android:networkSecurityConfig="@xml/perf_network_security_config">
+    <profileable android:shell="true" />
+  </application>
+</manifest>

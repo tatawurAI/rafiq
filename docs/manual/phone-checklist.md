@@ -462,7 +462,22 @@ self.addEventListener('fetch', function () {});
 | PV-34 | Question: have the test page set a cookie by script (`document.cookie = 'a=1'`) and reload. Does it persist? | The proxy drops cookies named `__Host-rafiq_*` and strips `Domain` from the others, so an ordinary cookie should persist. Note what you see. | [ ] pass [ ] fail |
 | PV-35 | Open a preview, then make it fail to load: turn Tailscale off on the phone, then tap "Open preview". Turn Tailscale back on and tap "Try again". | The browser shows "Your server cannot be reached." or "The preview did not load." with a "Try again" button. "Try again" asks your server for a new ticket, and the preview opens. The bridge log shows a second `Preview:` open line. No "Try again" shows for "This preview ended." or "Your server does not know this preview. It may have restarted." | [ ] pass [ ] fail |
 
-## 8. Sign-off
+## 8. Speed
+
+Covers how fast the app opens and scrolls a long session. It uses the scripts in [scripts/perf](../../scripts/perf/README.md), which replay one fixed session so every run sees the same load. Run it for each build you want to compare, on the same phone, and write the medians in the rows. A budget file turns the rows into a gate.
+
+Use the benchmark app only, never your real app. Before you start, follow "Run it on your phone" in [scripts/perf/README.md](../../scripts/perf/README.md). To compare versions, build each with `scripts/perf/build-tag.sh` and install them one after another, and add `--poll-only` to every run. Charge the phone above 30%. Let it cool below 38 C. The script refuses to run otherwise.
+
+| ID | Do | You should see | Result |
+|---|---|---|---|
+| SP-1 | Run `scripts/perf/run.sh --label "<build>" --steps cold`. | Five process-cold opens. The table shows the cold launch, the cold open of the long session, and memory after open. Write the medians and p90 here. | [ ] pass [ ] fail |
+| SP-2 | Run `scripts/perf/run.sh --label "<build>" --steps warm`. | Ten reopens after 3 s and ten after 30 s. The reopen after 3 s is not slower than the cold open. | [ ] pass [ ] fail |
+| SP-3 | Run `scripts/perf/run.sh --label "<build>" --steps stream`. | A 60 s streamed reply with two busy subagents. The table shows the share of janky frames and the p50, p90 and p99 frame times. | [ ] pass [ ] fail |
+| SP-4 | Run `scripts/perf/run.sh --label "<build>" --steps scroll`. | The chat scrolls up about 200 rows. The table shows the janky frames and the p90 frame time. If "Load older" shows, the time until its rows arrive is in the table. | [ ] pass [ ] fail |
+| SP-5 | Run the whole script with `--budget` and your budget file. | Exit status 0 and "All budgets met." A number over its limit exits 1 and names the measure. | [ ] pass [ ] fail |
+| SP-6 | Run `adb shell cmd package compile -m speed-profile -f ai.tatawur.rafiq.benchmark`, then SP-1 again. | The same or faster than SP-1. Note both medians: a gap means the install left the app with less compiled code. | [ ] pass [ ] fail |
+
+## 9. Sign-off
 
 | Item | Value |
 |---|---|
@@ -472,4 +487,5 @@ self.addEventListener('fetch', function () {});
 | Rows SI-13 to SI-22: run from an ACP card, or from a tapped link (SI-36 and SI-37) | |
 | Number of preview slots (SET-2) | |
 | Fold checklist done, and its sign-off | |
+| Speed medians and the phone they came from (SP-1 to SP-4) | |
 | Ready to ship? | [ ] yes [ ] no |

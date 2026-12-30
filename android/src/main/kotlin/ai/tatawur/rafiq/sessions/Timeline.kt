@@ -69,6 +69,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
 
 /**
  * The selected thread's items. It follows new content while you are at the bottom and stays put
@@ -114,6 +115,16 @@ internal fun Timeline(
     ScrollToKey(state.scrollToKey, rows, listState, scroll, actions.onScrolledToKey)
 
     val latestRows = rememberUpdatedState(rows)
+    LaunchedEffect(listState) {
+        if (!PerfMarks.awaitingSettle) return@LaunchedEffect
+        snapshotFlow {
+            latestRows.value.isNotEmpty() &&
+                listState.layoutInfo.visibleItemsInfo
+                    .isNotEmpty() &&
+                !listState.canScrollForward
+        }.first { it }
+        PerfMarks.settled()
+    }
     val pinnedId = state.pinned?.id
     val answering = state.answering
     Box(modifier = Modifier.fillMaxSize()) {

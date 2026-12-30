@@ -15,6 +15,7 @@ import com.mikepenz.markdown.compose.LocalMarkdownExtendedSpans
 import com.mikepenz.markdown.compose.components.MarkdownComponent
 import com.mikepenz.markdown.compose.elements.MarkdownText
 import org.intellij.markdown.IElementType
+import org.intellij.markdown.MarkdownElementTypes
 import org.intellij.markdown.MarkdownTokenTypes
 import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.ast.findChildOfType
@@ -55,6 +56,10 @@ private fun LinkedHeading(
 /**
  * The inline Markdown of [node], built and drawn as the renderer's `MarkdownParagraph` does, so links keep
  * their style, their tap and their accessibility. It also hands the text's layout to [copyLinkOnLongPress].
+ *
+ * A streaming reply gives every paragraph a new [content] and [node] on each token. The styled text and its link
+ * actions are kept for as long as this paragraph's own text, by [paragraphKey], and the settings stay the same, so
+ * only the paragraph that grows is built again.
  */
 @Composable
 private fun LinkedMarkdownText(
@@ -65,28 +70,55 @@ private fun LinkedMarkdownText(
     contentChildType: IElementType? = null,
 ) {
     val settings = annotatorSettings()
+    val source = contentChildType?.let(node::findChildOfType) ?: node
     val styled =
-        buildAnnotatedString {
-            pushStyle(style.toSpanStyle())
-            buildMarkdownAnnotatedString(content, contentChildType?.let(node::findChildOfType) ?: node, settings)
-            pop()
+        remember(
+            paragraphKey(content, source),
+            style,
+            settings.linkTextSpanStyle,
+            settings.codeSpanStyle,
+            settings.highlightSpanStyle,
+            settings.annotator,
+            settings.referenceLinkHandler,
+            settings.linkInteractionListener,
+        ) {
+            buildAnnotatedString {
+                pushStyle(style.toSpanStyle())
+                buildMarkdownAnnotatedString(content, source, settings)
+                pop()
+            }
         }
     val laidOut = remember { LaidOut() }
     val links = LocalLinkLongPress.current
+    val linkActions = remember(links, styled) { Modifier.copyLinkActions(links, styled) }
     // The renderer splits text around a large image into several pieces, each with its own layout, and the
     // modifier then sits on the column around them. Only a layout of the whole text maps, and a streaming reply
-    // changes that text, so the holder learns it on every composition.
+    // changes that text, so the holder learns it whenever it changes.
     SideEffect { laidOut.whole = styled.text }
     MarkdownText(
         content = styled,
         node = node,
-        modifier = modifier.copyLinkOnLongPress(links, laidOut).copyLinkActions(links, styled),
+        modifier = modifier.copyLinkOnLongPress(links, laidOut).then(linkActions),
         style = style,
         onTextLayout = { result, _ -> laidOut.result = result },
         sourceContent = content,
         extendedSpans = LocalMarkdownExtendedSpans.current.extendedSpans?.invoke(),
     )
 }
+
+/**
+ * What the styled text of [node] in [content] depends on: the node's own text. A reference link, `[text][label]`,
+ * also depends on a definition that can be anywhere in [content], so a node with one depends on all of it.
+ */
+internal fun paragraphKey(
+    content: String,
+    node: ASTNode,
+): String = if (node.hasReference()) content else content.substring(node.startOffset, node.endOffset)
+
+private fun ASTNode.hasReference(): Boolean =
+    type == MarkdownElementTypes.FULL_REFERENCE_LINK ||
+        type == MarkdownElementTypes.SHORT_REFERENCE_LINK ||
+        children.any { it.hasReference() }
 
 /**
  * Holds a text's last layout for a gesture to read. Plain fields: the layout changes on every measure, and

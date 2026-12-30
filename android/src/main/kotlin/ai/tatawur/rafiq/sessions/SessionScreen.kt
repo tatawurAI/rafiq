@@ -114,6 +114,7 @@ fun SessionRoute(
     landAtLatest: Boolean = false,
     onLandedAtLatest: () -> Unit = {},
 ) {
+    LaunchedEffect(viewModel) { PerfMarks.opened() }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val dictation = rememberDictation(viewModel::appendDictation)
     val approve = rememberGatedApprove(approvals, viewModel::approve)

@@ -59,6 +59,9 @@ internal class HistoryLoader(
                 continue
             }
             val folded = foldAnswer(state, page.events)
+            // Not atomic with the commit below: a cancel between them leaves the cache ahead of the fold. That is
+            // safe because the store replaces a row with the same (session_id, seq), and every later load or socket
+            // resumes from the fold's lastSeq, so those events are cached again and folded once.
             store.appendAll(folded.applied)
             folded.applied.forEach(onApplied)
             if (folded.applied.isNotEmpty()) commit(folded.state)

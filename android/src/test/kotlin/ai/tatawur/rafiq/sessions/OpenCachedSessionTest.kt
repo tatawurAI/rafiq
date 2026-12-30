@@ -6,6 +6,7 @@ import ai.tatawur.rafiq.client.sync.InMemoryEventStore
 import ai.tatawur.rafiq.client.sync.ReplayingSource
 import ai.tatawur.rafiq.client.sync.SyncingSessionRepository
 import ai.tatawur.rafiq.client.sync.pairedWith
+import ai.tatawur.rafiq.data.BridgeClients
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -21,7 +22,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import java.io.IOException
+import java.io.InterruptedIOException
 import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -62,7 +63,7 @@ class OpenCachedSessionTest {
 
     /**
      * Documents today's wait, not a wish: the cached chat is held back until the confirm ends. The bridge never
-     * answers, and the phone's call limit (20 s in `OkHttpBridge`) is what ends it, after which the chat draws when
+     * answers, and the phone's call limit (the `OkHttpBridge` limit) is what ends it, after which the chat draws when
      * the socket has been quiet for 1.5 s. A faster first draw changes these numbers.
      */
     @Test
@@ -72,7 +73,7 @@ class OpenCachedSessionTest {
             val viewModel = open(bridge)
             backgroundScope.launch {
                 delay(CALL_LIMIT_MS)
-                bridge.gate?.completeExceptionally(IOException("call timed out"))
+                bridge.gate?.completeExceptionally(InterruptedIOException("timeout"))
             }
 
             advanceTimeBy(CALL_LIMIT_MS - 1)
@@ -107,7 +108,13 @@ class OpenCachedSessionTest {
     }
 
     private companion object {
-        const val CALL_LIMIT_MS = 20_000L
+        /** The phone's call limit, read from the client that enforces it. */
+        val CALL_LIMIT_MS = BridgeClients.CALL_TIMEOUT_S * 1_000
+
+        /**
+         * Mirrors `SyncingSessionRepository.QUIET_SOCKET`, which is private. This half is a real tripwire: if that
+         * wait changes, this test fails until the number is updated.
+         */
         const val QUIET_SOCKET_MS = 1_500L
     }
 }

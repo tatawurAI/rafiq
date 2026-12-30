@@ -191,4 +191,10 @@ dependencies {
 
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
+    // DataExclusionTest reads the manifest and the backup rules from the source tree. Declared as inputs, so a
+    // change to them reruns the test instead of reusing a cached pass.
+    inputs
+        .files("src/main/AndroidManifest.xml", "src/main/res/xml")
+        .withPropertyName("backupRules")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 }

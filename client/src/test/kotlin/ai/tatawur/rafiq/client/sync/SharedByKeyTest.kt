@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -113,6 +114,22 @@ class SharedByKeyTest {
             runCurrent()
             assertEquals(1, started)
             assertEquals(emptySet(), shared.keys)
+        }
+
+    @Test
+    fun a_collector_of_a_key_gone_stale_does_not_join_its_flow_while_it_still_runs() =
+        runTest {
+            val shared = SharedByKey<String, Int>(backgroundScope, STOP)
+            var current = setOf("a")
+            backgroundScope.launch { shared.flow("a", { it in current }) { counted(7) }.collect {} }
+            runCurrent()
+
+            // The key has gone stale, and nothing has retired its flow yet.
+            current = emptySet()
+            val joined = withTimeoutOrNull(1.seconds) { shared.flow("a", { it in current }) { counted(7) }.first() }
+
+            assertEquals(null, joined, "no value of what ended")
+            assertEquals(1, running, "the old flow is left to whoever retires it")
         }
 
     @Test

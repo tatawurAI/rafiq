@@ -81,8 +81,11 @@ internal class SharedByKey<K : Any, T>(
         open: () -> Flow<T>,
     ): Entry<T>? =
         synchronized(lock) {
-            val entry = entries[key] ?: start(key, isCurrent, open)
-            entry?.apply {
+            // Checked before the lookup too: a collector that read the key just before it went stale must not join
+            // the flow still running for it, whose last value belongs to what ended.
+            if (!isCurrent(key)) return@synchronized null
+            val entry = entries[key] ?: start(key, open)
+            entry.apply {
                 collectors++
                 stop?.cancel()
                 stop = null
@@ -93,10 +96,8 @@ internal class SharedByKey<K : Any, T>(
     // dispatcher that runs it right here, finds it there to forget.
     private fun start(
         key: K,
-        isCurrent: (K) -> Boolean,
         open: () -> Flow<T>,
-    ): Entry<T>? {
-        if (!isCurrent(key)) return null
+    ): Entry<T> {
         val entry = Entry<T>(SupervisorJob(scope.coroutineContext[Job]))
         entries[key] = entry
         entry.shared =

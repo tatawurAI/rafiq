@@ -5,6 +5,8 @@ import ai.tatawur.rafiq.protocol.Event
 import ai.tatawur.rafiq.protocol.api.SessionBacklog
 import ai.tatawur.rafiq.protocol.protocolJson
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,6 +20,8 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -252,18 +256,53 @@ class SharedSessionFlowTest {
             assertTrue(seen.drop(1).all { it.startsWith("Ready") }, "never loading: $seen")
         }
 
+    @Test
+    fun the_flow_of_the_old_pairing_never_talks_to_the_new_server_before_it_is_stopped() =
+        runTest {
+            val bridge = GrowingBridge(TURNS)
+            val source = CountingSource()
+            val credentials = pairedWith()
+            val store = InMemoryEventStore()
+            // The repository's own work, the retire of old flows among it, can be held back. The session's work
+            // runs on its own dispatcher, so the old flow sees the new pairing first, as it can on many threads.
+            val held = HeldDispatcher(StandardTestDispatcher(testScheduler))
+            val repository =
+                repository(
+                    bridge,
+                    source,
+                    credentials = credentials,
+                    store = store,
+                    scope = CoroutineScope(backgroundScope.coroutineContext + held),
+                )
+            backgroundScope.launch { repository.openSession(SESSION).collect {} }
+            runCurrent()
+            val cached = store.events(SESSION)
+
+            held.holding = true
+            bridge.turns = TURNS + 5
+            credentials.value = BridgeCredentials("https://other-bridge.example.ts.net", "other-token")
+            advanceTimeBy(10.seconds)
+
+            assertEquals(listOf("test-token"), source.opened.map { it.token }, "no socket to the new server")
+            assertTrue(bridge.urls.none { "other-bridge" in it }, "no request to the new server: ${bridge.urls}")
+            assertEquals(cached, store.events(SESSION), "nothing of the new server cached")
+            held.release()
+        }
+
     private fun TestScope.repository(
         http: HttpTransport,
         source: EventSource,
         conditions: FakeConditions = FakeConditions(),
         credentials: MutableStateFlow<BridgeCredentials?> = pairedWith(),
+        store: EventStore = InMemoryEventStore(),
+        scope: CoroutineScope = backgroundScope,
     ) = SyncingSessionRepository(
         http = http,
         source = source,
-        store = InMemoryEventStore(),
+        store = store,
         conditions = conditions,
         credentials = credentials,
-        scope = backgroundScope,
+        scope = scope,
         work = StandardTestDispatcher(testScheduler),
         nowMs = { testScheduler.currentTime },
         random = Random(seed = 1),
@@ -283,6 +322,7 @@ class SharedSessionFlowTest {
         var turns: Int,
     ) : HttpTransport {
         val requests = mutableListOf<Long>()
+        val urls = mutableListOf<String>()
 
         /** When set, every request waits for it before it answers. */
         var gate: CompletableDeferred<Unit>? = null
@@ -291,10 +331,32 @@ class SharedSessionFlowTest {
             val id = request.url.substringAfter("/sessions/").substringBefore("/events")
             val after = request.url.substringAfter("after=").toLong()
             requests += after
+            urls += request.url
             gate?.await()
             val events = FastOpenTest.turns(id, turns).filter { it.seq > after }
             val backlog = SessionBacklog(events, events.lastOrNull()?.seq ?: after, more = false)
             return HttpResponse(OK, protocolJson.encodeToString(SessionBacklog.serializer(), backlog))
+        }
+    }
+
+    /** Passes work on to [inner], or, while [holding], keeps it until [release]. */
+    private class HeldDispatcher(
+        private val inner: CoroutineDispatcher,
+    ) : CoroutineDispatcher() {
+        var holding = false
+        private val held = mutableListOf<Runnable>()
+
+        override fun dispatch(
+            context: CoroutineContext,
+            block: Runnable,
+        ) {
+            if (holding) held += block else inner.dispatch(context, block)
+        }
+
+        fun release() {
+            holding = false
+            held.forEach { inner.dispatch(EmptyCoroutineContext, it) }
+            held.clear()
         }
     }
 

@@ -64,7 +64,8 @@ sealed interface LinkPrompt {
 
     /**
      * [target] asks your server to act, a sign-in or a preview, while the chat on screen may be behind it (ADR 0025).
-     * Nothing was sent. Copy is offered, and a tap once the chat has caught up opens it.
+     * Nothing was sent. The prompt offers Copy and Close; tapping the link again once the chat has caught up asks
+     * again.
      */
     data class CatchingUp(
         override val url: String,

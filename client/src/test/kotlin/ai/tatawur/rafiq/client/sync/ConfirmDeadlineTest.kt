@@ -2,8 +2,11 @@ package ai.tatawur.rafiq.client.sync
 
 import ai.tatawur.rafiq.client.SessionLoad
 import ai.tatawur.rafiq.client.SessionReducer
+import ai.tatawur.rafiq.protocol.Event
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -95,9 +98,56 @@ class ConfirmDeadlineTest {
         }
 
     @Test
-    fun a_busy_socket_after_a_failed_confirm_keeps_the_chat_live_and_ends_the_mark_in_time() =
+    fun an_old_backlog_replayed_slowly_keeps_the_mark_until_the_replay_is_over() =
         runTest {
-            // A long session whose socket replays an event every half second, never pausing long enough to be quiet.
+            // The socket replays a long, old history, an event every half second, never pausing long enough to be
+            // quiet until it ends. None of it is stamped near now.
+            val bridge = BacklogBridge(log, SESSION).apply { gate = CompletableDeferred() }
+            val source = ReplayingSource(log, frameGapMs = 500)
+            val repository = repository(bridge, cached(cachedUpTo), source = source)
+            val seen = mutableListOf<SessionLoad>()
+            backgroundScope.launch { repository.openSession(SESSION).collect { seen += it } }
+            advanceTimeBy(DEADLINE_MS)
+            runCurrent()
+            checkNotNull(bridge.gate).completeExceptionally(IOException("reset"))
+            val replayMs = (log.last().seq - cachedUpTo) * 500
+
+            advanceTimeBy(replayMs)
+            runCurrent()
+            val ready = seen.filterIsInstance<SessionLoad.Ready>()
+            assertTrue(ready.all { it.catchingUp }, "marked all through the replay")
+            assertEquals(log.last().seq, ready.last().state.lastSeq, "and live: every replayed event shows")
+
+            advanceTimeBy(QUIET_MS)
+            runCurrent()
+            assertEquals("Ready(${log.last().seq})", seen.last().describe(), "the mark ends once the socket is quiet")
+        }
+
+    @Test
+    fun a_live_event_after_a_failed_confirm_ends_the_mark_at_once() =
+        runTest {
+            // A busy agent: the socket's events are stamped as they happen, now on your server's clock.
+            val bridge = BacklogBridge(log, SESSION).apply { gate = CompletableDeferred() }
+            val source = StampingSource(log, frameGapMs = 500) { testScheduler.currentTime }
+            val repository = repository(bridge, cached(cachedUpTo), source = source)
+            val seen = mutableListOf<SessionLoad>()
+            backgroundScope.launch { repository.openSession(SESSION).collect { seen += it } }
+            advanceTimeBy(DEADLINE_MS)
+            runCurrent()
+            checkNotNull(bridge.gate).completeExceptionally(IOException("reset"))
+
+            advanceTimeBy(600)
+            runCurrent()
+
+            val last = assertIs<SessionLoad.Ready>(seen.last())
+            assertFalse(last.catchingUp, "caught up at the first live event")
+            assertEquals(cachedUpTo + 1, last.state.lastSeq)
+        }
+
+    @Test
+    fun a_socket_that_never_reaches_the_head_or_goes_quiet_ends_the_hold_at_the_cap() =
+        runTest {
+            // As when your phone's clock is far off from your server's: no event ever looks live.
             val long = FastOpenTest.turns(SESSION, count = 100)
             val bridge = BacklogBridge(long, SESSION).apply { gate = CompletableDeferred() }
             val store = InMemoryEventStore().apply { long.filter { it.seq <= cachedUpTo }.forEach { append(it) } }
@@ -108,15 +158,12 @@ class ConfirmDeadlineTest {
             runCurrent()
             checkNotNull(bridge.gate).completeExceptionally(IOException("reset"))
 
-            advanceTimeBy(HELD_STREAM_LIMIT_MS - 1)
-            val marked = seen.filterIsInstance<SessionLoad.Ready>().filter { it.catchingUp }.map { it.state.lastSeq }
-            assertTrue(marked.size > 2 && marked.last() > cachedUpTo, "the marked chat moves as events come: $marked")
+            advanceTimeBy(HELD_STREAM_CAP_MS - 1)
+            assertTrue(assertIs<SessionLoad.Ready>(seen.last()).catchingUp, "still marked before the cap")
 
             advanceTimeBy(1)
             runCurrent()
-            val last = assertIs<SessionLoad.Ready>(seen.last())
-            assertFalse(last.catchingUp, "the mark ends although the socket still talks")
-            assertTrue(last.state.lastSeq < long.last().seq, "the socket was still replaying")
+            assertFalse(assertIs<SessionLoad.Ready>(seen.last()).catchingUp)
         }
 
     @Test
@@ -228,6 +275,26 @@ class ConfirmDeadlineTest {
         random = Random(seed = 1),
     )
 
+    /** A socket that sends everything after `after`, [frameGapMs] apart, each stamped [now] as it goes out. */
+    private class StampingSource(
+        private val log: List<Event>,
+        private val frameGapMs: Long,
+        private val now: () -> Long,
+    ) : EventSource {
+        override fun open(
+            url: String,
+            token: String,
+        ) = flow {
+            emit(SocketFrame.Opened)
+            val after = url.substringAfter("after=").toLong()
+            log.filter { it.seq > after }.forEach {
+                delay(frameGapMs)
+                emit(SocketFrame.Text(it.copy(timestampMs = now()).line()))
+            }
+            awaitCancellation()
+        }
+    }
+
     /** A socket your server never answers on. */
     private class DownSource : EventSource {
         override fun open(
@@ -245,10 +312,12 @@ class ConfirmDeadlineTest {
     private companion object {
         const val SESSION = "ses_weather"
 
-        // Mirror SyncingSessionRepository's private CONFIRM_DEADLINE, REHOLD_LIMIT and HELD_STREAM_LIMIT: a change
+        // Mirror SyncingSessionRepository's private CONFIRM_DEADLINE, REHOLD_LIMIT, HELD_STREAM_CAP and QUIET_SOCKET:
+        // a change
         // there fails these tests.
         const val DEADLINE_MS = 1_500L
         const val REHOLD_LIMIT_MS = 1_500L
-        const val HELD_STREAM_LIMIT_MS = 5_000L
+        const val HELD_STREAM_CAP_MS = 30_000L
+        const val QUIET_MS = 1_500L
     }
 }

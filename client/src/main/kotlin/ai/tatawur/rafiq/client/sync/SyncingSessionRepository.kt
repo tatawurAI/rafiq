@@ -13,6 +13,7 @@ import ai.tatawur.rafiq.client.SessionRepository
 import ai.tatawur.rafiq.client.SessionScreenState
 import ai.tatawur.rafiq.client.SignInStart
 import ai.tatawur.rafiq.client.roomFor
+import ai.tatawur.rafiq.client.serverNowMs
 import ai.tatawur.rafiq.client.toListItems
 import ai.tatawur.rafiq.client.withoutValue
 import ai.tatawur.rafiq.protocol.Event
@@ -61,6 +62,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.absoluteValue
 import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -295,7 +297,8 @@ class SyncingSessionRepository(
             if (pairedAs == null) show(hold.release())
         }
         var quiet: Job? = null
-        // A socket that never pauses, as while a busy agent streams, would keep the quiet timer from ever running out.
+        // A socket that never pauses and never reaches the head, which only a phone clock more than [AT_HEAD] off from
+        // your server's can make, would otherwise hold the chat for good.
         var streamLimit: Job? = null
         val watch =
             object : SocketWatch {
@@ -305,7 +308,7 @@ class SyncingSessionRepository(
                     if (streamLimit == null) {
                         streamLimit =
                             launch {
-                                delay(HELD_STREAM_LIMIT)
+                                delay(HELD_STREAM_CAP)
                                 lock.withLock { show(hold.release()) }
                             }
                     }
@@ -344,7 +347,11 @@ class SyncingSessionRepository(
                     val commit: suspend (SessionScreenState) -> Unit = { next ->
                         state = next
                         kept.moved(paired.baseUrl)
-                        lock.withLock { show(hold.applied(next)) }
+                        // An event stamped about now is at the head of the log: the replay is over. A chat with no
+                        // stamped activity yet, as one started again from nothing, says nothing about it.
+                        val stamped = next.serverNowMs
+                        val atHead = stamped > 0 && (nowMs() - stamped).absoluteValue <= AT_HEAD.inWholeMilliseconds
+                        lock.withLock { show(hold.applied(next, atHead)) }
                     }
                     if (hold.holding) {
                         link.value = ConnectionState.Connecting
@@ -968,9 +975,14 @@ class SyncingSessionRepository(
         // pause longer, and the rest then arrives live.
         val QUIET_SOCKET = 1_500.milliseconds
 
-        // The longest a hold waits on a socket that keeps talking, counted from its first frame. Past it, the chat
-        // shows and moves on as events come, so a busy agent never keeps it on a spinner or marked as catching up.
-        val HELD_STREAM_LIMIT = 5.seconds
+        // How close to now an event's own stamp must be for it to be at the head of the log, live rather than
+        // replayed. A busy agent's events are, so a hold on its socket ends at its first event. Your phone's clock is
+        // compared with your server's stamps: both are usually set from the network, well within this.
+        val AT_HEAD = 2.seconds
+
+        // The longest a hold waits on a socket that keeps talking without reaching the head, counted from its first
+        // frame. Only a phone clock off from your server's by more than [AT_HEAD] can keep it from the head for good.
+        val HELD_STREAM_CAP = 30.seconds
 
         // How long a session's shared flow, and its socket, outlive the last collector, so a screen that comes straight
         // back, as after a configuration change, finds it running.

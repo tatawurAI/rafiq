@@ -54,12 +54,21 @@ internal class CatchUpHold(
     /**
      * An event was cached and folded into [next]. While held past the deadline with nothing shown yet, as when the
      * cache took longer to read than the deadline, the first chat there is shows as catching up.
+     *
+     * @param atHead the newest event is stamped about now, so it came live from your server and nothing older is
+     *   still to come: the hold ends, and a chat marked as catching up has caught up.
      */
-    fun applied(next: SessionScreenState): SessionLoad? {
+    fun applied(
+        next: SessionScreenState,
+        atHead: Boolean = false,
+    ): SessionLoad? {
         latest = next
         if (cachedAtOpen == null) cachedAtOpen = next.lastSeq > 0L
         return when {
             !holding -> SessionLoad.Ready(next)
+
+            // An event live from your server: the chat is where your server is, whatever was replayed before.
+            atHead -> release()
 
             // The chat is on screen as catching up: it stays live, so a busy agent never freezes it.
             staleShown -> SessionLoad.Ready(next, catchingUp = true)

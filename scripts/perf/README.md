@@ -8,17 +8,19 @@ The app talks to a fake bridge that replays one fixed long session, so every run
 
 | File | What it does |
 |---|---|
-| `fake-bridge.py` | Serves a fixed session of about 5k or 50k events, and streams a long markdown reply with two busy subagents on request. Standard library only. |
+| `fake-bridge.py` | Serves a fixed session of about 5k or 50k events, and streams a long markdown reply with two busy subagents on request. With `--extras` it also serves a Terminal and the cards the long session lacks. Standard library only. |
 | `run.sh` | Drives the phone: cold open, warm reopen after 3 s and 30 s, 60 s of streaming, scroll up and Load older, memory. Writes a markdown table. |
 | `summarize.py` | Makes the table and checks a budget file. |
 | `ui.py` | Finds text on the phone's screen. |
 | `build-tag.sh` | Builds the benchmark app of an older tag. |
 | `make-test-ca.sh` | For an emulator only: makes a throwaway certificate authority, so the app can trust the fake bridge over HTTPS. |
+| `wire-check.sh` | Checks that R8 left the wire format alone, inside the installed benchmark app. |
+| `capture-profile.sh` | Records the app's baseline profile, `android/src/main/baseline-prof.txt`. |
 | `budget.example` | A budget file to copy. |
 
 ## The benchmark build
 
-`./gradlew :android:assembleBenchmark` builds a release-like app. It is not debuggable, has no R8 yet, is signed with the debug key and can be profiled with `adb shell`. Its id is `ai.tatawur.rafiq.benchmark`, so it installs beside your real app and has its own pairing and data.
+`./gradlew :android:assembleBenchmark` builds a release-like app. It is not debuggable, runs through R8 and carries the baseline profile like a release, is signed with the debug key and can be profiled with `adb shell`. Its id is `ai.tatawur.rafiq.benchmark`, so it installs beside your real app and has its own pairing and data.
 
 The APK is at `android/build/outputs/apk/benchmark/android-benchmark.apk`.
 
@@ -75,6 +77,32 @@ Emulator numbers prove the script works. They are never a gate.
 5. Run `run.sh` with small counts, for example `--cold 2 --warm 2 --stream-seconds 10`.
 
 Do not build the APK you time on a phone with `-Prafiq.perfCa`.
+
+## Release build checks
+
+The release build runs through R8, which shrinks and renames the code. These checks need an emulator or a test phone, so CI does not run them. Run them after you change `android/proguard-rules.pro`, a library version, or the wire protocol.
+
+### The wire format after R8
+
+`wire-check.sh` installs the benchmark app and runs `WireCheck` inside it (`android/src/benchmark/kotlin/ai/tatawur/rafiq/perf/WireCheck.kt`). Because the check is part of the app, R8 shrinks it together with the app, and it runs exactly the code a release runs. It decodes every sample in `android/src/benchmark/assets/wire-samples.txt`, encodes it again and compares the fields. It fails when a sample decodes to an unknown payload, which is how a broken serializer shows in the app, and when a payload, content block or terminal message kind has no sample.
+
+1. `./gradlew :android:assembleBenchmark`
+2. `scripts/perf/wire-check.sh`. It prints `WIRE CHECK PASSED` and exits 0, or lists what failed and exits 1.
+
+When you add a payload kind or a wire type, add a sample line for it. The check tells you which one is missing.
+
+### A smoke run
+
+On an emulator, set up as in the smoke test above, but start the fake bridge with `--extras`. Pair, open the session, scroll up to the earlier conversation and Load older, then `curl -XPOST http://127.0.0.1:8742/perf/stream?seconds=20` for a streamed reply and `curl -XPOST http://127.0.0.1:8742/perf/extras` for an approval, a sign-in, a preview, open ports, a changed file and an image. Answer the approval and open Terminal. The Terminal screen is a secure window, so a screenshot of it is black: read it with `adb shell uiautomator dump` instead. If the app crashes, `adb logcat` shows the stack trace with renamed classes. Turn it back into source names with `retrace` from the SDK's `cmdline-tools` and the `mapping.txt` of that build: `retrace android/build/outputs/mapping/benchmark/mapping.txt crash.txt`.
+
+### The baseline profile
+
+`android/src/main/baseline-prof.txt` lists the classes and methods that run when you start the app to the session list, open a long session, scroll, Load older and watch a reply stream in. The build compiles it into the APK, and Android compiles that code ahead of time. Record it again after a large change to those paths:
+
+1. Set up the emulator and the fake bridge as in the smoke test, and pair the benchmark app.
+2. Build the benchmark app without R8: `./gradlew :android:assembleBenchmark -Prafiq.profileCapture=true -Prafiq.perfCa=<folder>/ca.pem`. A profile must name classes as the source does. R8 renames them in the release build through its mapping.
+3. `scripts/perf/capture-profile.sh`. It drives the journeys with `run.sh` three times, asks Android which code ran (Android 14 or later), and writes the file.
+4. Commit the new `baseline-prof.txt`.
 
 ## The fixture
 

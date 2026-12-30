@@ -82,10 +82,23 @@ android {
     }
 
     buildTypes {
+        // R8 shrinks, optimises and renames the code, and drops unused resources. proguard-rules.pro says what it
+        // must keep and why. Line numbers stay, so a crash report maps back through mapping.txt.
+        getByName("release") {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
         // A release build you can profile and install beside the real app, for the timings in scripts/perf. Same
-        // code and flags as release, no R8 yet, debug key, and `profileable` so Android's tools can read it.
+        // code, flags and R8 as release, debug key, and `profileable` so Android's tools can read it.
         create("benchmark") {
             initWith(getByName("release"))
+            // `-Prafiq.profileCapture=true` builds it without R8, for scripts/perf/capture-profile.sh: a baseline
+            // profile names classes and methods as the source does, and R8 rewrites it when it renames them.
+            if (providers.gradleProperty("rafiq.profileCapture").orNull == "true") {
+                isMinifyEnabled = false
+                isShrinkResources = false
+            }
             isDebuggable = false
             signingConfig = signingConfigs.getByName("debug")
             applicationIdSuffix = ".benchmark"
@@ -179,6 +192,10 @@ dependencies {
     implementation(libs.camera.lifecycle)
     implementation(libs.camera.view)
     implementation(libs.zxing.core)
+
+    // Installs the baseline profile (src/main/baseline-prof.txt) on phones whose app store does not, such as an
+    // APK installed by hand, and lets scripts/perf/capture-profile.sh ask the app to save its profile.
+    implementation(libs.profileinstaller)
 
     // JVM unit tests for the screens' state holders.
     testImplementation(testFixtures(project(":client")))

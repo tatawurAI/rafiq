@@ -1,0 +1,62 @@
+# Wire samples for MinifiedWireTest. Each line is a type name, a tab and one JSON value as the bridge or the app
+# writes it. Lines starting with # are comments.
+event	{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"session_updated","session":{"id":"s-1","agent":"example-agent","project_path":"/srv/projects/weather-app","title":"Add hourly forecast","status":"working","created_at_ms":1767225000000,"updated_at_ms":1767225600000,"terminal":false,"terminal_allowed":true,"available_modes":[]}}}
+event	{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"thread_updated","thread":{"id":"t-2","session_id":"s-1","parent_thread_id":"t-1","kind":"subagent","title":"Search the API docs","status":"done"}}}
+event	{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"message","id":"m-1","thread_id":"t-1","role":"user","content":[{"type":"image","uri":"data:image/png;base64,AAAA","mime_type":"image/png","alt_text":"A chart"}],"streaming":false}}
+event	{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"message_delta","message_id":"m-1","thread_id":"t-1","text":" more"}}
+event	{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"tool_call","id":"c-1","thread_id":"t-1","kind":"edit","input_summary":"Edit src/forecast.kt","output":"1 file changed","status":"completed"}}
+event	{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"approval_request","id":"a-1","tool_call_id":"c-2","description":"Run the test suite","options":[{"id":"o-1","kind":"allow_once","label":"Allow once"},{"id":"o-2","kind":"allow_always","label":"Always allow"},{"id":"o-3","kind":"deny","label":"Deny"}],"expires_at_ms":1767225900000,"detail":{"text":"npm test\nnpm run lint","line_count":2,"truncated":false,"session_rule":"Bash(npm test:*)"}}}
+event	{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"approval_resolved","id":"a-1","outcome":"selected","option_id":"o-1"}}
+event	{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"status_changed","thread_id":"t-1","state":"waiting_on_you","detail":"Needs approval"}}
+event	{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"auth_required","id":"au-1","provider":"example-provider","kind":"device_code","url":"https://example.com/device","code":"ABCD-1234"}}
+event	{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"auth_resolved","id":"au-1","outcome":"superseded"}}
+event	{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"preview_available","id":"p-1","url":"https://server.example.ts.net:3000","label":"docs-site","port":3000}}
+event	{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"preview_ended","id":"p-1"}}
+event	{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"session_ports_changed","ports":[{"port":5173,"label":"node on port 5173","preview_id":"p-2"},{"port":8000,"label":"python3 on port 8000"}]}}
+event	{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"file_changed","path":"src/forecast.kt","change_type":"modified","diff_ref":"d-1","git_status":" M"}}
+event	{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"turn_progress","thread_id":"t-1","phase":"running_step","current_step":"Bash: npm test","started_at_ms":1767225600000}}
+event	{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"prompt_delivery","client_id":"c-9","thread_id":"t-1","state":"not_delivered","code":"input_not_empty","message":"There is half-typed text in the terminal."}}
+event	{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"chat_incomplete","thread_id":"t-1","reason":"reply_mismatch"}}
+event	{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"conversation_started","thread_id":"t-1","reason":"clear"}}
+event	{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"message","id":"m-2","thread_id":"t-1","role":"agent","content":[{"type":"text","text":"Tests pass."},{"type":"markdown","markdown":"**Done**"}],"streaming":true}}
+event	{"session_id":"s-1","seq":7,"ts_ms":1767225600000,"payload":{"type":"approval_request","id":"a-2","tool_call_id":"c-3","description":"Pick a framework","options":[{"id":"o-1","kind":"allow_once","label":"Submit"}],"questions":[{"question":"Which one?","header":"Framework","options":[{"label":"Ktor","description":"Kotlin server"}],"multi_select":true}]}}
+session_summary	{"session":{"id":"s-1","agent":"example-agent","project_path":"/srv/projects/weather-app","title":"Add hourly forecast","status":"working","created_at_ms":1767225000000,"updated_at_ms":1767225600000,"terminal":true,"terminal_allowed":true,"permission_mode":"default","available_modes":[{"id":"default","name":"Default","description":"Asks first"}]},"last_seq":42,"last_line":"Tests pass.","open_approvals":[{"id":"a-1","tool_call_id":"c-2","description":"Run the test suite","options":[{"id":"o-1","kind":"allow_once","label":"Allow once"}],"expires_at_ms":1767225900000}]}
+session	{"id":"s-1","agent":"example-agent","project_path":"/srv/projects/weather-app","title":"Add hourly forecast","status":"working","created_at_ms":1767225000000,"updated_at_ms":1767225600000,"terminal":true,"terminal_allowed":true,"permission_mode":"default","available_modes":[{"id":"default","name":"Default","description":"Asks first"}]}
+session_backlog	{"events":[{"session_id":"s-1","seq":1,"ts_ms":1767225600000,"payload":{"type":"preview_ended","id":"p-1"}}],"last_seq":1,"more":true}
+agent_info	{"id":"example-agent"}
+projects_overview	{"recent":["/srv/projects/weather-app"],"roots":["/srv/projects"]}
+project_folder_listing	{"path":"/srv/projects","folders":["weather-app","docs-site"],"truncated":true}
+file_listing	{"path":"src","entries":[{"name":"forecast.kt","kind":"file","size_bytes":120,"link":true,"withheld":false}],"next_cursor":"c-2","truncated":true}
+file_content	{"path":"src/forecast.kt","size_bytes":120,"text":"fun main() {}","binary":false,"truncated":true}
+git_diff	{"scope":"staged","files":[{"path":"src/forecast.kt","old_path":"src/old.kt","change":"modified","additions":3,"deletions":1,"binary":false,"withheld":false}],"files_truncated":true,"patch":"@@ -1 +1 @@","truncated":true,"untracked":["notes.txt"],"untracked_truncated":true}
+uploaded_image	{"image_id":"i-1","mime_type":"image/png","size_bytes":2048,"expires_at_ms":1767225900000}
+hook_setup_preview	{"project_path":"/srv/projects/weather-app","target_file":".claude/settings.local.json","file_text":"{}","preview_hash":"h-1","events":["Stop"],"sends":"turn ends","installed":true,"git_exclude_offered":true}
+terminal_history	{"text":"line one\nline two","line_count":2,"cols":80,"alternate_screen":true}
+push_payload	{"v":1,"kind":"approval","session_id":"s-1","approval_id":"a-1"}
+pair_response	{"device_id":"d-1","name":"Example phone","token":"replace-with-a-long-random-value"}
+health	{"status":"ok","version":"0.2.0"}
+api_error	{"error":{"code":"device_revoked","message":"This device was removed."}}
+preview_open_response	{"url":"https://server.example.ts.net:3000/","expires_at_ms":1767225900000}
+port_preview_response	{"id":"p-2","url":"https://server.example.ts.net:5173/","label":"docs-site","port":5173}
+slots_busy_error	{"error":{"code":"slots_busy","message":"All four are in use."},"previews":[{"id":"p-1","session_id":"s-1","port":3000,"label":"weather-app","last_used_at_ms":1767225600000}]}
+sign_in_start_response	{"auth_id":"au-1"}
+sign_in_refused_error	{"error":{"code":"refused","message":"No relay."},"refusal":"relay_off"}
+auth_callback_response	{"delivered":true,"upstream_status":200}
+pair_request	{"code":"ABCD-EFGH"}
+create_session_request	{"agent":"example-agent","project_path":"/srv/projects/weather-app","title":"Add hourly forecast","mode_id":"default"}
+set_mode_request	{"mode_id":"default"}
+prompt_request	{"thread_id":"t-1","text":"Run the tests","client_id":"c-9","image_ids":["i-1"]}
+hook_setup_request	{"preview_hash":"h-1","add_git_exclude":true}
+approval_answer	{"option_id":"o-1","answers":{"Which one?":"Ktor"}}
+push_registration	{"endpoint":"https://push.example.com/up/abc","p256dh":"BKey","auth":"authsecret"}
+preview_open_request	{"path":"/docs/"}
+sign_in_request	{"url":"https://login.example.com/authorize"}
+auth_callback_request	{"url":"http://localhost:53682/callback?code=x"}
+terminal	{"type":"snapshot","cols":80,"rows":24,"cursor_x":3,"cursor_y":4,"modes":{"bracketed_paste":true,"app_cursor_keys":true,"mouse":true},"window":{"index":1,"name":"shell"}}
+terminal	{"type":"size","cols":100,"rows":30}
+terminal	{"type":"ended","reason":"session_closed"}
+terminal	{"type":"resize","cols":100,"rows":30}
+terminal	{"type":"list_windows"}
+terminal	{"type":"windows","windows":[{"index":0,"name":"agent"},{"index":1,"name":"shell"}],"shown":1}
+terminal	{"type":"select_window","index":1}
+terminal	{"type":"notice","code":"window_gone","message":"That window closed."}

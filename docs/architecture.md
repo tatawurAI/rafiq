@@ -334,6 +334,9 @@ The app is native Kotlin and Jetpack Compose, installed directly (no Play Store)
 | Fold posture | Jetpack WindowManager |
 | Push | UnifiedPush through ntfy, see [ADR 0010](adr/0010-push-transport.md) |
 | Content | Markdown and syntax highlighting, diff view, in-app browser |
+| Release build | R8 shrinks and renames the code, and a baseline profile ships with it |
+
+The release build runs through R8. `android/proguard-rules.pro` says what it keeps and why. The release workflow keeps R8's `mapping.txt` as a workflow artifact, so a crash report can be mapped back to source. `android/src/main/baseline-prof.txt` lists the code that runs when you start the app, open a long session, scroll and watch a reply stream in. Android compiles that code ahead of time, so those paths do not start out interpreted. `scripts/perf/README.md` says how to record the profile again and how to check the minified wire format on an emulator.
 
 ### Screens
 

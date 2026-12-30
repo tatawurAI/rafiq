@@ -13,9 +13,11 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -215,9 +217,9 @@ class SharedSessionFlowTest {
             backgroundScope.launch { repository.openSession(SESSION).collect {} }
             runCurrent()
 
-            // No time passes: whatever watches the credentials has not run yet.
+            // No time passes, and the view runs at once: whatever watches the credentials has not run yet.
             credentials.value = null
-            val first = repository.openSession(SESSION).first()
+            val first = withContext(UnconfinedTestDispatcher(testScheduler)) { repository.openSession(SESSION).first() }
 
             assertEquals("Loading", first.describe())
         }

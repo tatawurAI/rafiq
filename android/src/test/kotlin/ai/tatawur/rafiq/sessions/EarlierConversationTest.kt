@@ -144,7 +144,8 @@ class EarlierConversationTest {
                 assertEquals(0, readsStarted)
                 assertEquals(0, held)
             } finally {
-                listThread.shutdownNow()
+                // Not shutdownNow: an interrupt would fail a lookup the list thread may still make after the release.
+                listThread.shutdown()
             }
         }
 
@@ -457,7 +458,8 @@ class EarlierConversationTest {
                 assertEquals(0, readsStarted)
                 assertEquals(0, held)
             } finally {
-                list.shutdownNow()
+                // Not shutdownNow: an interrupt would fail a lookup the list thread may still make after the release.
+                list.shutdown()
             }
         }
 

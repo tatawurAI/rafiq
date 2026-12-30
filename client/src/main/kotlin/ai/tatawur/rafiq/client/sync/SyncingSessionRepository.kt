@@ -31,7 +31,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.ProducerScope
@@ -49,13 +48,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onCompletion
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -118,14 +114,8 @@ class SyncingSessionRepository(
         HistoryLoader(api, this.store, folds, { credentials.value?.baseUrl }, onApplied) { answer -> answer.noting() }
     private val opening = OpenSessions()
 
-    // Each session's one shared flow, keyed by the pairing it was opened for, so a new pairing never sees an old one's.
-    private val live = SharedByKey<LiveKey, SessionLoad>(scope, LIVE_STOP)
-
-    // The pairing the shared flows are opened for. Its generation moves on with every change of the credentials, a
-    // new token included, and only the generation goes into a key, never the token. Worked out from the credentials
-    // as they are at the moment of asking, never from a copy that may lag behind them.
-    private val pairingLock = Any()
-    private var pairing = Pairing(0, credentials.value)
+    // Each session's one shared flow, for the pairing it was opened for.
+    private val live = LiveSessions(scope, credentials, LIVE_STOP)
     private val prefetcher =
         BacklogPrefetcher(
             folds,
@@ -184,13 +174,6 @@ class SyncingSessionRepository(
             credentials.map { it?.baseUrl }.distinctUntilChanged().collect { baseUrl ->
                 folds.pairWith(baseUrl)
                 prefetcher.reset()
-            }
-        }
-        // A new pairing, or none, stops every session's flow of the one before, its socket included, at once.
-        scope.launch {
-            credentials.collect {
-                val now = currentPairing()
-                live.retire { key -> key.generation != now.generation }
             }
         }
         // One thread at most, so the background never takes more of the phone than one load needs.
@@ -264,44 +247,17 @@ class SyncingSessionRepository(
      * loads what is new in one request again and shows it in one state, and never goes back to the loading state once
      * it showed the chat.
      */
-    @OptIn(ExperimentalCoroutinesApi::class) // flatMapLatest
     override fun openSession(sessionId: String): Flow<SessionLoad> =
-        flow {
-            // The server whose chat this collector last showed. A new token for it starts a new flow, whose loading
-            // state this collector skips: it keeps the chat it has until the new flow is ready (ADR 0020).
-            var shownFrom: String? = null
-            credentials
-                .map { currentPairing() }
-                .distinctUntilChanged { old, new -> old.generation == new.generation }
-                .flatMapLatest { paired ->
-                    live
-                        .flow(LiveKey(sessionId, paired.generation), ::isCurrent) {
-                            channelFlow {
-                                opening.enter(sessionId)
-                                try {
-                                    showSession(sessionId, paired.credentials)
-                                } finally {
-                                    opening.leave(sessionId)
-                                }
-                            }.flowOn(work)
-                        }.filter { load ->
-                            load !is SessionLoad.Loading || shownFrom == null ||
-                                shownFrom != paired.credentials?.baseUrl
-                        }.onEach { load ->
-                            if (load is SessionLoad.Ready) shownFrom = paired.credentials?.baseUrl
-                        }
-                }.collect { emit(it) }
+        live.open(sessionId) { pairedAs ->
+            channelFlow {
+                opening.enter(sessionId)
+                try {
+                    showSession(sessionId, pairedAs)
+                } finally {
+                    opening.leave(sessionId)
+                }
+            }.flowOn(work)
         }
-
-    /** The pairing for the credentials as they are now, a new generation if they changed since last asked. */
-    private fun currentPairing(): Pairing =
-        synchronized(pairingLock) {
-            val paired = credentials.value
-            if (pairing.credentials != paired) pairing = Pairing(pairing.generation + 1, paired)
-            pairing
-        }
-
-    private fun isCurrent(key: LiveKey): Boolean = key.generation == currentPairing().generation
 
     /** The keys of the sessions' shared flows that run now, for tests that nothing is left behind. */
     internal fun liveKeys(): Set<LiveKey> = live.keys
@@ -1011,18 +967,6 @@ class SyncingSessionRepository(
         val STUCK_RETRY = 60.seconds
     }
 }
-
-/** One session's shared flow, opened for pairing [generation]. It holds no token, so printing it leaks none. */
-internal data class LiveKey(
-    val sessionId: String,
-    val generation: Int,
-)
-
-/** The credentials the app is paired with, and which change of them this is. */
-private class Pairing(
-    val generation: Int,
-    val credentials: BridgeCredentials?,
-)
 
 /** `wss://…/events?session=<id>&after=<seq>` for the bridge at [baseUrl]. */
 internal fun eventsUrl(

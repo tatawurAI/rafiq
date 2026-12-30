@@ -122,7 +122,9 @@ abstract class CacheDao {
 
     /**
      * Keeps [parts] as the fold snapshot of [sessionId] in place of its old one, then drops the snapshots written
-     * longest ago until the rest fit [limits]. A snapshot bigger than [limits] on its own is not kept.
+     * longest ago until the rest fit [limits]. A snapshot bigger than [limits] on its own is not kept, and neither is
+     * one whose event at [lastSeq] is not cached: checked in the same transaction, so a snapshot never outlives the
+     * events it covers, also when the session's events or the whole cache were dropped while it was encoded.
      */
     @Transaction
     open suspend fun replaceSnapshot(
@@ -133,12 +135,18 @@ abstract class CacheDao {
         limits: SnapshotLimits,
     ) {
         deleteSnapshot(sessionId)
-        if (parts.sumOf { it.size.toLong() } > limits.bytes) return
+        if (parts.sumOf { it.size.toLong() } > limits.bytes || !hasEvent(sessionId, lastSeq)) return
         val written = lastWritten() + 1
         putSnapshotParts(parts.mapIndexed { i, data -> SnapshotPartRow(sessionId, i, lastSeq, format, written, data) })
         val over = limits.over(snapshotSizes().map { it.sessionId to it.bytes })
         if (over.isNotEmpty()) deleteSnapshots(over)
     }
+
+    @Query("SELECT EXISTS(SELECT 1 FROM events WHERE session_id = :sessionId AND seq = :seq)")
+    abstract suspend fun hasEvent(
+        sessionId: String,
+        seq: Long,
+    ): Boolean
 
     @Query("SELECT COALESCE(MAX(written), 0) FROM fold_snapshots")
     abstract suspend fun lastWritten(): Long

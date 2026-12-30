@@ -41,11 +41,19 @@ class InMemoryEventStore : EventStore {
     ) {
         snapshotWrites++
         snapshots.remove(snapshot.sessionId)
-        if (snapshot.bytes.size > limits.bytes) return
+        if (snapshot.bytes.size > limits.bytes || (snapshot.sessionId to snapshot.lastSeq) !in events) return
         snapshots[snapshot.sessionId] = snapshot
         limits
             .over(snapshots.values.reversed().map { it.sessionId to it.bytes.size.toLong() })
             .forEach { snapshots.remove(it) }
+    }
+
+    /** Loses the cached events of [sessionId] after [afterSeq] and nothing else, as a damaged cache might. */
+    fun loseEvents(
+        sessionId: String,
+        afterSeq: Long = 0,
+    ) {
+        events.keys.removeAll { it.first == sessionId && it.second > afterSeq }
     }
 
     override suspend fun forgetSnapshot(sessionId: String) {

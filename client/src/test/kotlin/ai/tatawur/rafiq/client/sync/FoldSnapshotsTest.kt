@@ -11,12 +11,23 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import java.io.ByteArrayOutputStream
+import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -99,17 +110,70 @@ class FoldSnapshotsTest {
         }
 
     @Test
-    fun a_snapshot_ahead_of_the_cached_events_is_not_used() =
+    fun a_snapshot_with_a_renamed_or_missing_field_is_not_used() =
         runTest {
             val (store, stored) = cachedWithSnapshot()
-            // The snapshot outlived the events it covers, as when a write landed after the cache was dropped.
-            val shorter = InMemoryEventStore().apply { appendAll(LOG.take(40)) }
-            shorter.putSnapshot(stored, LIMITS)
-            val empty = InMemoryEventStore().apply { putSnapshot(stored, LIMITS) }
+            val json = Json.parseToJsonElement(GZIPInputStream(stored.bytes.inputStream()).reader().readText())
+            val state = json.jsonObject.getValue("state").jsonObject
+            val item =
+                state
+                    .getValue("timelines")
+                    .jsonObject
+                    .getValue("main")
+                    .jsonArray
+                    .first()
+                    .jsonObject
+            val changed =
+                listOf(
+                    // A field renamed: the snapshot holds a key this build does not write.
+                    state.renamed("conversation_starts", "conversation_begins"),
+                    // Required fields missing, at the top and in an item.
+                    state.without("session_id"),
+                    state.with("timelines", JsonObject(mapOf("main" to JsonArray(listOf(item.without("key")))))),
+                    // A field missing that has a default: the fold no longer reaches the event it claims to.
+                    state.without("last_seq"),
+                )
+            for (bad in changed) {
+                val body = JsonObject(json.jsonObject + ("state" to bad)).toString()
+                store.putSnapshot(StoredSnapshot(SESSION_ID, stored.lastSeq, stored.format, gzip(body)), LIMITS)
+
+                assertMiss(store)
+            }
+        }
+
+    @Test
+    fun a_field_added_or_renamed_in_a_persisted_class_changes_the_format() {
+        val shape = FoldSnapshots.shapeOf(Shape.serializer().descriptor)
+
+        assertNotEquals(shape, FoldSnapshots.shapeOf(Renamed.serializer().descriptor))
+        assertNotEquals(shape, FoldSnapshots.shapeOf(Added.serializer().descriptor))
+        assertTrue(FoldSnapshots.FORMAT.startsWith("fold-1/"))
+    }
+
+    @Test
+    fun a_snapshot_ahead_of_the_cached_events_is_not_used() =
+        runTest {
+            // The snapshot outlived the events it covers, as a damaged cache might leave it.
+            val (shorter, _) = cachedWithSnapshot()
+            shorter.loseEvents(SESSION_ID, afterSeq = 40)
+            val (empty, _) = cachedWithSnapshot()
+            empty.loseEvents(SESSION_ID)
+            val (whole, _) = cachedWithSnapshot()
 
             assertMiss(shorter)
             assertMiss(empty)
-            assertNotNull(snapshots(store).restore(SESSION_ID, store.lastSeq(SESSION_ID)))
+            assertNotNull(snapshots(whole).restore(SESSION_ID, whole.lastSeq(SESSION_ID)))
+        }
+
+    @Test
+    fun a_snapshot_is_not_kept_once_its_events_are_gone() =
+        runTest {
+            val (store, stored) = cachedWithSnapshot()
+            store.forgetSession(SESSION_ID)
+
+            store.putSnapshot(stored, LIMITS)
+
+            assertNull(store.snapshot(SESSION_ID))
         }
 
     @Test
@@ -266,6 +330,26 @@ class FoldSnapshotsTest {
         }
     }
 
+    // Three versions of one persisted class, under the same serial name, as two builds of the app would have it.
+    @Serializable
+    @SerialName("shape")
+    private class Shape(
+        @SerialName("seq") val seq: Long,
+    )
+
+    @Serializable
+    @SerialName("shape")
+    private class Renamed(
+        @SerialName("last_seq") val seq: Long,
+    )
+
+    @Serializable
+    @SerialName("shape")
+    private class Added(
+        @SerialName("seq") val seq: Long,
+        @SerialName("starts") val starts: List<Long> = emptyList(),
+    )
+
     private companion object {
         const val PAIRED = "https://bridge.example.ts.net"
         const val SESSION_ID = "ses_0"
@@ -295,6 +379,18 @@ class FoldSnapshotsTest {
                 .lines()
                 .filter { it.isNotBlank() }
                 .map { protocolJson.decodeFromString(Event.serializer(), it) }
+
+        fun JsonObject.without(key: String) = JsonObject(this - key)
+
+        fun JsonObject.with(
+            key: String,
+            value: JsonElement,
+        ) = JsonObject(this + (key to value))
+
+        fun JsonObject.renamed(
+            from: String,
+            to: String,
+        ) = JsonObject(this - from + (to to getValue(from)))
 
         fun gzip(text: String): ByteArray {
             val out = ByteArrayOutputStream()

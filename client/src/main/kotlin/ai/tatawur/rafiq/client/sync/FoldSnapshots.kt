@@ -13,10 +13,12 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromStream
 import kotlinx.serialization.json.encodeToStream
 import java.io.ByteArrayOutputStream
+import java.util.zip.CRC32
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 import kotlin.time.Duration
@@ -177,14 +179,15 @@ internal class FoldSnapshots(
 
     internal companion object {
         /**
-         * The snapshot's format. Raise it whenever the fold changes in a way an older snapshot does not have, such as
-         * a new field of [SessionScreenState] with no default that suits an old fold, or a reducer that folds the same
-         * events differently. The cache also throws away a snapshot written by another build of the app.
+         * The snapshot's format: a version, and a fingerprint of the shape of everything it holds ([shapeOf]), so a
+         * field added, renamed or removed in any persisted class gives another format. Raise the version whenever the
+         * fold changes in a way its shape does not show, such as a reducer that folds the same events differently.
+         * The cache also throws away a snapshot written by another build of the app.
          */
-        const val FORMAT = "fold-1"
+        val FORMAT = "fold-1/" + crc(shapeOf(SnapshotBody.serializer().descriptor))
 
         // Eight sessions, as many as SessionFolds keeps in memory. Compressed, a fold takes far less than its estimate:
-        // the 50,000-event session of the benchmark (FoldSnapshotBench) comes to well under a megabyte.
+        // the 50,000-event session of the benchmark (FoldSnapshotBench) comes to 1.3 MiB at most.
         val DEFAULT_LIMITS = SnapshotLimits(sessions = 8, bytes = 32L * 1024 * 1024)
 
         // A load's end and the view closing a moment later make one write, not two.
@@ -211,8 +214,31 @@ internal class FoldSnapshots(
                 null
             }
 
-        // The protocol's own settings, so the protocol types inside a fold encode as they do on the wire.
-        private val snapshotJson = Json(from = protocolJson) {}
+        // The protocol's own settings, so the protocol types inside a fold encode as they do on the wire, except that
+        // a key this build does not write makes the snapshot a miss instead of being skipped.
+        private val snapshotJson = Json(from = protocolJson) { ignoreUnknownKeys = false }
+
+        /**
+         * The shape of what [descriptor] encodes: every class's serial name, its fields' names and whether each is
+         * optional, and enum entries, all the way down. A class met again is named, not walked again.
+         */
+        @OptIn(ExperimentalSerializationApi::class)
+        fun shapeOf(
+            descriptor: SerialDescriptor,
+            seen: MutableSet<String> = mutableSetOf(),
+        ): String {
+            if (!seen.add(descriptor.serialName)) return descriptor.serialName
+            val elements =
+                (0 until descriptor.elementsCount).joinToString(",") { i ->
+                    val optional = if (descriptor.isElementOptional(i)) "?" else ""
+                    descriptor.getElementName(i) + optional + ":" + shapeOf(descriptor.getElementDescriptor(i), seen)
+                }
+            return "${descriptor.serialName}<${descriptor.kind}>($elements)"
+        }
+
+        private fun crc(text: String): String = CRC32().apply { update(text.toByteArray()) }.value.toString(HEX)
+
+        private const val HEX = 16
     }
 }
 

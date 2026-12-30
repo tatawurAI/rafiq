@@ -19,6 +19,29 @@ class RoomSnapshotTest {
     private val store = RoomEventStore(dao, build = "7-1765584000000")
     private val big = Random(7).nextBytes(SNAPSHOT_PART_BYTES * 2 + 100)
 
+    init {
+        // The events the snapshots below reach: a snapshot is kept only while its event is cached.
+        for ((sessionId, seq) in listOf(
+            "ses_weather" to 42L,
+            "ses_weather" to 1L,
+            "ses_weather" to 2L,
+            "ses_docs" to 9L,
+        )) {
+            dao.events += EventRow(sessionId, seq, seq, "{}")
+        }
+        for (sessionId in listOf("ses_a", "ses_b", "ses_c")) dao.events += EventRow(sessionId, 1, 1, "{}")
+    }
+
+    @Test
+    fun a_snapshot_whose_event_is_no_longer_cached_is_not_kept() =
+        runTest {
+            store.forgetSession("ses_weather")
+
+            store.putSnapshot(StoredSnapshot("ses_weather", 42, "fold-1", big), LIMITS)
+
+            assertNull(store.snapshot("ses_weather"))
+        }
+
     @Test
     fun a_snapshot_bigger_than_one_row_reads_back_whole() =
         runTest {
@@ -115,6 +138,11 @@ private class MemoryCacheDao : CacheDao() {
     override suspend fun deleteEvents(sessionId: String) {
         events.removeAll { it.sessionId == sessionId }
     }
+
+    override suspend fun hasEvent(
+        sessionId: String,
+        seq: Long,
+    ) = events.any { it.sessionId == sessionId && it.seq == seq }
 
     override suspend fun snapshotParts(sessionId: String) =
         parts.filter { it.sessionId == sessionId }.sortedBy { it.part }

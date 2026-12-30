@@ -68,6 +68,7 @@ interface EventStore {
     /**
      * Keeps [snapshot] in place of its session's, in one write, then drops the snapshots written longest ago until
      * the rest fit [limits]. A snapshot bigger than [limits] on its own is not kept, and its session's old one goes.
+     * Neither is one whose event at its `seq` is not cached when it is written: a snapshot never outlives its events.
      */
     suspend fun putSnapshot(
         snapshot: StoredSnapshot,

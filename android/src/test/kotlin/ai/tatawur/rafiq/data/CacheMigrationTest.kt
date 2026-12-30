@@ -17,18 +17,32 @@ import kotlin.test.assertEquals
  */
 class CacheMigrationTest {
     @Test
-    fun a_version_1_cache_gains_the_fold_snapshots_and_keeps_its_events() {
+    fun a_version_1_cache_gains_the_fold_snapshots_and_keeps_its_events_and_list() {
         sqlite().use { db ->
             db.create(schema(1))
-            db.run(
-                "INSERT INTO events (session_id, seq, ts_ms, payload_json) " +
-                    "VALUES ('ses_weather', 1, 1765584000000, '{\"type\":\"file_changed\",\"path\":\"a.kt\"}')",
-            )
+            for (seq in 1..3) {
+                db.run(
+                    "INSERT INTO events (session_id, seq, ts_ms, payload_json) " +
+                        "VALUES ('ses_weather', $seq, ${1_765_584_000_000L + seq}, '$PAYLOAD')",
+                )
+            }
+            db.run("INSERT INTO summaries (session_id, summary_json) VALUES ('ses_weather', '{}')")
 
             CacheDatabase.MIGRATION_1_2_SQL.forEach { db.run(it) }
 
             assertEquals(sqlite().use { it.create(schema(2)).tables() }, db.tables())
-            assertEquals(1, db.count("SELECT COUNT(*) FROM events WHERE session_id = 'ses_weather'"))
+            assertEquals(
+                listOf("1 $PAYLOAD", "2 $PAYLOAD", "3 $PAYLOAD"),
+                db.query("SELECT seq, payload_json FROM events WHERE session_id = 'ses_weather' ORDER BY seq") {
+                    "${it.getLong(1)} ${it.getString(2)}"
+                },
+            )
+            assertEquals(1, db.count("SELECT COUNT(*) FROM summaries"))
+            db.run(
+                "INSERT INTO fold_snapshots (session_id, part, last_seq, format, written, data) " +
+                    "VALUES ('ses_weather', 0, 3, 'fold-1', 1, x'00')",
+            )
+            assertEquals(1, db.count("SELECT COUNT(*) FROM fold_snapshots"))
         }
     }
 
@@ -68,6 +82,10 @@ class CacheMigrationTest {
     }
 
     private fun Connection.count(sql: String): Int = query(sql) { it.getInt(1) }.single()
+
+    private companion object {
+        const val PAYLOAD = """{"type":"file_changed","path":"src/forecast.kt"}"""
+    }
 
     private fun <T> Connection.query(
         sql: String,

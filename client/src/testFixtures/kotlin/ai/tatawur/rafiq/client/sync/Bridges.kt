@@ -73,3 +73,14 @@ class ReplayingSource(
         awaitCancellation()
     }
 }
+
+/** A bridge's socket that opens and then has nothing to say. */
+class IdleSource : EventSource {
+    override fun open(
+        url: String,
+        token: String,
+    ) = flow {
+        emit(SocketFrame.Opened)
+        awaitCancellation()
+    }
+}

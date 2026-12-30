@@ -12,11 +12,12 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The latest fold of each session used recently, with the `seq` it reached, so opening a session again does not
  * fold its whole cached history: only the events cached after that `seq` are folded on top (ADR 0022). Everything
- * that applies events for a session keeps its fold here with [put].
+ * that applies events for a session keeps its fold here with [put], when a load ends and when it stops streaming.
  *
  * The folds live as long as the process, so a change to [SessionReducer] in a new build always starts from a full
  * fold. Each fold belongs to the server it came from: [pairWith] forgets every fold when the app pairs with another
@@ -40,6 +41,13 @@ internal class SessionFolds(
     private val folds = LinkedHashMap<String, Kept>(capacity, LOAD_FACTOR, true)
     private var totalBytes = 0L
     private val loaders = mutableMapOf<String, Loader>()
+    private val walks = AtomicInteger()
+
+    /**
+     * How many times [put] has walked a whole fold to estimate its size. A walk costs as much as the chat is long,
+     * so it belongs at the end of a load, not on every event.
+     */
+    val sizeWalks: Int get() = walks.get()
 
     /**
      * The fold of everything cached for [sessionId]: the kept fold with the cached events after it applied, or a
@@ -71,6 +79,7 @@ internal class SessionFolds(
         state: SessionScreenState,
         pairedWith: String?,
     ) {
+        walks.incrementAndGet()
         val bytes = state.estimatedBytes()
         synchronized(guard) {
             val further = folds[state.sessionId]?.let { it.state.lastSeq > state.lastSeq } == true

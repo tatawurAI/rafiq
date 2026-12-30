@@ -57,19 +57,29 @@ class BridgeApi(
         call(HttpMethod.GET, "/sessions/summaries", null, ListSerializer(SessionSummary.serializer()))
 
     /**
-     * `GET /sessions/{id}/events`: the session's stored events after [afterSeq], in one answer. A bridge from before
-     * this route answers [CommandResult.NotFound].
+     * `GET /sessions/{id}/events`: the session's stored events after [afterSeq], in one answer. Only a bridge from
+     * before this route answers [CommandResult.NotFound]. A session your server does not know, or will not show now,
+     * comes back as [CommandResult.Failed] with its code, such as `session_not_found`, so it never reads as a missing
+     * route.
      */
     suspend fun backlog(
         sessionId: String,
         afterSeq: Long,
-    ): CommandResult<SessionBacklog> =
-        call(
-            HttpMethod.GET,
-            "/sessions/${segment(sessionId)}/events?after=$afterSeq",
-            null,
-            SessionBacklog.serializer(),
-        )
+    ): CommandResult<SessionBacklog> {
+        val response =
+            when (val sent = send(HttpMethod.GET, "/sessions/${segment(sessionId)}/events?after=$afterSeq", null)) {
+                is Sent.Answered -> sent.response
+                is Sent.NotSent -> return sent.reason
+            }
+        return when {
+            response.status in SUCCESS -> decode(response.body, SessionBacklog.serializer())
+
+            // A 404 with a code is the route's own refusal. Without one, the route is missing: an older server.
+            response.status == NOT_FOUND && errorCode(response) != null -> otherNotFound(response)
+
+            else -> failure(response)
+        }
+    }
 
     /** `GET /agents`, as the agent ids. */
     suspend fun agents(): CommandResult<List<String>> =

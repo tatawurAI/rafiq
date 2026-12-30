@@ -6,6 +6,7 @@ import ai.tatawur.rafiq.client.SessionRepository
 import ai.tatawur.rafiq.client.pairing.DevicePairingApi
 import ai.tatawur.rafiq.client.sync.BridgeApi
 import ai.tatawur.rafiq.client.sync.PairingProbe
+import ai.tatawur.rafiq.client.sync.SyncFailure
 import ai.tatawur.rafiq.client.sync.SyncingSessionRepository
 import ai.tatawur.rafiq.files.BridgeProjectFiles
 import ai.tatawur.rafiq.files.ProjectFiles
@@ -129,6 +130,7 @@ class AppContainer(
             nowMs = System::currentTimeMillis,
             onApplied = if (application.isDebuggable()) { event -> logApplied(event) } else { _ -> },
             onRejected = if (application.isDebuggable()) { status -> logRejected(status) } else { _ -> },
+            onFailed = { failure -> logFailed(failure, application.isDebuggable()) },
         )
 
     /** A session's project files and changes, read from the paired bridge (#22). Refusals reach [sessions]. */
@@ -141,12 +143,28 @@ class AppContainer(
 
         const val LINK_TAG = "RafiqLink"
 
+        const val SYNC_TAG = "RafiqSync"
+
         fun logApplied(event: Event) {
             Log.d(SEQ_TAG, "session=${event.sessionId} seq=${event.seq}")
         }
 
         fun logRejected(status: Int) {
             Log.d(LINK_TAG, "The bridge refused the socket with HTTP $status: it does not accept this host or origin.")
+        }
+
+        // Ids, a seq and an exception class only: never an event's content.
+        fun logFailed(
+            failure: SyncFailure,
+            debuggable: Boolean,
+        ) {
+            val line = "${failure.kind} session=${failure.sessionId} seq=${failure.seq} error=${failure.error}"
+            when {
+                failure.kind != SyncFailure.Kind.BACKGROUND -> Log.w(SYNC_TAG, line)
+
+                // A background load fails quietly and is tried again later, so only a debug build says so.
+                debuggable -> Log.d(SYNC_TAG, line)
+            }
         }
 
         fun Context.isDebuggable(): Boolean = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0

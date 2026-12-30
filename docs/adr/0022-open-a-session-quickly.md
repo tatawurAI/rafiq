@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed, 2026-12-21. Amends [ADR 0020](0020-load-a-session-in-one-request.md): the request at open starts from a kept fold, and the loading state shows no spinner at first. Amended by [ADR 0023](0023-keep-only-the-current-conversation.md): a fold reads the cache in pages and holds only the current conversation, so a long session fits the budget.
+Proposed, 2026-12-21. Amends [ADR 0020](0020-load-a-session-in-one-request.md): the request at open starts from a kept fold, and the loading state shows no spinner at first. Amended by [ADR 0023](0023-keep-only-the-current-conversation.md): a fold reads the cache in pages and holds only the current conversation, so a long session fits the budget. Amended on 2026-12-30: a kept fold is also kept in the cache, so it outlives the app's process. See "Amendment: a fold that outlives the process" below.
 
 ## Context
 
@@ -22,10 +22,23 @@ The maintainer has ruled out drawing a chat that may be behind and letting it ca
 - **A cache that fails.** When the cache cannot be read or written while a session opens, the app drops that session's cached history and fold, logs it, and carries on as after a load that ended short: the chat it has in memory, then the socket. The next open loads the history again. An event that keeps failing to apply on the socket, three times in a row, is logged once and then tried less often instead of being replayed at once: at the longest backoff when the cache cannot store it, since a full disk or a busy database can pass, and once a minute when anything else fails, such as the reducer. Until the next try the banner shows the link as offline, with the chat as far as it got.
 - **Out of reach.** When your server cannot be reached, or the bridge has no such route, the app does as ADR 0020 decides: the cached chat and the banner, or the socket's replay.
 
+## Amendment: a fold that outlives the process
+
+Android ends the app's process when it is in the background for a while, and the first open of each session after that folded its whole cache again. With ADR 0023 a kept fold holds one conversation, so it is small enough to write and read back quickly. This replaces "the folds live as long as the app's process" in the decision above, and the alternative "Persist the folded chat" below.
+
+- **What is kept.** Each fold that is kept in memory is also written to the cache, with the `seq` it reached and the cached event at that `seq`. It holds what the kept fold holds: the current conversation and what the session needs to resume (ADR 0023). A fold too big to keep in memory is not written either.
+- **When.** A write runs off the screen's thread, 3 seconds after a fold is kept, and at most once every 30 seconds for one session. It is never made per event. The fold is kept when a load ends and when the view closes, as above.
+- **Atomic, and never ahead.** A snapshot is written in one transaction, only once the event it reached is cached. It is stored in parts of 512 KiB, since Android cannot read a bigger row.
+- **Bounded.** The cache keeps the snapshots of eight sessions, about 32 MiB in all, compressed. The ones written longest ago go first.
+- **Used only when it matches.** The first open with no kept fold reads the session's snapshot. It is used only when its format is this build's, it decodes, and the event at its `seq` is still cached as it was. Otherwise it is dropped and the cache folded from the start, as before. So a snapshot from another build, with a reducer that may fold differently, is never used. Neither is one ahead of a cache that was dropped, nor one from a log your server has since reset.
+- **Dropped with the cache.** Dropping a session's cache, and unpairing or pairing with another server, drop its snapshot in the same transaction. A write on its way when the cache is dropped does not land.
+
+On the JVM, for a 50,000-event session of 21 conversations, the first open after a restart takes about 8 ms from the snapshot against about 220 ms to fold the whole cache.
+
 ## Consequences
 
 - Every open makes one request. With a current cache, on the emulator over a loopback link, the open took 67 to 75 ms from the tap's handling to the first frame of the chat, with no spinner. Over a slow link the open waits one round trip, and the spinner shows only after 150 ms.
-- After the app restarts, the first open of each session folds its whole cache once, off the screen's thread: about 460 ms for the 6,402-event session, with no skipped frames.
+- After the app restarts, the first open of each session folds only the events after its snapshot. A session with no snapshot that can be used folds its whole cache once, off the screen's thread: about 460 ms for the 6,402-event session, with no skipped frames.
 - The app makes more requests while the list is on screen: one per changed session among the five that it has cached, after an answer that saw the change. Each asks only for the events after what the app has, so it is small.
 - The first open of a session the app has never cached loads its whole history then, as ADR 0020 decides.
 - The phone holds up to about 32 MiB of folded chats.

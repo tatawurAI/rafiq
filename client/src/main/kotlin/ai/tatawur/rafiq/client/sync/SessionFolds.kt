@@ -19,21 +19,24 @@ import java.util.concurrent.atomic.AtomicInteger
  * fold its whole cached history: only the events cached after that `seq` are folded on top (ADR 0022). Everything
  * that applies events for a session keeps its fold here with [put], when a load ends and when it stops streaming.
  *
- * The folds live as long as the process, so a change to [SessionReducer] in a new build always starts from a full
- * fold. Each fold belongs to the server it came from: [pairWith] forgets every fold when the app pairs with another
- * server or unpairs, and a [put] stamped with any other server is dropped, so a load that finishes after the change
- * cannot bring an old server's chat back.
+ * The folds live as long as the process. With [snapshots], each kept fold is also written to the cache, and the first
+ * open after the process ended starts from it. A snapshot from another build is not used, so a change to
+ * [SessionReducer] in a new build still starts from a full fold. Each fold belongs to the server it came from:
+ * [pairWith] forgets every fold when the app pairs with another server or unpairs, and a [put] stamped with any other
+ * server is dropped, so a load that finishes after the change cannot bring an old server's chat back.
  *
  * @param pairing the `baseUrl` of the server paired when the folds start, or null for none.
  * @param capacity how many sessions keep their fold.
  * @param budgetBytes about how much memory the kept folds may hold together, by [estimatedBytes]. The least recently
  *   used fold is dropped first, and its next open folds from the cache again.
+ * @param snapshots where kept folds are also written, so they outlive the process, or null to keep them in memory only.
  */
 internal class SessionFolds(
     private val store: EventStore,
     pairing: String?,
     private val capacity: Int = DEFAULT_CAPACITY,
     private val budgetBytes: Long = DEFAULT_BUDGET_BYTES,
+    private val snapshots: FoldSnapshots? = null,
 ) {
     // Guards everything below. Held only for a map lookup or update, never across a suspension.
     private val guard = Any()
@@ -50,18 +53,21 @@ internal class SessionFolds(
     val sizeWalks: Int get() = walks.get()
 
     /**
-     * The fold of everything cached for [sessionId]: the kept fold with the cached events after it applied, or a
-     * full fold of the cache when none is kept or the cache no longer reaches the kept fold. Either way the cache is
-     * read a page at a time ([foldCached]). Stops at the first gap, as [SessionReducer.fold] does. [pairedWith] is the
-     * server the cache belongs to.
+     * The fold of everything cached for [sessionId]: the kept fold with the cached events after it applied, else the
+     * session's snapshot in the cache with them ([FoldSnapshots.restore]), or a full fold of the cache when there is
+     * neither or the cache no longer reaches them. Either way the cache is read a page at a time ([foldCached]). Stops
+     * at the first gap, as [SessionReducer.fold] does. [pairedWith] is the server the cache belongs to.
      */
     suspend fun current(
         sessionId: String,
         pairedWith: String?,
     ): SessionScreenState {
-        val kept = peek(sessionId)
+        val cachedTo = store.lastSeq(sessionId)
         // A cache that lost rows the fold has, as when it was cleared, no longer backs the fold.
-        val base = if (kept == null || store.lastSeq(sessionId) < kept.lastSeq) SessionScreenState(sessionId) else kept
+        val base =
+            peek(sessionId)?.takeIf { it.lastSeq <= cachedTo }
+                ?: snapshots?.restore(sessionId, cachedTo)
+                ?: SessionScreenState(sessionId)
         val state = store.foldCached(base)
         put(state, pairedWith)
         return state
@@ -74,6 +80,8 @@ internal class SessionFolds(
      * Keeps [state] as its session's fold, unless a fold that reached further is kept already, or [pairedWith] is not
      * the server the folds belong to now. A fold bigger than the whole budget is not kept at all, and an older fold of
      * its session goes too: keeping it would hold more than the budget allows, and its next open folds the cache again.
+     * A fold that is kept is also written to the cache a little later ([FoldSnapshots.save]). One too big to keep is
+     * not: restoring it would hold as much and take about as long as folding the cache.
      */
     fun put(
         state: SessionScreenState,
@@ -94,11 +102,13 @@ internal class SessionFolds(
                 folds.remove(oldest)?.let { totalBytes -= it.bytes }
             }
         }
+        if (bytes <= budgetBytes) snapshots?.save(state)
     }
 
-    /** Forgets the fold of [sessionId], as when its cache is thrown away. */
+    /** Forgets the fold of [sessionId], and any write of its snapshot on its way, as when its cache is thrown away. */
     fun forget(sessionId: String) {
         synchronized(guard) { folds.remove(sessionId)?.let { totalBytes -= it.bytes } }
+        snapshots?.forget(sessionId)
     }
 
     /** The folds now belong to [baseUrl]. A different server, or none, forgets every fold first. */
@@ -109,6 +119,7 @@ internal class SessionFolds(
             folds.clear()
             totalBytes = 0
         }
+        snapshots?.forgetAll()
     }
 
     /**

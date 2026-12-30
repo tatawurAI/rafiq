@@ -137,6 +137,11 @@ kotlin {
     }
 }
 
+// Room writes the cache's schema for each version here, and CacheMigrationTest checks each migration against them.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     implementation(project(":client"))
 
@@ -186,6 +191,8 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
+    // The cache's migrations run against a real SQLite on the JVM.
+    testImplementation(libs.sqlite.jdbc)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 

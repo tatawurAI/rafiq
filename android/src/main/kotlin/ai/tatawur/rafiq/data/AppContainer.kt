@@ -27,7 +27,6 @@ import android.util.Log
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStore
-import androidx.room.Room
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -61,14 +60,7 @@ class AppContainer(
             scope.launch { storedPairing.deviceRevoked(token) }
         }
     private val transport = OkHttpTransport(restClient)
-    private val cache =
-        RoomEventStore(
-            Room
-                .databaseBuilder(application, CacheDatabase::class.java, "rafiq-cache.db")
-                .fallbackToDestructiveMigration(dropAllTables = true)
-                .build()
-                .cache(),
-        )
+    private val cache = RoomEventStore.open(application)
     private val storedPairing: StoredPairingRepository =
         StoredPairingRepository(
             prefs = application.pairingStore,

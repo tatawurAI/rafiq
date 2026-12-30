@@ -107,7 +107,8 @@ class SyncingSessionRepository(
     private val api = BridgeApi(http) { credentials.value }
     private val backoff = Backoff(random)
     private val link = MutableStateFlow<ConnectionState>(ConnectionState.Connecting)
-    private val folds = SessionFolds(this.store, credentials.value?.baseUrl)
+    private val folds =
+        SessionFolds(this.store, credentials.value?.baseUrl, snapshots = FoldSnapshots(this.store, scope, work))
     private val loader =
         HistoryLoader(api, this.store, folds, { credentials.value?.baseUrl }, onApplied) { answer -> answer.noting() }
     private val opening = OpenSessions()

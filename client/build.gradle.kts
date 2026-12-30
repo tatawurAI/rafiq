@@ -4,6 +4,8 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 // the repository contract the screens use. Pure Kotlin/JVM, so its tests run fast on any JDK.
 plugins {
     alias(libs.plugins.kotlin.jvm)
+    // The fold snapshot the app keeps in its cache (ADR 0022) is the screen state, serialised.
+    alias(libs.plugins.kotlin.serialization)
     `java-test-fixtures`
 }
 

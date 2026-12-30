@@ -25,6 +25,7 @@ data class BridgeCredentials(
 }
 
 /** The app's offline copy of what the bridge sent. Every flow in the app starts from it. */
+@Suppress("TooManyFunctions") // One cache: its events, fold snapshots and session list share one store and its drops.
 interface EventStore {
     /**
      * Every cached event of [sessionId], in `seq` order. A long history does not fit in memory at once, so the app
@@ -52,8 +53,29 @@ interface EventStore {
     /** The highest cached `seq` of [sessionId], or 0 when none is cached. */
     suspend fun lastSeq(sessionId: String): Long = events(sessionId).lastOrNull()?.seq ?: 0
 
-    /** Forgets every cached event of [sessionId], as when your server's log for it no longer matches the cache. */
+    /**
+     * Forgets every cached event of [sessionId], as when your server's log for it no longer matches the cache, and its
+     * fold snapshot with them.
+     */
     suspend fun forgetSession(sessionId: String)
+
+    /**
+     * The fold snapshot of [sessionId] as [putSnapshot] kept it, or null for none (ADR 0022). A store that keeps none
+     * returns null, and every first open after a restart folds the cache from the start.
+     */
+    suspend fun snapshot(sessionId: String): StoredSnapshot? = null
+
+    /**
+     * Keeps [snapshot] in place of its session's, in one write, then drops the snapshots written longest ago until
+     * the rest fit [limits]. A snapshot bigger than [limits] on its own is not kept, and its session's old one goes.
+     */
+    suspend fun putSnapshot(
+        snapshot: StoredSnapshot,
+        limits: SnapshotLimits,
+    ) = Unit
+
+    /** Drops the fold snapshot of [sessionId] alone, as when it can no longer be read. */
+    suspend fun forgetSnapshot(sessionId: String) = Unit
 
     /** Caches [event]. Storing the same `(session, seq)` again replaces it, so a replay is harmless. */
     suspend fun append(event: Event)
@@ -67,8 +89,47 @@ interface EventStore {
     /** Replaces the cached session list with [summaries]. */
     suspend fun replaceSummaries(summaries: List<SessionSummary>)
 
-    /** Forgets everything, for unpairing. */
+    /** Forgets everything, fold snapshots included, for unpairing. */
     suspend fun clear()
+}
+
+/**
+ * A session's fold as the cache keeps it across a restart of the app (ADR 0022). The store does not read [bytes]:
+ * [FoldSnapshots] writes and checks them.
+ *
+ * @property lastSeq the newest event `seq` the fold covers.
+ * @property format what [bytes] hold, as [FoldSnapshots] names it. Any other format is thrown away unread.
+ */
+class StoredSnapshot(
+    val sessionId: String,
+    val lastSeq: Long,
+    val format: String,
+    val bytes: ByteArray,
+) {
+    override fun toString(): String = "StoredSnapshot($sessionId, lastSeq=$lastSeq, $format, ${bytes.size} bytes)"
+}
+
+/**
+ * How many fold snapshots the cache keeps, and how many bytes they may hold together. The ones written longest ago go
+ * first.
+ */
+data class SnapshotLimits(
+    val sessions: Int,
+    val bytes: Long,
+) {
+    /**
+     * The sessions to drop from [sizes], each session with its snapshot's size in bytes, the most recently written
+     * first, so the rest fit these limits.
+     */
+    fun over(sizes: List<Pair<String, Long>>): List<String> {
+        var total = 0L
+        val kept =
+            sizes.take(sessions).takeWhile { (_, size) ->
+                total += size
+                total <= bytes
+            }
+        return sizes.drop(kept.size).map { it.first }
+    }
 }
 
 /** The HTTP verbs the bridge's routes use. */

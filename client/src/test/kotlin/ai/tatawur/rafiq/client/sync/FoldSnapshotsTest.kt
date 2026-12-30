@@ -1,0 +1,300 @@
+package ai.tatawur.rafiq.client.sync
+
+import ai.tatawur.rafiq.client.LongSession
+import ai.tatawur.rafiq.client.SessionReducer
+import ai.tatawur.rafiq.client.SessionScreenState
+import ai.tatawur.rafiq.protocol.Event
+import ai.tatawur.rafiq.protocol.protocolJson
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import java.io.ByteArrayOutputStream
+import java.util.zip.GZIPOutputStream
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+
+/**
+ * The fold snapshot in the cache (ADR 0022): a fold restored from it and the events cached after it equal a full fold,
+ * and a snapshot that cannot be trusted is never used.
+ */
+@OptIn(ExperimentalCoroutinesApi::class) // advanceUntilIdle lets the snapshot writer run.
+class FoldSnapshotsTest {
+    @Test
+    fun a_snapshot_with_the_events_after_it_equals_a_full_fold_wherever_it_was_cut() =
+        runTest {
+            for ((name, log) in logs()) {
+                val sessionId = log.first().sessionId
+                val full = SessionReducer.fold(sessionId, log)
+                for (cut in cuts(log.size)) {
+                    val store = InMemoryEventStore().apply { appendAll(log) }
+                    snapshots(store).save(SessionReducer.fold(sessionId, log.take(cut)))
+                    advanceUntilIdle()
+
+                    val restored = snapshots(store).restore(sessionId, store.lastSeq(sessionId))
+
+                    assertNotNull(restored, "$name cut at $cut")
+                    val folded = store.foldCached(restored)
+                    assertEquals(full, folded, "$name cut at $cut")
+                    for (threadId in full.earlier.keys) {
+                        assertEquals(
+                            store.earlierHistory(full, threadId),
+                            store.earlierHistory(folded, threadId),
+                            "$name cut at $cut, earlier conversations of $threadId",
+                        )
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun after_a_restart_the_first_open_folds_only_the_events_after_the_snapshot() =
+        runTest {
+            val log = LongSession.events(3_000, conversations = 5)
+            val store = PageReads(InMemoryEventStore().apply { appendAll(log.take(2_000)) })
+            val before = SessionFolds(GuardedEventStore(store), PAIRED, snapshots = snapshots(store))
+            before.current(LongSession.SESSION_ID, PAIRED)
+            advanceUntilIdle()
+            store.appendAll(log.drop(2_000))
+            store.readFrom.clear()
+
+            // A new process: nothing in memory, the same cache.
+            val after = SessionFolds(GuardedEventStore(store), PAIRED, snapshots = snapshots(store))
+            val state = after.current(LongSession.SESSION_ID, PAIRED)
+
+            assertEquals(SessionReducer.fold(LongSession.SESSION_ID, log), state)
+            assertEquals(2_000L, store.readFrom.min(), "the open read the cache from the snapshot on")
+        }
+
+    @Test
+    fun a_snapshot_in_another_format_is_not_used_and_is_dropped() =
+        runTest {
+            val (store, stored) = cachedWithSnapshot()
+            store.putSnapshot(StoredSnapshot(stored.sessionId, stored.lastSeq, "fold-0", stored.bytes), LIMITS)
+
+            assertMiss(store)
+        }
+
+    @Test
+    fun a_snapshot_that_does_not_decode_is_not_used_and_is_dropped() =
+        runTest {
+            val (store, stored) = cachedWithSnapshot()
+            val broken =
+                listOf(
+                    stored.bytes.copyOf(stored.bytes.size / 2),
+                    "not a snapshot".toByteArray(),
+                    gzip("""{"anchor":{}}"""),
+                    ByteArray(0),
+                )
+            for (bytes in broken) {
+                store.putSnapshot(StoredSnapshot(stored.sessionId, stored.lastSeq, stored.format, bytes), LIMITS)
+
+                assertMiss(store)
+            }
+        }
+
+    @Test
+    fun a_snapshot_ahead_of_the_cached_events_is_not_used() =
+        runTest {
+            val (store, stored) = cachedWithSnapshot()
+            // The snapshot outlived the events it covers, as when a write landed after the cache was dropped.
+            val shorter = InMemoryEventStore().apply { appendAll(LOG.take(40)) }
+            shorter.putSnapshot(stored, LIMITS)
+            val empty = InMemoryEventStore().apply { putSnapshot(stored, LIMITS) }
+
+            assertMiss(shorter)
+            assertMiss(empty)
+            assertNotNull(snapshots(store).restore(SESSION_ID, store.lastSeq(SESSION_ID)))
+        }
+
+    @Test
+    fun a_snapshot_of_another_log_with_the_same_seqs_is_not_used() =
+        runTest {
+            val (_, stored) = cachedWithSnapshot()
+            // Your server's log was reset and has as many events again, which the cache now holds.
+            val reset = FastOpenTest.turns(SESSION_ID, count = 20, text = "Other", startMs = 1_770_000_000_000)
+            val store = InMemoryEventStore().apply { appendAll(reset) }
+            store.putSnapshot(stored, LIMITS)
+
+            assertMiss(store)
+        }
+
+    @Test
+    fun dropping_a_sessions_cache_drops_its_snapshot() =
+        runTest {
+            val (store, _) = cachedWithSnapshot()
+            val folds = SessionFolds(store, PAIRED, snapshots = snapshots(store))
+
+            folds.forget(SESSION_ID)
+            store.forgetSession(SESSION_ID)
+
+            assertNull(store.snapshot(SESSION_ID))
+            assertEquals(SessionScreenState(SESSION_ID), folds.current(SESSION_ID, PAIRED))
+        }
+
+    @Test
+    fun a_fold_kept_just_before_its_cache_was_dropped_is_never_written() =
+        runTest {
+            val store = InMemoryEventStore().apply { appendAll(LOG) }
+            val folds = SessionFolds(store, PAIRED, snapshots = snapshots(store))
+            folds.put(SessionReducer.fold(SESSION_ID, LOG), PAIRED)
+
+            folds.forget(SESSION_ID)
+            store.forgetSession(SESSION_ID)
+            advanceUntilIdle()
+
+            assertEquals(0, store.snapshotWrites)
+        }
+
+    @Test
+    fun a_write_on_its_way_when_the_cache_is_dropped_does_not_land() =
+        runTest {
+            val inner = InMemoryEventStore().apply { appendAll(LOG) }
+            lateinit var snapshots: FoldSnapshots
+            // The writer reads the event the fold reached, and the cache is dropped and loaded again from a reset
+            // log at that moment, before the snapshot is stored.
+            val store =
+                object : EventStore by inner {
+                    override suspend fun eventsPage(
+                        sessionId: String,
+                        afterSeq: Long,
+                        limit: Int,
+                    ): List<Event> {
+                        val page = inner.eventsPage(sessionId, afterSeq, limit)
+                        snapshots.forget(sessionId)
+                        inner.forgetSession(sessionId)
+                        inner.appendAll(FastOpenTest.turns(SESSION_ID, count = 20, text = "Other"))
+                        return page
+                    }
+                }
+            snapshots = snapshots(store)
+
+            snapshots.save(SessionReducer.fold(SESSION_ID, LOG))
+            advanceUntilIdle()
+
+            assertEquals(0, inner.snapshotWrites)
+        }
+
+    @Test
+    fun folds_kept_one_after_another_are_written_once() =
+        runTest {
+            val store = InMemoryEventStore().apply { appendAll(LOG) }
+            val snapshots = snapshots(store)
+
+            for (n in 60..LOG.size) snapshots.save(SessionReducer.fold(SESSION_ID, LOG.take(n)))
+            advanceUntilIdle()
+
+            assertEquals(1, store.snapshotWrites)
+            assertEquals(LOG.size.toLong(), store.snapshot(SESSION_ID)?.lastSeq)
+        }
+
+    @Test
+    fun a_fold_ahead_of_the_cache_is_not_written() =
+        runTest {
+            val store = InMemoryEventStore().apply { appendAll(LOG.take(40)) }
+
+            snapshots(store).save(SessionReducer.fold(SESSION_ID, LOG))
+            advanceUntilIdle()
+
+            assertEquals(0, store.snapshotWrites)
+        }
+
+    @Test
+    fun a_fold_too_big_to_keep_in_memory_is_not_written_either() =
+        runTest {
+            val store = InMemoryEventStore().apply { appendAll(LOG) }
+            val fold = SessionReducer.fold(SESSION_ID, LOG)
+            val folds =
+                SessionFolds(store, PAIRED, budgetBytes = fold.estimatedBytes() - 1, snapshots = snapshots(store))
+
+            folds.put(fold, PAIRED)
+            advanceUntilIdle()
+
+            assertEquals(0, store.snapshotWrites)
+        }
+
+    @Test
+    fun the_snapshots_written_longest_ago_go_first_when_they_pass_their_limits() {
+        val sizes = listOf("newest" to 10L, "middle" to 10L, "older" to 10L, "oldest" to 1L)
+
+        assertEquals(listOf("older", "oldest"), SnapshotLimits(sessions = 8, bytes = 25).over(sizes))
+        assertEquals(listOf("oldest"), SnapshotLimits(sessions = 3, bytes = 100).over(sizes))
+        assertEquals(emptyList(), SnapshotLimits(sessions = 4, bytes = 31).over(sizes))
+    }
+
+    private suspend fun TestScope.cachedWithSnapshot(): Pair<InMemoryEventStore, StoredSnapshot> {
+        val store = InMemoryEventStore().apply { appendAll(LOG) }
+        snapshots(store).save(SessionReducer.fold(SESSION_ID, LOG.take(60)))
+        advanceUntilIdle()
+        return store to checkNotNull(store.snapshot(SESSION_ID))
+    }
+
+    /** No snapshot is used for [store], it is dropped, and the session folds its cache from the start as before. */
+    private suspend fun TestScope.assertMiss(store: InMemoryEventStore) {
+        val cachedTo = store.lastSeq(SESSION_ID)
+        assertNull(snapshots(store).restore(SESSION_ID, cachedTo))
+        assertNull(store.snapshot(SESSION_ID), "a snapshot that cannot be used is dropped")
+        val folds = SessionFolds(store, PAIRED, snapshots = snapshots(store))
+        assertEquals(SessionReducer.fold(SESSION_ID, store.events(SESSION_ID)), folds.current(SESSION_ID, PAIRED))
+    }
+
+    private fun TestScope.snapshots(store: EventStore) =
+        // The test's own scope, so advanceUntilIdle runs the writer to its end.
+        FoldSnapshots(store, this, StandardTestDispatcher(testScheduler), LIMITS)
+
+    /** A store that notes where each page read starts. */
+    private class PageReads(
+        private val store: InMemoryEventStore,
+    ) : EventStore by store {
+        val readFrom = mutableListOf<Long>()
+
+        override suspend fun eventsPage(
+            sessionId: String,
+            afterSeq: Long,
+            limit: Int,
+        ): List<Event> {
+            if (limit > 1) readFrom += afterSeq
+            return store.eventsPage(sessionId, afterSeq, limit)
+        }
+    }
+
+    private companion object {
+        const val PAIRED = "https://bridge.example.ts.net"
+        const val SESSION_ID = "ses_0"
+        val LOG = FastOpenTest.turns(SESSION_ID, count = 20)
+        val LIMITS = FoldSnapshots.DEFAULT_LIMITS
+
+        fun logs(): Map<String, List<Event>> =
+            listOf(
+                "recorded/with-subagents.events.jsonl",
+                "recorded/child-approval.events.jsonl",
+                "recorded/approval-turn-cancel.events.jsonl",
+                "recorded/resume.events.jsonl",
+                "handwritten/subagent-and-unknown.jsonl",
+                "handwritten/turn-with-approval.jsonl",
+            ).associateWith { fixture(it) } +
+                mapOf(
+                    "mixed" to MixedSession.events(),
+                    "long" to LongSession.events(1_500, conversations = 4),
+                )
+
+        // Every cut of a short log; about forty spread over a long one, each between two events of one turn.
+        fun cuts(size: Int): IntProgression = if (size <= 100) 1..size else 1..size step size / 40
+
+        fun fixture(name: String): List<Event> =
+            checkNotNull(FoldSnapshotsTest::class.java.getResource("/events/$name"))
+                .readText()
+                .lines()
+                .filter { it.isNotBlank() }
+                .map { protocolJson.decodeFromString(Event.serializer(), it) }
+
+        fun gzip(text: String): ByteArray {
+            val out = ByteArrayOutputStream()
+            GZIPOutputStream(out).use { it.write(text.toByteArray()) }
+            return out.toByteArray()
+        }
+    }
+}

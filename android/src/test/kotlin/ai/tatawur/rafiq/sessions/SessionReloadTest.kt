@@ -30,8 +30,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * The loading state shows once per view. Back from the background, the session's flow starts over and loads
- * again, and the view keeps the chat it drew instead of going back to "Loading session".
+ * The loading state shows once per view. The view model follows the session's flow for its whole life, so leaving
+ * the screen and coming back never starts that flow over; the repository catches up on return without loading.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SessionReloadTest {
@@ -52,7 +52,7 @@ class SessionReloadTest {
             lastSeq = 40,
         )
 
-    /** A repository whose session flow starts over on each collection, as the real one does, with the next load. */
+    /** A repository that gives each collection of the session the next of [loads]. */
     private fun repository(loads: ArrayDeque<Flow<SessionLoad>>): SessionRepository {
         val connection = MutableStateFlow<ConnectionState>(ConnectionState.Live)
         return Proxy.newProxyInstance(javaClass.classLoader, arrayOf(SessionRepository::class.java)) { _, method, _ ->
@@ -65,10 +65,11 @@ class SessionReloadTest {
     }
 
     @Test
-    fun the_chat_loads_once_and_a_reload_after_the_background_keeps_it_on_screen() =
+    fun leaving_the_screen_for_longer_than_the_list_is_kept_does_not_start_the_session_over() =
         runTest(dispatcher) {
             val stillLoading = MutableStateFlow<SessionLoad>(SessionLoad.Loading(session))
-            val loads = ArrayDeque(listOf(flowOf(SessionLoad.Loading(session), SessionLoad.Ready(chat)), stillLoading))
+            val ready = flow { emitAll(flowOf(SessionLoad.Loading(session), SessionLoad.Ready(chat))) }
+            val loads = ArrayDeque(listOf(ready, stillLoading))
             val viewModel = SessionViewModel(repository(loads), "s-1", listDispatcher = dispatcher)
 
             val first = backgroundScope.launch { viewModel.state.collect {} }
@@ -80,7 +81,7 @@ class SessionReloadTest {
             advanceTimeBy(10_000)
             backgroundScope.launch { viewModel.state.collect {} }
 
-            assertTrue(loads.isEmpty(), "the session's flow started over")
+            assertEquals(1, loads.size, "the session's flow was followed once, not started over")
             assertTrue(viewModel.state.value.isLoaded)
             assertEquals(40, viewModel.state.value.screen.lastSeq)
         }

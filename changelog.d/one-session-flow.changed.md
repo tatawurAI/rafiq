@@ -1,0 +1,1 @@
+A session you open now keeps one connection to your server for its chat and for the preview and sign-in browsers, and coming back to it from Files, a preview or another app no longer loads it again from the start.

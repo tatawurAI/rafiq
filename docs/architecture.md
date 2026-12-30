@@ -61,6 +61,8 @@ The bridge keeps an append-only event log per session. Each event has a sequence
 
 Opening a session shows a loading state, asks your server for the history after what the app has in one request, and draws the chat once ([ADR 0020](adr/0020-load-a-session-in-one-request.md)). The app keeps the folded chat of recently used sessions in memory, and while the session list is on screen and no session is open it tops up the cached history of the five most recently updated sessions in the background. So the request at open is usually small, and the chat shows with no spinner: the loading state shows one only after 150 ms ([ADR 0022](adr/0022-open-a-session-quickly.md)). The app reads its cache in pages and keeps only each thread's current conversation in memory, so a session that ran for a week opens as quickly as a short one ([ADR 0023](adr/0023-keep-only-the-current-conversation.md)).
 
+Everything on your phone that follows one session shares one flow of it: the session's view, the preview and sign-in browsers, and the wait for a card after you open a port or tap a link. So a session has one socket and one load however many of them are open. The flow lives as long as the session's screen does, also while Files or a preview is on top, and a few seconds more. In the background its socket closes. Back in the foreground the app asks for what is new in one request and shows it in one step, with the chat on screen the whole time. A new pairing, or none, ends every session's flow at once.
+
 ## Event model
 
 The event model is the contract between the bridge and the app. It lives in the shared `:protocol` Kotlin module.

@@ -78,8 +78,10 @@ jobs:
       - name: Format, lint and test
         run: ./gradlew --console=plain spotlessCheck detekt test
 
-      - name: Build the bridge and the debug app
-        run: ./gradlew --console=plain :bridge:installDist :android:assembleDebug
+      # The release APK is built unsigned, as in release.yml, so this needs no secret. It is the only build that
+      # runs R8, so a shrinking break shows here and not first when a release is tagged.
+      - name: Build the bridge, the debug app and the unsigned release app
+        run: ./gradlew --console=plain :bridge:installDist :android:assembleDebug :android:assembleRelease
 
   secrets:
     name: secrets

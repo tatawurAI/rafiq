@@ -9,11 +9,13 @@ import ai.tatawur.rafiq.protocol.AgentThread
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.Session
 import ai.tatawur.rafiq.protocol.ThreadKind
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import java.time.Clock
 import kotlin.coroutines.cancellation.CancellationException
@@ -25,18 +27,20 @@ import kotlin.time.Duration.Companion.seconds
  * from the app. Id `tmux-<name>`, agent `claude-code` or `terminal`, `terminal = true`.
  *
  * A session is visible only while the gate allows its name and tmux still has it. Both are checked on every
- * poll, so a session that is killed leaves the list on the next one. Until the first poll finishes, and
- * whenever tmux cannot be asked, nothing is visible. A tmux session that is gone is also settled in the log:
- * if it was shown as working or waiting on you, it becomes done, so no later reader of the log sees a stale
- * "Waiting on you".
+ * poll, so a session that is killed leaves the list on the next one. [start] waits a few seconds at most for the
+ * first poll, so the bridge can serve the sessions tmux has from its first request. Until a poll has worked
+ * nothing is visible, and a session in the log whose tmux session is gone never is. When tmux cannot be asked,
+ * the last good list stays for one more poll, and then nothing is visible. A tmux session that is gone is also
+ * settled in the log: if it was shown as working or waiting on you, it becomes done, so no later reader of the
+ * log sees a stale "Waiting on you".
  *
  * The log keeps the tmux session each id was last seen as: tmux's own session id, its server's pid and the
  * second it was created.
  * When a name turns up as a different tmux session, it was killed and started again, while the bridge watched or
  * while it was down. The id stays `tmux-<name>` (ADR 0013), but the session is marked as updated now, so it moves
  * to the top of the list as a new one would, and it starts out done, like a session listed for the first time.
- * A scan that sees the same tmux session again changes nothing, whatever the allow-list or a failed scan did in
- * between.
+ * A scan that sees the same tmux session again changes nothing, whatever the allow-list, a failed scan or a restart
+ * of the bridge did in between: whether Terminal may open it is announced only when it differs from the stored one.
  */
 class TmuxSessionSource(
     private val gate: TerminalGate,
@@ -49,6 +53,10 @@ class TmuxSessionSource(
 
     @Volatile
     private var visible: Set<String> = emptySet()
+
+    /** Polls in a row that failed, so a passing hiccup keeps the list and a lasting one empties it. */
+    @Volatile
+    private var failedPolls = 0
 
     /**
      * Called after every scan with the panes of the allowed sessions and the process table it used, so the Claude
@@ -72,9 +80,6 @@ class TmuxSessionSource(
     @Volatile
     var permissionModeOf: (sessionId: String) -> String? = { null }
 
-    /** The `terminalAllowed` this process last announced per session, so a change is announced once. */
-    private val announced = mutableMapOf<String, Boolean>()
-
     /** Sessions [forgetLegacyRef] has looked at. */
     private val legacyChecked = mutableSetOf<String>()
 
@@ -82,8 +87,9 @@ class TmuxSessionSource(
     fun isVisible(sessionId: String): Boolean = !isTmuxSessionId(sessionId) || sessionId in visible
 
     /**
-     * [session] with `terminalAllowed` as of the last scan. The log does not store that field, because it
-     * follows the bridge's settings and the agent in the pane, not the session's history.
+     * [session] with `terminalAllowed` as of the last scan. The log's row keeps only the answer last announced, so a
+     * scan can tell a change. The value served is always the gate's, because it follows the bridge's settings and
+     * the agent in the pane, not the session's history.
      */
     fun present(session: Session): Session =
         if (isTmuxSessionId(session.id)) {
@@ -106,28 +112,43 @@ class TmuxSessionSource(
             permissionMode = permissionModeOf(session.id) ?: session.permissionMode,
         )
 
-    /** Polls until [scope] ends. */
-    fun start(scope: CoroutineScope) {
+    /**
+     * Polls every interval until [scope] ends, and returns once the first poll is done or [firstPollLimit] has
+     * passed. Main calls it before the server binds, so a phone that asks right after a restart finds its tmux
+     * sessions instead of a 404. A first poll that takes longer goes on in [scope], and the bridge serves meanwhile
+     * with nothing listed yet.
+     */
+    suspend fun start(
+        scope: CoroutineScope,
+        firstPollLimit: Duration = FIRST_POLL_LIMIT,
+    ) {
+        val firstPoll = CompletableDeferred<Unit>()
         scope.launch {
             while (true) {
                 poll()
+                firstPoll.complete(Unit)
                 delay(interval)
             }
+        }
+        if (withTimeoutOrNull(firstPollLimit) { firstPoll.await() } == null) {
+            logger.warn("The first tmux scan took longer than {}, so the bridge starts without it.", firstPollLimit)
         }
     }
 
     /**
-     * One poll. A failed one hides the sessions until the next good poll, but keeps which ones Terminal may open,
-     * so one slow `tmux` call does not take Terminal away from a phone that has it open.
+     * One poll. A failed one keeps the list of the last good poll once, so one slow `tmux` call does not answer
+     * 404 for every session, and a second failure in a row hides them until a poll works again. Which sessions
+     * Terminal may open is kept through any number of failures, so a phone that has Terminal open keeps it.
      */
     @Suppress("TooGenericExceptionCaught") // A failed poll is retried on the next turn.
     suspend fun poll() {
         try {
             refresh()
+            failedPolls = 0
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            visible = emptySet()
+            if (++failedPolls > KEPT_FAILED_POLLS) visible = emptySet()
             logger.warn("tmux poll failed: {}", failure.toString())
         }
     }
@@ -168,7 +189,7 @@ class TmuxSessionSource(
         val id = TMUX_SESSION_PREFIX + name
         val ref = sessionRef(tmuxSession)
         val stored = log.session(id)
-        val recreated = stored != null && showAgain(name, stored, ref, found, terminalAllowed)
+        val recreated = stored != null && showAgain(stored, ref, found, terminalAllowed)
         if (stored == null) {
             val now = clock.millis()
             val session =
@@ -186,7 +207,6 @@ class TmuxSessionSource(
             val main = AgentThread(MAIN_THREAD, id, null, ThreadKind.MAIN, name, AgentState.DONE)
             log.createSession(session, ref, main)
         }
-        announced[name] = terminalAllowed
         return recreated
     }
 
@@ -195,7 +215,6 @@ class TmuxSessionSource(
      * True for a recreate.
      */
     private suspend fun showAgain(
-        name: String,
         stored: StoredSession,
         ref: String,
         found: DetectedAgent,
@@ -212,8 +231,10 @@ class TmuxSessionSource(
         // A new session starts done, Claude or not: a new conversation's start writes no status, so whatever is
         // stored is the old session's, and the reader takes over from the next hook.
         if (recreated) log.settleThreads(id)
-        // Any event moves the stored update time to now, and with it the session to the top of the list.
-        if (changed || recreated || announced[name] != terminalAllowed) {
+        // Any event moves the stored update time to now, and with it the session to the top of the list. So the
+        // Terminal answer is compared with the stored one, not with what this process said: a restart with the same
+        // settings writes nothing, and settings changed while the bridge was down are announced.
+        if (changed || recreated || stored.terminalAllowed != terminalAllowed) {
             if (stored.session.agent != found.agent) log.updateAgent(id, found.agent)
             if (stored.session.projectPath != project) log.updateProject(id, project)
             val current = if (recreated) log.session(id)?.session ?: stored.session else stored.session
@@ -263,6 +284,12 @@ class TmuxSessionSource(
         const val MAIN_THREAD = "main"
         const val LEGACY_SESSION_REF = "tmux"
         const val GONE_REF = "tmux:gone"
+
+        /** How long the bridge waits for the first poll before it serves. */
+        val FIRST_POLL_LIMIT = 5.seconds
+
+        /** Failed polls in a row that still keep the last good list. */
+        const val KEPT_FAILED_POLLS = 1
 
         /**
          * Names one tmux session for as long as it lives: tmux's id is unique while its server runs, a new server

@@ -147,7 +147,8 @@ fun main(args: Array<String>) {
             limit = signInLimit,
             audit = LoggingAuditLog(),
         )
-    terminal?.source?.start(scope)
+    // Before the server binds, so the first requests after a restart see the tmux sessions tmux has.
+    runBlocking { terminal?.source?.start(scope) }
     terminal?.let { warnAboutInheritedSecrets(it) }
     val hookChannel = hookDir?.let { dir -> HookChannel(dir, claude ?: NoopHookSink, scope).start() }
     try {

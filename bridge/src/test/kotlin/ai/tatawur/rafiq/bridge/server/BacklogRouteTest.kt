@@ -4,6 +4,7 @@ import ai.tatawur.rafiq.bridge.BridgeFixture
 import ai.tatawur.rafiq.bridge.TEST_TOKEN
 import ai.tatawur.rafiq.bridge.bridgeModule
 import ai.tatawur.rafiq.bridge.testSecurity
+import ai.tatawur.rafiq.protocol.Event
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
 import ai.tatawur.rafiq.protocol.api.SessionBacklog
@@ -119,6 +120,39 @@ class BacklogRouteTest {
 
             assertEquals(all.chunked(4), pages.map { it.events })
             assertEquals(pages.map { true }.dropLast(1) + false, pages.map { it.more })
+        }
+
+    @Test
+    fun byte_capped_pages_stay_within_the_cap_as_the_answer_encodes_them_and_cover_every_event_once() =
+        runBlocking {
+            val weather = fixture.sessions.create("fake", project, null).id
+            // Short events, where the fields around each payload weigh the most, and text that is more than one
+            // byte a character in UTF-8.
+            repeat(200) { fixture.log.append(weather, reply("Wetter in Zürich ☀️ number $it")) }
+            val all = fixture.log.after(weather, 0, Int.MAX_VALUE)
+            val cap = 4_000L
+            val reader = BacklogReader(fixture.log, maxBytes = cap)
+
+            val pages = mutableListOf<SessionBacklog>()
+            var after = 0L
+            do {
+                val page = reader.read(weather, after).also { pages += it }
+                after = page.lastSeq
+            } while (page.more)
+
+            assertEquals(all, pages.flatMap { it.events })
+            for (page in pages) {
+                val encoded =
+                    page.events.sumOf {
+                        protocolJson
+                            .encodeToString(Event.serializer(), it)
+                            .encodeToByteArray()
+                            .size
+                            .toLong()
+                    }
+                assertTrue(encoded <= cap, "a page of ${page.events.size} events is $encoded bytes")
+            }
+            assertTrue(pages.size > 1, "the cap never applied")
         }
 
     @Test

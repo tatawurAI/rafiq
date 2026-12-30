@@ -8,8 +8,14 @@ import ai.tatawur.rafiq.protocol.AgentThread
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.Session
 import ai.tatawur.rafiq.protocol.ThreadKind
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Timeout
@@ -21,6 +27,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /** The tmux session source against a real tmux on a throwaway socket. */
 @Timeout(120)
@@ -85,10 +92,19 @@ class TmuxSessionSourceTest {
         assertEquals(emptyList(), bridge.listed())
     }
 
+    private val scopes = mutableListOf<CoroutineScope>()
+
+    /** A scope for a started source's polls, cancelled after the test. */
+    private fun pollScope() = CoroutineScope(Dispatchers.Default).also(scopes::add)
+
+    @AfterEach
+    fun stopPolls() = scopes.forEach(CoroutineScope::cancel)
+
     @Test
     fun a_session_killed_while_the_bridge_was_down_is_not_shown_as_waiting_after_it_restarts() {
         tmux.newSession("weather-app")
-        val first = open("weather-app")
+        tmux.newSession("docs-site")
+        val first = open("weather-app", "docs-site")
         first.refresh()
         runBlocking {
             first.fixture.log.append(
@@ -108,11 +124,14 @@ class TmuxSessionSourceTest {
         bridges.remove(first)
         tmux.tmux("kill-session", "-t", "=weather-app")
 
-        val restarted = open("weather-app")
+        val restarted = open("weather-app", "docs-site")
+        runBlocking { restarted.tmuxSource!!.start(pollScope()) }
 
-        assertEquals(emptyList(), restarted.listed(), "hidden before any poll")
+        // Started before the server answers: the live session is there at once, the dead one never is.
+        assertTrue(restarted.tmuxSource!!.isVisible("tmux-docs-site"), "start returned before the first poll")
+        assertEquals(listOf("tmux-docs-site"), restarted.listed(), "listed as the bridge starts")
         restarted.refresh()
-        assertEquals(emptyList(), restarted.listed())
+        assertEquals(listOf("tmux-docs-site"), restarted.listed())
         val settled =
             runBlocking {
                 restarted.fixture.log
@@ -232,9 +251,8 @@ class TmuxSessionSourceTest {
         assertEquals(bridge.tmuxSource!!.present(stored()).terminalAllowed, update.terminalAllowed)
     }
 
-    @Test
-    fun a_failed_poll_after_a_good_one_keeps_which_sessions_terminal_may_open() {
-        val failing = dir.resolve("tmux-fails")
+    /** A tmux that lists `weather-app` and fails every call while [failing] exists. */
+    private fun failingTmux(failing: Path): TmuxServer {
         val tmuxStandIn = dir.resolve("tmux")
         Files.writeString(
             tmuxStandIn,
@@ -245,9 +263,82 @@ class TmuxSessionSourceTest {
                 "esac\n",
         )
         tmuxStandIn.toFile().setExecutable(true)
+        return TmuxServer(binary = tmuxStandIn.toString())
+    }
+
+    @Test
+    fun a_failed_poll_keeps_the_list_once_and_a_second_failure_in_a_row_hides_it() {
+        val failing = dir.resolve("tmux-fails")
+        val gate = TerminalGate(TerminalSettings(true, setOf("weather-app")), failingTmux(failing))
+        val log = EventLog.open(null, Dispatchers.IO.limitedParallelism(1))
+        val source = TmuxSessionSource(gate, log, AgentDetector(claudeCommand = "rafiq-no-such-claude"))
+        val id = "tmux-weather-app"
+        try {
+            runBlocking { source.poll() }
+            assertTrue(source.isVisible(id))
+
+            Files.createFile(failing)
+            runBlocking { source.poll() }
+            assertTrue(source.isVisible(id), "one failed poll hid the session")
+            runBlocking { source.poll() }
+            assertFalse(source.isVisible(id), "a tmux that keeps failing left the session listed")
+
+            Files.delete(failing)
+            runBlocking { source.poll() }
+            assertTrue(source.isVisible(id))
+            // A good poll starts the count again.
+            Files.createFile(failing)
+            runBlocking { source.poll() }
+            assertTrue(source.isVisible(id), "a failure after a good poll hid the session")
+        } finally {
+            log.close()
+        }
+    }
+
+    @Test
+    fun a_tmux_that_hangs_holds_the_start_for_the_first_poll_limit_only_and_the_polls_go_on() =
+        runTest {
+            val hanging = dir.resolve("tmux-hangs")
+            val hung = dir.resolve("tmux-hung")
+            Files.createFile(hanging)
+            val standIn = dir.resolve("tmux")
+            Files.writeString(
+                standIn,
+                "#!/bin/sh\n[ -e '$hanging' ] && { touch '$hung'; exec sleep 300; }\n[ \"$1\" = -u ] && shift\n" +
+                    "case \"$1\" in\n" +
+                    "  list-sessions) printf '\$1\\t0\\t1767225600\\t4242\\tweather-app\\n' ;;\n" +
+                    "esac\n",
+            )
+            standIn.toFile().setExecutable(true)
+            val gate =
+                TerminalGate(TerminalSettings(true, setOf("weather-app")), TmuxServer(binary = standIn.toString()))
+            val log = EventLog.open(null, Dispatchers.IO.limitedParallelism(1))
+            val source = TmuxSessionSource(gate, log, AgentDetector(claudeCommand = "rafiq-no-such-claude"))
+            try {
+                source.start(backgroundScope, firstPollLimit = 5.seconds)
+
+                assertEquals(5_000, testScheduler.currentTime, "the start did not wait out the limit")
+                assertFalse(source.isVisible("tmux-weather-app"))
+
+                // Once tmux answers again, a later poll lists the session.
+                withContext(Dispatchers.Default) {
+                    withTimeout(60.seconds) {
+                        while (!Files.exists(hung)) delay(50)
+                        Files.delete(hanging)
+                        while (!source.isVisible("tmux-weather-app")) delay(50)
+                    }
+                }
+            } finally {
+                log.close()
+            }
+        }
+
+    @Test
+    fun a_failed_poll_after_a_good_one_keeps_which_sessions_terminal_may_open() {
+        val failing = dir.resolve("tmux-fails")
         val settings =
             TerminalSettings(true, setOf("weather-app"), terminal = true, shellSessions = setOf("weather-app"))
-        val gate = TerminalGate(settings, TmuxServer(binary = tmuxStandIn.toString()))
+        val gate = TerminalGate(settings, failingTmux(failing))
         val log = EventLog.open(null, Dispatchers.IO.limitedParallelism(1))
         val source = TmuxSessionSource(gate, log, AgentDetector(claudeCommand = "rafiq-no-such-claude"))
         try {
@@ -441,6 +532,48 @@ class TmuxSessionSourceTest {
             val after = log.stored("tmux-weather-app")
             assertEquals(before.updatedAtMs, after.updatedAtMs)
             assertEquals(AgentState.WAITING_ON_YOU, after.status)
+        }
+    }
+
+    /** Each session's place in the list and its newest seq, which the app compares to see what changed. */
+    private fun EventLog.listState() =
+        runBlocking { summaries().associate { it.session.id to (it.session.updatedAtMs to it.lastSeq) } }
+
+    @Test
+    fun a_restart_with_the_same_settings_writes_nothing_and_settings_changed_meanwhile_are_announced() {
+        memoryLog().use { log ->
+            tmux.newSession("weather-app")
+            tmux.newSession("docs-site")
+            source(log, "weather-app", "docs-site").scan()
+            val before = log.listState()
+
+            clock.advance(1.minutes)
+            source(log, "weather-app", "docs-site").scan()
+
+            assertEquals(before, log.listState(), "a restart moved a session or wrote to its log")
+
+            // While the bridge was down, Terminal was turned on for the shell in weather-app.
+            clock.advance(1.minutes)
+            val settings =
+                TerminalSettings(
+                    true,
+                    setOf("weather-app", "docs-site"),
+                    tmux.socket,
+                    terminal = true,
+                    shellSessions = setOf("weather-app"),
+                )
+            TmuxSessionSource(
+                TerminalGate(settings, tmux.server),
+                log,
+                AgentDetector(claudeCommand = "rafiq-no-such-claude"),
+                clock,
+            ).scan()
+
+            val after = log.listState()
+            assertEquals(clock.millis() to before.getValue("tmux-weather-app").second + 1, after["tmux-weather-app"])
+            assertEquals(before["tmux-docs-site"], after["tmux-docs-site"])
+            val announced = runBlocking { log.latest("tmux-weather-app", 1) }.single().payload
+            assertEquals(true, (announced as EventPayload.SessionUpdated).session.terminalAllowed)
         }
     }
 

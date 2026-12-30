@@ -200,6 +200,7 @@ fun TestScope.reader(
     timing = timing,
     present = present,
     homeDir = homeDir,
+    nanos = { testScheduler.currentTime * 1_000_000 },
 )
 
 /** One line of a session record, in the shape Claude Code writes. */

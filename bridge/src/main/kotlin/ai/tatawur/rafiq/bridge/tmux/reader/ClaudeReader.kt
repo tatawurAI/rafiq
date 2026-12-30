@@ -4,6 +4,7 @@ import ai.tatawur.rafiq.bridge.auth.AuthFlows
 import ai.tatawur.rafiq.bridge.hook.HookEnvelope
 import ai.tatawur.rafiq.bridge.hook.HookReply
 import ai.tatawur.rafiq.bridge.hook.HookSink
+import ai.tatawur.rafiq.bridge.net.SharedLook
 import ai.tatawur.rafiq.bridge.server.ConnectionRegistry
 import ai.tatawur.rafiq.bridge.sessions.SessionException
 import ai.tatawur.rafiq.bridge.sessions.TMUX_SESSION_PREFIX
@@ -33,6 +34,7 @@ import java.util.concurrent.ConcurrentHashMap
  * @param hooksInstalled whether a project has the Rafiq hooks, so a prompt to a project without them is refused.
  * @param projectsDir where Claude Code keeps session records, for panes found by the scan.
  * @param signIns the bridge's sign-ins, through which a device-code card from a pane is opened.
+ * @param nanos a monotonic clock in nanoseconds, for the age of the shared status list.
  */
 @Suppress("LongParameterList", "TooManyFunctions") // Seams for tests; one function per HookSink/TmuxChat member.
 class ClaudeReader(
@@ -52,6 +54,7 @@ class ClaudeReader(
     private val present: (Session) -> Session = { it },
     private val homeDir: Path? = System.getProperty("user.home")?.let { Path.of(it) },
     private val signIns: AuthFlows = AuthFlows(),
+    nanos: () -> Long = System::nanoTime,
 ) : HookSink,
     TmuxChat {
     private val sessions = ConcurrentHashMap<String, TmuxChatSession>()
@@ -64,6 +67,15 @@ class ClaudeReader(
 
     @Volatile private var serverSocket: Path? = null
     private val guard = SendGuard(io, statuses)
+
+    /**
+     * The status list every session's poll reads: one run of the agent list serves all of them for
+     * [ReaderTiming.sharedStatuses], however many sessions are busy. The send guard and [onScan] ask afresh.
+     */
+    private val sharedStatuses =
+        SharedLook(timing.sharedStatuses, nanos) { statuses.statuses() }.let { look ->
+            AgentStatusSource { look.get() }
+        }
     private val creating = Mutex()
     private val approvals =
         PhoneApprovals(log, registry, devices, onSettled = { approval ->
@@ -73,7 +85,7 @@ class ClaudeReader(
         ReaderContext(
             log,
             guard,
-            statuses,
+            sharedStatuses,
             approvals,
             offsets,
             hooksInstalled,

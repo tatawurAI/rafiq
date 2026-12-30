@@ -25,11 +25,35 @@ import java.time.Clock
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
-/** A stored session and the agent's own handle for it, which `AgentAdapter.resume` needs. */
+/**
+ * A stored session and the agent's own handle for it, which `AgentAdapter.resume` needs.
+ *
+ * @property terminalAllowed the `terminal_allowed` of the session's newest `session_updated`, so a tmux session's
+ *   Terminal answer is announced again only when it changes, across restarts too. Null when the log has none to go
+ *   by.
+ */
 data class StoredSession(
     val session: Session,
     val agentSessionRef: String,
+    val terminalAllowed: Boolean? = null,
 )
+
+/**
+ * One event as the log stores it, with its payload still the JSON text that was written, for a reader that wants to
+ * measure or decode it away from the database thread.
+ *
+ * @property payloadJson the payload's JSON, as `protocolJson` encoded it when the event was appended.
+ */
+class StoredEvent(
+    val sessionId: String,
+    val seq: Long,
+    val timestampMs: Long,
+    val payloadJson: String,
+) {
+    /** The event, decoded. */
+    fun decode(): Event =
+        Event(sessionId, seq, timestampMs, protocolJson.decodeFromString(EventPayload.serializer(), payloadJson))
+}
 
 /**
  * The bridge's SQLite store: sessions, threads and the append-only event log.
@@ -71,7 +95,8 @@ class EventLog(
     /**
      * Brings a database written by an older bridge up to date. `user_version` counts the steps
      * applied: step 1 added the summary tables, which are rebuilt from the events once. Step 2 added each
-     * session's permission modes, which older sessions do not have.
+     * session's permission modes, which older sessions do not have. Step 3 added the Terminal answer of each session's
+     * newest `session_updated`, read once from the events.
      */
     private fun migrate() {
         val version =
@@ -82,6 +107,7 @@ class EventLog(
         transaction {
             if (version < 1) SummaryProjection.rebuild(connection)
             addMissingSessionColumns()
+            if (version < 3) backfillTerminalAllowed()
             connection.createStatement().use { it.execute("PRAGMA user_version = $SCHEMA_VERSION") }
         }
     }
@@ -96,9 +122,25 @@ class EventLog(
             mapOf(
                 "permission_mode" to "TEXT",
                 "available_modes" to "TEXT NOT NULL DEFAULT '[]'",
+                "terminal_allowed" to "INTEGER",
             ).filterKeys { it !in existing }
         connection.createStatement().use { statement ->
             added.forEach { (column, type) -> statement.execute("ALTER TABLE sessions ADD COLUMN $column $type") }
+        }
+    }
+
+    /**
+     * Copies `terminal_allowed` from each session's newest `session_updated` into its row. The field's default is
+     * true, so an event from before the field existed counts as true.
+     */
+    private fun backfillTerminalAllowed() {
+        connection.createStatement().use {
+            it.execute(
+                "UPDATE sessions SET terminal_allowed = (SELECT COALESCE(json_extract(payload, " +
+                    "'$.session.terminal_allowed'), 1) FROM events WHERE events.session_id = sessions.id AND " +
+                    "payload LIKE '{\"type\":\"session_updated\",%' ORDER BY seq DESC LIMIT 1) " +
+                    "WHERE terminal_allowed IS NULL",
+            )
         }
     }
 
@@ -118,8 +160,9 @@ class EventLog(
                     connection
                         .prepareStatement(
                             "INSERT INTO sessions(id, agent, project_path, title, status, agent_session_ref, " +
-                                "created_at_ms, updated_at_ms, permission_mode, available_modes, last_seq) " +
-                                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
+                                "created_at_ms, updated_at_ms, permission_mode, available_modes, terminal_allowed, " +
+                                "last_seq) " +
+                                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
                         ).use {
                             it.setString(1, session.id)
                             it.setString(2, session.agent)
@@ -131,6 +174,7 @@ class EventLog(
                             it.setLong(8, session.updatedAtMs)
                             it.setString(9, session.permissionMode)
                             it.setString(10, encodeModes(session.availableModes))
+                            it.setBoolean(11, session.terminalAllowed)
                             it.executeUpdate()
                         }
                     listOf(
@@ -237,12 +281,22 @@ class EventLog(
             event
         }
 
-    /** Returns up to [limit] events of the session with `seq` greater than [afterSeq], in `seq` order. */
+    /**
+     * Returns up to [limit] events of the session with `seq` greater than [afterSeq], in `seq` order. The payloads
+     * are decoded on the caller's thread, not the database's.
+     */
     suspend fun after(
         sessionId: String,
         afterSeq: Long,
         limit: Int,
-    ): List<Event> =
+    ): List<Event> = storedAfter(sessionId, afterSeq, limit).map(StoredEvent::decode)
+
+    /** [after], with each payload left as its stored JSON, so the database thread decodes nothing. */
+    suspend fun storedAfter(
+        sessionId: String,
+        afterSeq: Long,
+        limit: Int,
+    ): List<StoredEvent> =
         onDispatcher {
             connection
                 .prepareStatement(
@@ -252,7 +306,11 @@ class EventLog(
                     it.setString(1, sessionId)
                     it.setLong(2, afterSeq)
                     it.setInt(3, limit)
-                    it.executeQuery().use { rows -> rows.collect(::readEvent) }
+                    it.executeQuery().use { rows ->
+                        rows.collect { row ->
+                            StoredEvent(row.getString(1), row.getLong(2), row.getLong(3), row.getString(4))
+                        }
+                    }
                 }
         }
 
@@ -412,7 +470,7 @@ class EventLog(
                             val session = readSession(row).session
                             SessionSummary(
                                 session = session,
-                                lastSeq = row.getLong(11),
+                                lastSeq = row.getLong(12),
                                 lastLine = previews[session.id],
                                 openApprovals = approvals[session.id].orEmpty(),
                             )
@@ -531,13 +589,15 @@ class EventLog(
     ) {
         connection
             .prepareStatement(
-                "UPDATE sessions SET title = ?, status = ?, permission_mode = ?, available_modes = ? WHERE id = ?",
+                "UPDATE sessions SET title = ?, status = ?, permission_mode = ?, available_modes = ?, " +
+                    "terminal_allowed = ? WHERE id = ?",
             ).use {
                 it.setString(1, session.title)
                 it.setString(2, wireName(session.status))
                 it.setString(3, session.permissionMode)
                 it.setString(4, encodeModes(session.availableModes))
-                it.setString(5, sessionId)
+                it.setBoolean(5, session.terminalAllowed)
+                it.setString(6, sessionId)
                 it.executeUpdate()
             }
     }
@@ -634,6 +694,7 @@ class EventLog(
                     availableModes = decodeModes(rows.getString(10)),
                 ),
             agentSessionRef = rows.getString(6),
+            terminalAllowed = rows.getBoolean(11).takeUnless { rows.wasNull() },
         )
 
     private fun readThread(rows: ResultSet): AgentThread =
@@ -648,11 +709,11 @@ class EventLog(
 
     companion object {
         /** The schema steps this build applies, see [migrate]. */
-        private const val SCHEMA_VERSION = 2
+        private const val SCHEMA_VERSION = 3
 
         private const val SESSION_COLUMNS =
             "id, agent, project_path, title, status, agent_session_ref, created_at_ms, updated_at_ms, " +
-                "permission_mode, available_modes"
+                "permission_mode, available_modes, terminal_allowed"
 
         private val SCHEMA =
             listOf(
@@ -667,7 +728,8 @@ class EventLog(
                     updated_at_ms INTEGER NOT NULL,
                     last_seq INTEGER NOT NULL,
                     permission_mode TEXT,
-                    available_modes TEXT NOT NULL DEFAULT '[]'
+                    available_modes TEXT NOT NULL DEFAULT '[]',
+                    terminal_allowed INTEGER
                 )""",
                 """CREATE TABLE IF NOT EXISTS threads (
                     session_id TEXT NOT NULL REFERENCES sessions(id),

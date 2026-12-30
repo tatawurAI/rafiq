@@ -1,0 +1,1 @@
+Right after the bridge on your server restarts, your tmux sessions are listed and open at once, instead of answering "not found" for the first few seconds. One slow answer from tmux no longer empties the session list either.

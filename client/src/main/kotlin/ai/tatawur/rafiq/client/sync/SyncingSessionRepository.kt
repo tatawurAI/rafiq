@@ -278,23 +278,16 @@ class SyncingSessionRepository(
             if (next != null) send(next)
         }
         show(hold.first())
-        // Each hold gets its deadline, after which a cached chat shows as catching up (ADR 0025).
-        var deadline: Job? = null
-
-        fun startDeadline() {
-            deadline?.cancel()
-            deadline =
-                launch {
-                    delay(CONFIRM_DEADLINE)
-                    lock.withLock { show(hold.deadline()) }
-                }
-        }
         if (pairedAs != null) {
             launch {
                 delay(PROGRESS_DELAY)
                 lock.withLock { show(hold.slow()) }
             }
-            startDeadline()
+            // After it, a cached chat shows as catching up (ADR 0025). Only the hold at open has one.
+            launch {
+                delay(CONFIRM_DEADLINE)
+                lock.withLock { show(hold.deadline()) }
+            }
         }
         var state = currentOrEmpty(sessionId, pairedAs?.baseUrl)
         lock.withLock {
@@ -302,11 +295,20 @@ class SyncingSessionRepository(
             if (pairedAs == null) show(hold.release())
         }
         var quiet: Job? = null
+        // A socket that never pauses, as while a busy agent streams, would keep the quiet timer from ever running out.
+        var streamLimit: Job? = null
         val watch =
             object : SocketWatch {
                 override fun heard() {
                     quiet?.cancel()
                     if (!hold.holding) return
+                    if (streamLimit == null) {
+                        streamLimit =
+                            launch {
+                                delay(HELD_STREAM_LIMIT)
+                                lock.withLock { show(hold.release()) }
+                            }
+                    }
                     quiet =
                         launch {
                             delay(QUIET_SOCKET)
@@ -330,8 +332,13 @@ class SyncingSessionRepository(
             whileAllowed(pairedAs) { paired ->
                 // Back from the background, or after the link changed, with the chat on screen: catch up in one
                 // request again, but for no longer than [REHOLD_LIMIT].
-                val reheld = resumed && !hold.holding
-                if (reheld) lock.withLock { hold.rehold() }
+                // Once drawn, the chat is on screen, confirmed or still marked as catching up.
+                val reheld = resumed && hold.drawn
+                if (reheld) {
+                    lock.withLock { hold.rehold() }
+                    streamLimit?.cancel()
+                    streamLimit = null
+                }
                 resumed = true
                 counted {
                     val commit: suspend (SessionScreenState) -> Unit = { next ->
@@ -960,6 +967,10 @@ class SyncingSessionRepository(
         // half of silence on an open socket most likely means the replay is over. Best effort: a slow link can
         // pause longer, and the rest then arrives live.
         val QUIET_SOCKET = 1_500.milliseconds
+
+        // The longest a hold waits on a socket that keeps talking, counted from its first frame. Past it, the chat
+        // shows and moves on as events come, so a busy agent never keeps it on a spinner or marked as catching up.
+        val HELD_STREAM_LIMIT = 5.seconds
 
         // How long a session's shared flow, and its socket, outlive the last collector, so a screen that comes straight
         // back, as after a configuration change, finds it running.

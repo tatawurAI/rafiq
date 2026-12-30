@@ -106,6 +106,8 @@ private fun AddressField(
 ) {
     val spacing = RafiqTheme.spacing
     val canGo = sheet.address.isNotBlank()
+    // A port or a sign-in it names would ask your server to act while the chat may be behind it (ADR 0025).
+    val catchingUp = LocalCatchingUp.current
     val problem = sheet.problem
     Row(
         horizontalArrangement = Arrangement.spacedBy(spacing.small),
@@ -129,12 +131,12 @@ private fun AddressField(
                     keyboardType = KeyboardType.Uri,
                     imeAction = ImeAction.Go,
                 ),
-            keyboardActions = KeyboardActions(onGo = { if (canGo) actions.onGo() }),
+            keyboardActions = KeyboardActions(onGo = { if (canGo && !catchingUp) actions.onGo() }),
             colors = newSessionFieldColors(),
         )
         Button(
             onClick = actions.onGo,
-            enabled = canGo && !LocalCatchingUp.current,
+            enabled = canGo && !catchingUp,
             // Level with the field's outline, which sits below the room its floating label takes.
             modifier = Modifier.padding(top = spacing.small).heightIn(min = spacing.largeTouchTarget),
             shape = MaterialTheme.shapes.small,
@@ -205,7 +207,12 @@ fun ClosePreviewDialog(
                 color = RafiqTheme.colors.text,
             )
         },
-        confirmButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.port_close_confirm)) } },
+        confirmButton = {
+            // Closing a preview asks your server to act, so it waits while the chat catches up (ADR 0025).
+            TextButton(onClick = onClose, enabled = !LocalCatchingUp.current) {
+                Text(stringResource(R.string.port_close_confirm))
+            }
+        },
         dismissButton = { TextButton(onClick = onKeep) { Text(stringResource(R.string.port_close_keep)) } },
     )
 }

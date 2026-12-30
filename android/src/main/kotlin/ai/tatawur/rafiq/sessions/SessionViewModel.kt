@@ -231,7 +231,7 @@ class SessionViewModel(
      * Links you tap in Terminal and Chat. A `localhost` link opens through [openPort] at its own path, as a port
      * card does at `/`.
      */
-    val links = LinkOpener(repository, sessionId, bridgeHost, viewModelScope, ::openPort)
+    val links = LinkOpener(repository, sessionId, bridgeHost, viewModelScope, ::openPort, catchingUp = { catchingUp })
 
     // The chat list last built, so a change that leaves its inputs alone, such as typing, does not build it again.
     @Volatile private var lastChat: ChatList? = null
@@ -875,7 +875,8 @@ class SessionViewModel(
      */
     fun goToAddress() {
         val sheet = local.value.previews ?: return
-        if (sheet.address.isBlank()) return
+        // The Go button is off while catching up. A port goes to your server, and so may a link's sign-in.
+        if (sheet.address.isBlank() || catchingUp) return
         when (val address = parsePreviewAddress(sheet.address, bridgeHost)) {
             is PreviewAddress.Port -> {
                 val listening =

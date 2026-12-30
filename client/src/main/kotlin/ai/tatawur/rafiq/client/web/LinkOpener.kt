@@ -62,6 +62,17 @@ sealed interface LinkPrompt {
         override fun toString(): String = "CouldNotOpen(url=<redacted>)"
     }
 
+    /**
+     * [target] asks your server to act, a sign-in or a preview, while the chat on screen may be behind it (ADR 0025).
+     * Nothing was sent. Copy is offered, and a tap once the chat has caught up opens it.
+     */
+    data class CatchingUp(
+        override val url: String,
+        val target: LinkTarget,
+    ) : LinkPrompt {
+        override fun toString(): String = "CatchingUp(url=<redacted>, target=$target)"
+    }
+
     /** Your server did not start the sign-in, for [problem]. */
     data class NotOpened(
         override val url: String,
@@ -79,6 +90,7 @@ val LinkPrompt.holdsSignIn: Boolean
             is LinkPrompt.Opening, is LinkPrompt.NotOpened -> true
             is LinkPrompt.Refused -> reason == LinkRefusal.AMBIGUOUS_SIGN_IN
             is LinkPrompt.CouldNotOpen -> false
+            is LinkPrompt.CatchingUp -> target is LinkTarget.RedirectSignIn
         }
 
 /** Why your server did not start a sign-in a link asked for. None of these repeats the URL. */
@@ -148,6 +160,8 @@ sealed interface LinkOpen {
  * @param bridgeHost your server's host, whose links are refused. Null before pairing.
  * @param openPort asks your server for a preview of a port of this session, and opens it at a path (see
  *   [previewPath]).
+ * @param catchingUp true while the chat on screen may be behind your server (ADR 0025). A sign-in or a port link
+ *   confirmed then asks your server for nothing and says why. A public page still opens: it asks nothing of it.
  */
 class LinkOpener(
     private val repository: SessionRepository,
@@ -156,6 +170,7 @@ class LinkOpener(
     private val scope: CoroutineScope,
     private val openPort: (port: Int, path: String) -> Unit,
     private val cardWait: Duration = DEFAULT_CARD_WAIT,
+    private val catchingUp: () -> Boolean = { false },
 ) {
     private val current = MutableStateFlow<LinkPrompt?>(null)
 
@@ -188,7 +203,12 @@ class LinkOpener(
     /** You confirmed the link on screen. */
     fun confirm() {
         val prompt = current.value as? LinkPrompt.Confirm ?: return
-        when (val target = prompt.target) {
+        val target = prompt.target
+        if ((target is LinkTarget.LoopbackPort || target is LinkTarget.RedirectSignIn) && catchingUp()) {
+            current.value = LinkPrompt.CatchingUp(prompt.url, target)
+            return
+        }
+        when (target) {
             is LinkTarget.PublicPage -> {
                 current.value = null
                 opened.tryEmit(LinkOpen.OutsideBrowser(target.url))

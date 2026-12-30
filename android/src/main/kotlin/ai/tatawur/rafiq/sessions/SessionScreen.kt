@@ -191,16 +191,18 @@ fun SessionRoute(
         }
     }
     state.closePrompt?.let {
-        ClosePreviewDialog(
-            it,
-            onClose = viewModel::closeAndOpen,
-            onKeep = viewModel::keepPreviews,
-        )
+        CompositionLocalProvider(LocalCatchingUp provides state.catchingUp) {
+            ClosePreviewDialog(
+                it,
+                onClose = viewModel::closeAndOpen,
+                onKeep = viewModel::keepPreviews,
+            )
+        }
     }
     val hinge = LocalHinge.current
     val landing = Landing(landAtLatest, onLandedAtLatest)
     // Outside the provider below, so a public page goes to the system's handler, your phone's browser.
-    SessionLinkPrompt(viewModel.links, onOpenSignIn)
+    SessionLinkPrompt(viewModel.links, onOpenSignIn.takeUnless { state.catchingUp })
     CompositionLocalProvider(LocalSessionLinks provides viewModel.links) {
         if (terminal == null) {
             SessionScreen(state, actions, dictation, modifier, hinge = hinge, landing = landing)

@@ -254,10 +254,16 @@ internal class FakeSessionRepository(
         return closeResult
     }
 
+    /** The sign-ins asked of your server, by URL. */
+    val signIns = mutableListOf<String>()
+
     override suspend fun startSignIn(
         sessionId: String,
         url: String,
-    ): CommandResult<SignInStart> = CommandResult.NotFound
+    ): CommandResult<SignInStart> {
+        signIns += url
+        return CommandResult.NotFound
+    }
 
     override suspend fun openPreview(
         previewId: String,

@@ -12,8 +12,8 @@ import ai.tatawur.rafiq.protocol.Session
  * what the view shows next, or null for nothing new. Once released, every state passes straight through, so a
  * reconnect later on applies events as they arrive, until [rehold].
  *
- * A hold that outlasts its [deadline] shows the cached chat once, marked as catching up, and keeps holding: the
- * chat then moves once more, to where your server is, at [release] (ADR 0025).
+ * A hold that outlasts its [deadline] shows the cached chat, marked as catching up, and keeps holding. From then on
+ * what arrives shows as it comes, still marked, and [release] clears the mark (ADR 0025).
  *
  * @param cached the fold of the cached events, or what the app knows of the session before it reads the cache.
  * @param header the session to name while it loads when the fold has none yet, as from the session list.
@@ -34,8 +34,15 @@ internal class CatchUpHold(
     // This hold outlasted its deadline, so a cached chat may show, marked as catching up.
     private var due = false
 
-    // The chat this hold showed as catching up. One is enough: the next state is the caught-up one.
+    // The chat this hold showed as catching up. From then on what comes shows as it comes, still marked.
     private var staleShown = false
+
+    // Whether the cache had a chat when the view opened, known at the first [applied]. A chat built from a first
+    // page of your server's answer is not one to show as catching up.
+    private var cachedAtOpen: Boolean? = null
+
+    /** True once this hold drew the chat, the loading state then never to come back. */
+    val drawn: Boolean get() = shown
 
     /** What the view shows first: the loading state, with no spinner yet. */
     fun first(): SessionLoad = SessionLoad.Loading(latest.session ?: header, showProgress = false)
@@ -50,9 +57,15 @@ internal class CatchUpHold(
      */
     fun applied(next: SessionScreenState): SessionLoad? {
         latest = next
+        if (cachedAtOpen == null) cachedAtOpen = next.lastSeq > 0L
         return when {
             !holding -> SessionLoad.Ready(next)
+
+            // The chat is on screen as catching up: it stays live, so a busy agent never freezes it.
+            staleShown -> SessionLoad.Ready(next, catchingUp = true)
+
             due -> stale()
+
             else -> null
         }
     }
@@ -69,8 +82,8 @@ internal class CatchUpHold(
     }
 
     private fun stale(): SessionLoad? {
-        // An empty fold is no chat: the loading state stays until there is one.
-        if (staleShown || latest.lastSeq == 0L) return null
+        // Only a chat the cache had at open: one from part of your server's answer would show as if complete.
+        if (staleShown || cachedAtOpen != true) return null
         staleShown = true
         shown = true
         return SessionLoad.Ready(latest, catchingUp = true)

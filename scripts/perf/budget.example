@@ -1,0 +1,7 @@
+# Limits for run.sh --budget. One line per limit: <measure>.<median or p90> <limit>.
+# These are placeholders. Set them from your own baselines on your own phone.
+cold_open_ms.median 3000
+cold_open_ms.p90 4500
+warm3_open_ms.median 800
+stream_jank_pct.median 5
+stream_p99_ms.p90 50

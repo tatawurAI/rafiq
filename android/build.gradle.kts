@@ -1,5 +1,34 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
+// The network security config of the benchmark build, written at build time so a throwaway test CA can be trusted
+// without any CA being committed. See scripts/perf/README.md.
+abstract class WritePerfNetworkConfig : DefaultTask() {
+    @get:Optional
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val ca: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val out: DirectoryProperty
+
+    @TaskAction
+    fun write() {
+        val root = out.get().asFile
+        root.deleteRecursively()
+        val xml = root.resolve("xml").apply { mkdirs() }
+        val trusted = StringBuilder("      <certificates src=\"system\" />\n")
+        if (ca.isPresent) {
+            val raw = root.resolve("raw").apply { mkdirs() }
+            ca.get().asFile.copyTo(raw.resolve("perf_ca.pem"))
+            trusted.append("      <certificates src=\"@raw/perf_ca\" />\n")
+        }
+        xml.resolve("perf_network_security_config.xml").writeText(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<network-security-config>\n  <base-config>\n" +
+                "    <trust-anchors>\n$trusted    </trust-anchors>\n  </base-config>\n</network-security-config>\n",
+        )
+    }
+}
+
 // The Android app. The Android Gradle plugin compiles Kotlin itself, so only the
 // Compose compiler plugin is applied alongside it.
 plugins {
@@ -52,10 +81,47 @@ android {
         buildConfig = true
     }
 
+    buildTypes {
+        // A release build you can profile and install beside the real app, for the timings in scripts/perf. Same
+        // code and flags as release, no R8 yet, debug key, and `profileable` so Android's tools can read it.
+        create("benchmark") {
+            initWith(getByName("release"))
+            isDebuggable = false
+            signingConfig = signingConfigs.getByName("debug")
+            applicationIdSuffix = ".benchmark"
+            versionNameSuffix = "-benchmark"
+            matchingFallbacks += "release"
+        }
+    }
+
     // The release APK is built unsigned and signed afterwards by the release workflow, so no signing key is
     // ever in the Gradle process. RAFIQ_VERSION_CODE lets the release raise versionCode above 1.
     providers.environmentVariable("RAFIQ_VERSION_CODE").orNull?.let { code ->
         defaultConfig.versionCode = code.toInt()
+    }
+}
+
+androidComponents {
+    beforeVariants(selector().withBuildType("benchmark")) { variant ->
+        // The release and debug unit tests already cover the same code.
+        variant.hostTests["UnitTest"]?.enable = false
+    }
+    onVariants(selector().withBuildType("benchmark")) { variant ->
+        val config =
+            tasks.register<WritePerfNetworkConfig>("writePerfNetworkConfig") {
+                providers.gradleProperty("rafiq.perfCa").orNull?.let { ca.set(file(it)) }
+                out.set(layout.buildDirectory.dir("generated/perfNetworkConfig"))
+            }
+        variant.sources.res?.addGeneratedSourceDirectory(config, WritePerfNetworkConfig::out)
+    }
+}
+
+// `-Prafiq.composeReports=true` writes the Compose compiler's stability and skippability reports to
+// android/build/compose_compiler. Off by default, because it slows the build.
+if (providers.gradleProperty("rafiq.composeReports").orNull == "true") {
+    composeCompiler {
+        reportsDestination = layout.buildDirectory.dir("compose_compiler")
+        metricsDestination = layout.buildDirectory.dir("compose_compiler")
     }
 }
 

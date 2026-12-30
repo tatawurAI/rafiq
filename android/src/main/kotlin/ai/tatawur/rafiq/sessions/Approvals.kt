@@ -104,17 +104,19 @@ private fun OptionButton(
     onAnswer: (optionId: String) -> Unit,
     modifier: Modifier,
 ) {
+    // A chat that may be behind your server takes no answers (ADR 0025).
+    val enabled = !answering && !LocalCatchingUp.current
     if (option.kind == ApprovalOptionKind.ALLOW_ONCE) {
         Button(
             onClick = { onAnswer(option.id) },
-            enabled = !answering,
+            enabled = enabled,
             modifier = modifier,
             shape = MaterialTheme.shapes.small,
         ) { Text(option.label, textAlign = TextAlign.Center) }
     } else {
         OutlinedButton(
             onClick = { onAnswer(option.id) },
-            enabled = !answering,
+            enabled = enabled,
             modifier = modifier,
             shape = MaterialTheme.shapes.small,
             border = BorderStroke(RafiqTheme.spacing.hairline, RafiqTheme.colors.borderStrong),

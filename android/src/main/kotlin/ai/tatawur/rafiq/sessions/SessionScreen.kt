@@ -77,9 +77,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -189,7 +186,9 @@ fun SessionRoute(
                     onDismiss = viewModel::hidePreviews,
                 )
             }
-        PreviewsSheet(sheet, state.screen.openPorts, sheetActions)
+        CompositionLocalProvider(LocalCatchingUp provides state.catchingUp) {
+            PreviewsSheet(sheet, state.screen.openPorts, sheetActions)
+        }
     }
     state.closePrompt?.let {
         ClosePreviewDialog(
@@ -330,26 +329,28 @@ fun SessionScreen(
     // The bottom pane drops the pinned approval while you type, so the timeline's card then keeps
     // its own buttons.
     val answeredBelow = !WindowInsets.isImeVisible
-    FoldSplit(
-        hinge = hinge,
-        modifier = modifier,
-        fitBottomToKeyboard = true,
-        single = { SingleColumnSession(state, screenActions, dictation, scroll) },
-        top = {
-            Column(modifier = Modifier.fillMaxSize()) {
-                TimelinePane(
-                    state,
-                    screenActions,
-                    compact = false,
-                    scroll,
-                    pinnedAnsweredBelow = answeredBelow,
-                    showTabs = false,
-                ) {}
-                if (catchingUp) CatchingUpNote()
-            }
-        },
-        bottom = { SessionBottomPane(state, screenActions, dictation) },
-    )
+    CompositionLocalProvider(LocalCatchingUp provides catchingUp) {
+        FoldSplit(
+            hinge = hinge,
+            modifier = modifier,
+            fitBottomToKeyboard = true,
+            single = { SingleColumnSession(state, screenActions, dictation, scroll) },
+            top = {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    TimelinePane(
+                        state,
+                        screenActions,
+                        compact = false,
+                        scroll,
+                        pinnedAnsweredBelow = answeredBelow,
+                        showTabs = false,
+                    ) {}
+                    if (catchingUp) CatchingUpNote()
+                }
+            },
+            bottom = { SessionBottomPane(state, screenActions, dictation) },
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -401,23 +402,6 @@ private fun SingleColumnSession(
             }
         }
     }
-}
-
-/**
- * [this] for a chat that may be behind your server (ADR 0025): no sign-in or preview opens from it. Approvals and
- * port actions are refused by the state holder, and their buttons are off through [LocalCatchingUp].
- */
-private fun SessionActions.whileCatchingUp(): SessionActions = copy(onOpenSignIn = null, onOpenPreview = null)
-
-/** Says the chat shows from your phone's cache while your server confirms it, and why actions wait. */
-@Composable
-private fun CatchingUpNote() {
-    Text(
-        text = stringResource(R.string.session_catching_up),
-        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        style = MaterialTheme.typography.bodySmall,
-        color = RafiqTheme.colors.textMuted,
-    )
 }
 
 private val previewSession =

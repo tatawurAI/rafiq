@@ -134,7 +134,7 @@ private fun AddressField(
         )
         Button(
             onClick = actions.onGo,
-            enabled = canGo,
+            enabled = canGo && !LocalCatchingUp.current,
             // Level with the field's outline, which sits below the room its floating label takes.
             modifier = Modifier.padding(top = spacing.small).heightIn(min = spacing.largeTouchTarget),
             shape = MaterialTheme.shapes.small,
@@ -173,6 +173,8 @@ private fun OpenPortRow(
         )
         OutlinedButton(
             onClick = { onOpen(port.port) },
+            // The port may have closed since the chat on screen (ADR 0025).
+            enabled = !LocalCatchingUp.current,
             modifier = Modifier.heightIn(min = spacing.minTouchTarget),
             shape = MaterialTheme.shapes.small,
             border = BorderStroke(spacing.hairline, RafiqTheme.colors.borderStrong),

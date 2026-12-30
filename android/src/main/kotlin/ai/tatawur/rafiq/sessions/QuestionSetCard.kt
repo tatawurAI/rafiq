@@ -86,7 +86,7 @@ internal fun QuestionSetCard(
         if (onSkip != null) {
             TextButton(
                 onClick = onSkip,
-                enabled = !answering,
+                enabled = !answering && !LocalCatchingUp.current,
                 modifier = Modifier.heightIn(min = RafiqTheme.spacing.minTouchTarget),
             ) {
                 Text(stringResource(R.string.question_skip), color = RafiqTheme.colors.textMuted)
@@ -319,7 +319,8 @@ private fun Review(
         ) { Text(stringResource(R.string.question_back), color = colors.text) }
         Button(
             onClick = onSend,
-            enabled = !answering && state.canSend(questions),
+            // Your picks stay yours to change, but a chat that may be behind your server sends none (ADR 0025).
+            enabled = !answering && !LocalCatchingUp.current && state.canSend(questions),
             modifier = Modifier.weight(1f).heightIn(min = spacing.minTouchTarget),
             shape = MaterialTheme.shapes.small,
         ) { Text(stringResource(R.string.question_send, questions.count(state::answered))) }

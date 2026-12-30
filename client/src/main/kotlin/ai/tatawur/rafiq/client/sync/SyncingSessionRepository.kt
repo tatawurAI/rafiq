@@ -969,9 +969,9 @@ class SyncingSessionRepository(
         // as it comes, so a card you wait for, such as an opened port's preview, does not wait out a slow request.
         val REHOLD_LIMIT = 1_500.milliseconds
 
-        // How long a hold waits for your server to confirm the chat before it shows the cached one, marked as catching
-        // up (ADR 0025). A confirm takes one round trip, about 70 ms on a quick link; a cold, relayed mobile link with a
-        // fresh TLS handshake takes about three of 300 ms each. Waiting longer only keeps you on a spinner.
+        // How long a hold waits for your server to confirm the chat before it shows the cached one, marked as
+        // catching up (ADR 0025). A confirm takes one round trip, about 70 ms on a quick link. A cold, relayed mobile
+        // link with a fresh TLS handshake takes about three of 300 ms each. Waiting longer only keeps you on a spinner.
         val CONFIRM_DEADLINE = 1_500.milliseconds
 
         // A load that answers sooner shows no spinner at all, only the chat (ADR 0022).

@@ -1,8 +1,10 @@
 package ai.tatawur.rafiq.client.sync
 
 import ai.tatawur.rafiq.client.SessionLoad
+import ai.tatawur.rafiq.protocol.Event
 import ai.tatawur.rafiq.protocol.api.SessionBacklog
 import ai.tatawur.rafiq.protocol.protocolJson
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,6 +20,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -172,6 +175,81 @@ class SharedSessionFlowTest {
             assertEquals(0, source.live)
         }
 
+    @Test
+    fun a_new_token_for_the_same_server_never_shows_loading_after_the_chat() =
+        runTest {
+            val bridge = GrowingBridge(TURNS)
+            val credentials = pairedWith("first-token")
+            val repository = repository(bridge, CountingSource(), credentials = credentials)
+            val seen = mutableListOf<String>()
+            backgroundScope.launch { repository.openSession(SESSION).collect { seen += it.describe() } }
+            runCurrent()
+
+            credentials.value = BridgeCredentials("https://bridge.example.ts.net", "second-token")
+            advanceTimeBy(1.seconds)
+
+            assertEquals(listOf("Loading", "Ready($lastSeq)", "Ready($lastSeq)"), seen)
+            assertEquals(2, bridge.requests.size, "the new pairing confirms the chat too")
+        }
+
+    @Test
+    fun another_server_starts_with_loading() =
+        runTest {
+            val credentials = pairedWith()
+            val repository = repository(GrowingBridge(TURNS), CountingSource(), credentials = credentials)
+            val seen = mutableListOf<String>()
+            backgroundScope.launch { repository.openSession(SESSION).collect { seen += it.describe() } }
+            runCurrent()
+
+            credentials.value = BridgeCredentials("https://other-bridge.example.ts.net", "test-token")
+            advanceTimeBy(1.seconds)
+
+            assertEquals(listOf("Loading", "Ready($lastSeq)", "Loading", "Ready($lastSeq)"), seen)
+        }
+
+    @Test
+    fun a_view_that_opens_right_after_unpairing_never_sees_the_old_pairings_chat() =
+        runTest {
+            val credentials = pairedWith()
+            val repository = repository(GrowingBridge(TURNS), CountingSource(), credentials = credentials)
+            backgroundScope.launch { repository.openSession(SESSION).collect {} }
+            runCurrent()
+
+            // No time passes: whatever watches the credentials has not run yet.
+            credentials.value = null
+            val first = repository.openSession(SESSION).first()
+
+            assertEquals("Loading", first.describe())
+        }
+
+    @Test
+    fun a_slow_catch_up_on_return_does_not_hold_back_what_the_socket_brings() =
+        runTest {
+            val bridge = GrowingBridge(TURNS)
+            val source = CountingSource()
+            val conditions = FakeConditions()
+            val repository = repository(bridge, source, conditions = conditions)
+            val seen = mutableListOf<String>()
+            backgroundScope.launch { repository.openSession(SESSION).collect { seen += it.describe() } }
+            runCurrent()
+            conditions.visible.value = false
+            runCurrent()
+
+            // Back in the foreground the request hangs, while the socket has a new card, such as an opened port's.
+            bridge.gate = CompletableDeferred()
+            source.replay = FastOpenTest.turns(SESSION, TURNS + 1)
+            val newest = source.replay.last().seq
+            conditions.visible.value = true
+            advanceTimeBy(REHOLD_LIMIT_MS - 1)
+            runCurrent()
+            assertEquals(listOf("Loading", "Ready($lastSeq)"), seen, "held for a moment, with the chat on screen")
+
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals("Ready($newest)", seen.last(), "the socket's card shows once the limit is reached")
+            assertTrue(seen.drop(1).all { it.startsWith("Ready") }, "never loading: $seen")
+        }
+
     private fun TestScope.repository(
         http: HttpTransport,
         source: EventSource,
@@ -204,18 +282,27 @@ class SharedSessionFlowTest {
     ) : HttpTransport {
         val requests = mutableListOf<Long>()
 
+        /** When set, every request waits for it before it answers. */
+        var gate: CompletableDeferred<Unit>? = null
+
         override suspend fun execute(request: HttpRequest): HttpResponse {
             val id = request.url.substringAfter("/sessions/").substringBefore("/events")
             val after = request.url.substringAfter("after=").toLong()
             requests += after
+            gate?.await()
             val events = FastOpenTest.turns(id, turns).filter { it.seq > after }
             val backlog = SessionBacklog(events, events.lastOrNull()?.seq ?: after, more = false)
             return HttpResponse(OK, protocolJson.encodeToString(SessionBacklog.serializer(), backlog))
         }
     }
 
-    /** A socket that opens and stays quiet, counting the sockets opened and those still open. */
+    /**
+     * A socket that opens, replays what [replay] holds after `after`, and stays quiet, counting the sockets opened and
+     * those still open.
+     */
     private class CountingSource : EventSource {
+        var replay: List<Event> = emptyList()
+
         data class Opened(
             val token: String,
             val after: Long,
@@ -232,6 +319,8 @@ class SharedSessionFlowTest {
             live++
             try {
                 emit(SocketFrame.Opened)
+                val after = url.substringAfter("after=").toLong()
+                replay.filter { it.seq > after }.forEach { emit(SocketFrame.Text(it.line())) }
                 awaitCancellation()
             } finally {
                 live--
@@ -242,6 +331,9 @@ class SharedSessionFlowTest {
     private companion object {
         const val SESSION = "ses_weather"
         const val TURNS = 10
+
+        // Mirrors SyncingSessionRepository.REHOLD_LIMIT, which is private: a change there fails the test that uses it.
+        const val REHOLD_LIMIT_MS = 1_500L
         const val OK = 200
     }
 }

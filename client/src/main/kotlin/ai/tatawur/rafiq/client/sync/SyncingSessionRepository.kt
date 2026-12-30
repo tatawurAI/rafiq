@@ -50,14 +50,15 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -121,8 +122,10 @@ class SyncingSessionRepository(
     private val live = SharedByKey<LiveKey, SessionLoad>(scope, LIVE_STOP)
 
     // The pairing the shared flows are opened for. Its generation moves on with every change of the credentials, a
-    // new token included, and only the generation goes into a key, never the token.
-    private val pairing = MutableStateFlow(Pairing(0, credentials.value))
+    // new token included, and only the generation goes into a key, never the token. Worked out from the credentials
+    // as they are at the moment of asking, never from a copy that may lag behind them.
+    private val pairingLock = Any()
+    private var pairing = Pairing(0, credentials.value)
     private val prefetcher =
         BacklogPrefetcher(
             folds,
@@ -185,10 +188,9 @@ class SyncingSessionRepository(
         }
         // A new pairing, or none, stops every session's flow of the one before, its socket included, at once.
         scope.launch {
-            credentials.collect { paired ->
-                val now =
-                    pairing.updateAndGet { if (it.credentials == paired) it else Pairing(it.generation + 1, paired) }
-                live.retire { it.generation != now.generation }
+            credentials.collect {
+                val now = currentPairing()
+                live.retire { key -> key.generation != now.generation }
             }
         }
         // One thread at most, so the background never takes more of the phone than one load needs.
@@ -264,18 +266,42 @@ class SyncingSessionRepository(
      */
     @OptIn(ExperimentalCoroutinesApi::class) // flatMapLatest
     override fun openSession(sessionId: String): Flow<SessionLoad> =
-        pairing.flatMapLatest { paired ->
-            live.flow(LiveKey(sessionId, paired.generation)) {
-                channelFlow {
-                    opening.enter(sessionId)
-                    try {
-                        showSession(sessionId, paired.credentials)
-                    } finally {
-                        opening.leave(sessionId)
-                    }
-                }.flowOn(work)
-            }
+        flow {
+            // The server whose chat this collector last showed. A new token for it starts a new flow, whose loading
+            // state this collector skips: it keeps the chat it has until the new flow is ready (ADR 0020).
+            var shownFrom: String? = null
+            credentials
+                .map { currentPairing() }
+                .distinctUntilChanged { old, new -> old.generation == new.generation }
+                .flatMapLatest { paired ->
+                    live
+                        .flow(LiveKey(sessionId, paired.generation), ::isCurrent) {
+                            channelFlow {
+                                opening.enter(sessionId)
+                                try {
+                                    showSession(sessionId, paired.credentials)
+                                } finally {
+                                    opening.leave(sessionId)
+                                }
+                            }.flowOn(work)
+                        }.filter { load ->
+                            load !is SessionLoad.Loading || shownFrom == null ||
+                                shownFrom != paired.credentials?.baseUrl
+                        }.onEach { load ->
+                            if (load is SessionLoad.Ready) shownFrom = paired.credentials?.baseUrl
+                        }
+                }.collect { emit(it) }
         }
+
+    /** The pairing for the credentials as they are now, a new generation if they changed since last asked. */
+    private fun currentPairing(): Pairing =
+        synchronized(pairingLock) {
+            val paired = credentials.value
+            if (pairing.credentials != paired) pairing = Pairing(pairing.generation + 1, paired)
+            pairing
+        }
+
+    private fun isCurrent(key: LiveKey): Boolean = key.generation == currentPairing().generation
 
     /** The keys of the sessions' shared flows that run now, for tests that nothing is left behind. */
     internal fun liveKeys(): Set<LiveKey> = live.keys
@@ -333,8 +359,10 @@ class SyncingSessionRepository(
         var resumed = false
         try {
             whileAllowed(pairedAs) { paired ->
-                // Back from the background, or after the link changed: catch up in one request again.
-                if (resumed) lock.withLock { hold.rehold() }
+                // Back from the background, or after the link changed, with the chat on screen: catch up in one
+                // request again, but for no longer than [REHOLD_LIMIT].
+                val reheld = resumed && !hold.holding
+                if (reheld) lock.withLock { hold.rehold() }
                 resumed = true
                 counted {
                     val commit: suspend (SessionScreenState) -> Unit = { next ->
@@ -344,9 +372,16 @@ class SyncingSessionRepository(
                     }
                     if (hold.holding) {
                         link.value = ConnectionState.Connecting
-                        val complete = heldLoad(sessionId, paired, { state }, commit)
+                        val complete =
+                            if (reheld) {
+                                withTimeoutOrNull(REHOLD_LIMIT) { heldLoad(sessionId, paired, { state }, commit) }
+                            } else {
+                                heldLoad(sessionId, paired, { state }, commit)
+                            }
                         kept.keep(state)
-                        if (complete) lock.withLock { show(hold.release()) }
+                        // The chat is on screen already, so what the socket brings next shows as it comes: a card
+                        // you wait for never waits behind a request that is slow or failed.
+                        if (complete == true || reheld) lock.withLock { show(hold.release()) }
                     }
                     stream(paired, { state }, watch, commit)
                 }
@@ -960,6 +995,10 @@ class SyncingSessionRepository(
         // How long a session's shared flow, and its socket, outlive the last collector, so a screen that comes straight
         // back, as after a configuration change, finds it running.
         val LIVE_STOP = 5.seconds
+
+        // How long a catch-up with the chat on screen may hold what comes next. Past it, the socket replays the rest
+        // as it comes, so a card you wait for, such as an opened port's preview, does not wait out a slow request.
+        val REHOLD_LIMIT = 1_500.milliseconds
 
         // A load that answers sooner shows no spinner at all, only the chat (ADR 0022).
         val PROGRESS_DELAY = 150.milliseconds

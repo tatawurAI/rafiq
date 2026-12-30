@@ -343,6 +343,9 @@ class SessionViewModel(
     /** How many times this view built the chat list. For tests of how often it does. */
     internal val chatBuilds: Int get() = chatBuildCount.get()
 
+    /** The newest state the earlier-window guards compare with, or null. For tests. */
+    internal val newestState: SessionScreenState? get() = newest
+
     // The read of each thread's earlier conversation still on its way, with the conversation start it reads for, so
     // folding the row again, or a newer conversation, stops it. A read that finished takes itself out.
     private val earlierReads = ConcurrentHashMap<String, EarlierRead>()
@@ -366,9 +369,16 @@ class SessionViewModel(
         repository
             .openSession(sessionId)
             .onEach { load ->
-                (load as? SessionLoad.Ready)?.state?.let {
-                    newest = it
-                    dropStaleEarlier(it)
+                when (load) {
+                    is SessionLoad.Ready -> {
+                        newest = load.state
+                        dropStaleEarlier(load.state)
+                    }
+
+                    // Another server, or none: the guards must not compare with the chat of the one before.
+                    is SessionLoad.Loading -> {
+                        newest = null
+                    }
                 }
             }
             // Off the main thread, where the list is built, so a busy main thread never holds the newest state back.

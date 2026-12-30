@@ -101,6 +101,21 @@ class SessionReloadTest {
         }
 
     @Test
+    fun another_server_shows_loading_and_forgets_the_chat_of_the_one_before() =
+        runTest(dispatcher) {
+            val load = MutableStateFlow<SessionLoad>(SessionLoad.Ready(chat))
+            val viewModel = SessionViewModel(repository(ArrayDeque(listOf(load))), "s-1", listDispatcher = dispatcher)
+            backgroundScope.launch { viewModel.state.collect {} }
+            assertEquals(chat, viewModel.newestState)
+
+            // The repository sends loading again only for another server, or none.
+            load.value = SessionLoad.Loading(session)
+
+            assertFalse(viewModel.state.value.isLoaded)
+            assertEquals(null, viewModel.newestState, "the earlier-window guards compare with nothing")
+        }
+
+    @Test
     fun a_view_that_never_drew_the_chat_shows_loading() =
         runTest(dispatcher) {
             val loads = ArrayDeque<Flow<SessionLoad>>(listOf(MutableStateFlow(SessionLoad.Loading(session))))

@@ -3,11 +3,13 @@ package ai.tatawur.rafiq.client.sync
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
@@ -19,8 +21,11 @@ import kotlin.time.Duration
  * One running flow per key, shared by everyone who collects that key. The first collector starts it, and every later
  * one gets its latest value at once and then what follows. When the last collector leaves, it keeps running for
  * [stopAfter], so a collector that comes straight back finds it as it was; after that it stops and is forgotten,
- * latest value included. A flow that fails reaches its collectors as the error and is forgotten at once, so the next
- * collector starts it again.
+ * latest value included. When the flow fails, every collector then collecting it fails with that error, and the flow
+ * is forgotten at once, so the next collector starts it again.
+ *
+ * Each collector gets the values conflated: one that is busy skips to the newest value instead of holding up the
+ * shared flow, and with it every other collector. So the values must be snapshots, each standing on its own.
  *
  * @param scope where the shared flows run. Cancelling it stops them all.
  */
@@ -39,21 +44,23 @@ internal class SharedByKey<K : Any, T>(
         var stop: Job? = null
     }
 
-    /** How many flows run now, for tests that nothing is left behind. */
-    val size: Int get() = synchronized(lock) { entries.size }
-
-    /** The keys of the flows that run now, for tests. */
+    /** The keys of the flows that run now, for tests that nothing is left behind. */
     val keys: Set<K> get() = synchronized(lock) { entries.keys.toSet() }
 
-    /** The shared flow of [key], started from [open] if none runs. It never completes, but it can fail. */
+    /**
+     * The shared flow of [key], started from [open] if none runs. It never completes, but it can fail. While
+     * [isCurrent] says no, as for a key of a pairing that just ended, nothing starts and the collector waits, to be
+     * cancelled by whoever moves it to a current key.
+     */
     fun flow(
         key: K,
+        isCurrent: (K) -> Boolean = { true },
         open: () -> Flow<T>,
     ): Flow<T> =
         flow {
-            val entry = acquire(key, open)
+            val entry = acquire(key, isCurrent, open) ?: awaitCancellation()
             try {
-                entry.shared.collect { emit(it.getOrThrow()) }
+                entry.shared.conflate().collect { emit(it.getOrThrow()) }
             } finally {
                 release(key, entry)
             }
@@ -70,21 +77,28 @@ internal class SharedByKey<K : Any, T>(
 
     private fun acquire(
         key: K,
+        isCurrent: (K) -> Boolean,
         open: () -> Flow<T>,
-    ): Entry<T> =
+    ): Entry<T>? =
         synchronized(lock) {
-            val entry = entries[key] ?: start(key, open).also { entries[key] = it }
-            entry.collectors++
-            entry.stop?.cancel()
-            entry.stop = null
-            entry
+            val entry = entries[key] ?: start(key, isCurrent, open)
+            entry?.apply {
+                collectors++
+                stop?.cancel()
+                stop = null
+            }
         }
 
+    // Called holding the lock. The entry is in the map before its flow starts, so a flow that fails at once, on a
+    // dispatcher that runs it right here, finds it there to forget.
     private fun start(
         key: K,
+        isCurrent: (K) -> Boolean,
         open: () -> Flow<T>,
-    ): Entry<T> {
+    ): Entry<T>? {
+        if (!isCurrent(key)) return null
         val entry = Entry<T>(SupervisorJob(scope.coroutineContext[Job]))
+        entries[key] = entry
         entry.shared =
             open()
                 .map { Result.success(it) }

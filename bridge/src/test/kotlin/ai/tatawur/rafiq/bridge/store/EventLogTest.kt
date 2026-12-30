@@ -8,6 +8,7 @@ import ai.tatawur.rafiq.protocol.ApprovalOutcome
 import ai.tatawur.rafiq.protocol.ContentBlock
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
+import ai.tatawur.rafiq.protocol.Session
 import ai.tatawur.rafiq.protocol.ThreadKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -172,6 +173,38 @@ class EventLogTest {
             assertEquals("default", log.sessions().single().permissionMode)
             // The same change again logs nothing.
             assertEquals(null, log.updateSession("ses_1") { it.copy(permissionMode = "default") })
+        }
+
+    @Test
+    fun a_log_from_before_the_stored_terminal_answer_takes_it_from_each_sessions_newest_update() =
+        runBlocking {
+            val old = open()
+            for ((name, allowed) in listOf("weather-app" to true, "docs-site" to false)) {
+                val id = "tmux-$name"
+                old.createSession(
+                    Session(id, "terminal", "/", name, AgentState.DONE, 0, 0, terminal = true, terminalAllowed = true),
+                    "tmux",
+                    AgentThread("main", id, null, ThreadKind.MAIN, name, AgentState.DONE),
+                )
+                old.append(id, delta(1))
+                val updated = Session(id, "terminal", "/", name, AgentState.DONE, 0, 0, true, allowed)
+                old.append(id, EventPayload.SessionUpdated(updated))
+                old.append(id, delta(2))
+            }
+            old.close()
+            opened.remove(old)
+            // What a bridge that did not store the answer left behind.
+            DriverManager.getConnection("jdbc:sqlite:${dir.resolve("data/rafiq.db")}").use { db ->
+                db.createStatement().use {
+                    it.execute("ALTER TABLE sessions DROP COLUMN terminal_allowed")
+                    it.execute("PRAGMA user_version = 2")
+                }
+            }
+
+            val log = open()
+
+            assertEquals(true, log.session("tmux-weather-app")?.terminalAllowed)
+            assertEquals(false, log.session("tmux-docs-site")?.terminalAllowed)
         }
 
     @Test

@@ -54,6 +54,11 @@ data class ReaderTiming(
     val stopWait: Duration = 1.seconds,
     /** How often the agent's status is read while a turn runs or a prompt waits. */
     val poll: Duration = 1500.milliseconds,
+    /**
+     * How old a status list may be and still serve another session's poll. Under [poll], so each session still
+     * sees a new list on every poll of its own.
+     */
+    val sharedStatuses: Duration = 1.seconds,
     /** How long without a hook before the status alone may end or start a turn. */
     val quiet: Duration = 2.seconds,
     /** How long the bridge waits for a sign that a typed prompt landed. */

@@ -94,6 +94,9 @@ android {
         }
     }
 
+    // The benchmark build runs the release code, including its LaunchSessions.kt, so it shares that folder.
+    sourceSets.getByName("benchmark").kotlin.directories.add("src/release/kotlin")
+
     // The release APK is built unsigned and signed afterwards by the release workflow, so no signing key is
     // ever in the Gradle process. RAFIQ_VERSION_CODE lets the release raise versionCode above 1.
     providers.environmentVariable("RAFIQ_VERSION_CODE").orNull?.let { code ->

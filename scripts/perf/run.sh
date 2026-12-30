@@ -11,6 +11,10 @@
 #   --cold N            Cold runs. Default 5.
 #   --warm N            Warm runs for each of the 3 s and 30 s waits. Default 10.
 #   --stream-seconds N  Length of the streamed reply. Default 60.
+#   --done-regex RE     Screen text that shows when the end of the session is on screen. Default the fixture's last reply.
+#   --open-timeout N    Seconds to wait for it before the run fails. Default 60.
+#   --poll-only         Time opens by polling the screen even when the app logs RafiqPerf marks. Use it to compare
+#                       builds where some lack the marks (old tags have none). Both sides must use it.
 #   --swipes N          Swipes up in the scroll step; about 5 rows each. Default 40.
 #   --budget FILE       Fail (exit 1) when a median or p90 is over the limits in FILE. See summarize.py.
 #   --out FILE          Where to write the report. Default build/perf/<time>-<label>.md.
@@ -30,6 +34,9 @@ cold_runs=5
 warm_runs=10
 stream_seconds=60
 swipes=40
+poll_only=0
+done_regex='Step [0-9]+ is faster now'
+open_timeout=60
 budget=-
 label=""
 out=""
@@ -39,9 +46,12 @@ min_battery=30
 die() { echo "run.sh: $2" >&2; exit "$1"; }
 
 while [ $# -gt 0 ]; do
+  if [ "$1" = --poll-only ]; then poll_only=1; shift; continue; fi
   [ $# -ge 2 ] || die 2 "$1 needs a value"
   case "$1" in
     --label) label="$2" ;;
+    --done-regex) done_regex="$2" ;;
+    --open-timeout) open_timeout="$2" ;;
     --package) package="$2" ;;
     --serial) serial="$2" ;;
     --control) control="$2" ;;
@@ -67,11 +77,25 @@ adbc() { if [ -n "$serial" ]; then adb -s "$serial" "$@"; else adb "$@"; fi; }
 now_ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time*1000'; }
 work="$(mktemp -d "${TMPDIR:-/tmp}/rafiq-perf.XXXXXX")"
 cleanup() {
-  [ -n "${logcat_pid:-}" ] && kill "$logcat_pid" 2>/dev/null || true
+  # The pid file, because the logcat is started inside a command substitution, a subshell.
+  [ -f "$work/logcat.pid" ] && kill "$(cat "$work/logcat.pid")" 2>/dev/null || true
   rm -rf "$work"
 }
 trap cleanup EXIT
-record() { echo "$2" >> "$work/$1.txt"; }
+# An empty value is not recorded, so summarize.py sees a missing run and fails.
+record() { if [ -n "$2" ]; then echo "$2" >> "$work/$1.txt"; fi; }
+# Like measure, for a setup step whose output is not a measurement.
+must() {
+  "$@" >/dev/null || exit $?
+}
+# Runs a measuring function in a subshell, and stops the whole script when it fails: `die` alone only ends the
+# subshell. Usage: measure <metric> <function> [args].
+measure() {
+  local metric="$1" value
+  shift
+  value="$("$@")" || exit $?
+  record "$metric" "$value"
+}
 
 battery_field() { adbc shell dumpsys battery | tr -d '\r' | awk -F': *' -v k="$1" '$1 ~ "^ *"k"$" {print $2; exit}'; }
 
@@ -114,25 +138,26 @@ open_and_time() {
   # Started as a plain command, not through adbc, so $! is the adb process itself and kill reaches it.
   adb ${serial:+-s "$serial"} logcat -v epoch -s RafiqPerf:I > "$work/marks.txt" &
   logcat_pid=$!
+  echo "$logcat_pid" > "$work/logcat.pid"
   local start end
   start="$(now_ms)"
   tap "$1" "$2"
-  if ! ui_wait 'Step [0-9]+ is faster now' 60 >/dev/null; then
+  if ! ui_wait "$done_regex" "$open_timeout" >/dev/null; then
     kill "$logcat_pid" 2>/dev/null || true
     die 2 "the end of the session never showed. Is the fake bridge serving it, and is the phone paired?"
   fi
   end="$(now_ms)"
   kill "$logcat_pid" 2>/dev/null || true
   wait "$logcat_pid" 2>/dev/null || true
-  logcat_pid=""
+  rm -f "$work/logcat.pid"
   local opened settled
   opened="$(awk '/chat_open/ {print $1}' "$work/marks.txt" | tail -1)"
   settled="$(awk '/chat_settled/ {print $1}' "$work/marks.txt" | tail -1)"
-  if [ -n "$opened" ] && [ -n "$settled" ]; then
+  if [ "$poll_only" = 0 ] && [ -n "$opened" ] && [ -n "$settled" ]; then
     echo "marks" > "$work/mode.txt"
     awk -v a="$opened" -v b="$settled" 'BEGIN {printf "%d\n", (b - a) * 1000}'
   else
-    echo "ui-poll (about 1 s resolution)" > "$work/mode.txt"
+    echo "ui-poll (about 2 s resolution)" > "$work/mode.txt"
     echo $((end - start))
   fi
 }
@@ -176,8 +201,8 @@ if has_step cold; then
   for _ in $(seq 1 "$cold_runs"); do
     check_battery
     fresh_session
-    record launch_ms "$(launch_to_list)"
-    record cold_open_ms "$(open_and_time $(cat "$work/row.txt"))"
+    measure launch_ms launch_to_list
+    measure cold_open_ms open_and_time $(cat "$work/row.txt")
     sleep 3
     record pss_kb "$(adbc shell dumpsys meminfo "$package" | tr -d '\r' | awk '/TOTAL PSS:/ {print $3; exit}')"
   done
@@ -186,8 +211,8 @@ fi
 if has_step warm; then
   # The session is already cached by the cold step, or here by one open.
   fresh_session
-  launch_to_list >/dev/null
-  open_and_time $(cat "$work/row.txt") >/dev/null
+  must launch_to_list
+  must open_and_time $(cat "$work/row.txt")
   for wait_s in 3 30; do
     echo "warm after ${wait_s} s: $warm_runs runs" >&2
     for _ in $(seq 1 "$warm_runs"); do
@@ -195,7 +220,7 @@ if has_step warm; then
       adbc shell input keyevent KEYCODE_BACK
       ui_wait 'weather-app' 30 > "$work/row.txt" || die 2 "back from the chat did not reach the session list"
       sleep "$wait_s"
-      record "warm${wait_s}_open_ms" "$(open_and_time $(cat "$work/row.txt"))"
+      measure "warm${wait_s}_open_ms" open_and_time $(cat "$work/row.txt")
     done
   done
 fi
@@ -204,8 +229,8 @@ if has_step stream; then
   echo "stream: ${stream_seconds} s" >&2
   check_battery
   fresh_session
-  launch_to_list >/dev/null
-  open_and_time $(cat "$work/row.txt") >/dev/null
+  must launch_to_list
+  must open_and_time $(cat "$work/row.txt")
   sleep 3
   adbc shell dumpsys gfxinfo "$package" reset >/dev/null
   curl -fsS -m 10 -XPOST "$control/perf/stream?seconds=$stream_seconds" >/dev/null
@@ -217,8 +242,8 @@ if has_step scroll; then
   echo "scroll: $swipes swipes" >&2
   check_battery
   fresh_session
-  launch_to_list >/dev/null
-  open_and_time $(cat "$work/row.txt") >/dev/null
+  must launch_to_list
+  must open_and_time $(cat "$work/row.txt")
   sleep 3
   adbc shell dumpsys gfxinfo "$package" reset >/dev/null
   for _ in $(seq 1 "$swipes"); do
@@ -234,13 +259,19 @@ if has_step scroll; then
   fi
 fi
 
+expect=()
+if has_step cold; then expect+=(--expect "launch_ms=$cold_runs" --expect "cold_open_ms=$cold_runs" --expect "pss_kb=$cold_runs"); fi
+if has_step warm; then expect+=(--expect "warm3_open_ms=$warm_runs" --expect "warm30_open_ms=$warm_runs"); fi
+if has_step stream; then expect+=(--expect stream_jank_pct=1 --expect stream_p50_ms=1 --expect stream_p90_ms=1 --expect stream_p99_ms=1); fi
+if has_step scroll; then expect+=(--expect scroll_jank_pct=1 --expect scroll_p90_ms=1); fi
+
 mode="$(cat "$work/mode.txt" 2>/dev/null || echo "not measured")"
 [ -n "$out" ] || out="$repo/build/perf/$(date +%Y%m%d-%H%M%S)-$(echo "$label" | tr -c 'A-Za-z0-9\n' '-').md"
 mkdir -p "$(dirname "$out")"
 ended_level="$(battery_field level)"
 ended_temp="$(battery_field temperature)"
 status=0
-python3 -I "$here/summarize.py" "$work" "$budget" \
+python3 -I "$here/summarize.py" "$work" "$budget" ${expect[@]+"${expect[@]}"} \
   "Build=$label ($package)" \
   "Repository commit=$(git -C "$repo" rev-parse --short HEAD 2>/dev/null || echo unknown)" \
   "Phone=$model" \

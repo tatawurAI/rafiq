@@ -207,8 +207,8 @@ private fun RowApproval(
                 enabled = !answering,
                 modifier = buttonModifier,
                 shape = MaterialTheme.shapes.small,
-                border = BorderStroke(spacing.hairline, RafiqTheme.colors.borderStrong),
-            ) { Text(stringResource(R.string.row_deny), color = RafiqTheme.colors.text) }
+                border = actionBorder(!answering),
+            ) { Text(stringResource(R.string.row_deny), color = RafiqTheme.colors.actionLabel(!answering)) }
         }
         choices.approve?.let { approve ->
             Button(

@@ -173,16 +173,17 @@ private fun OpenPortRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        // The port may have closed since the chat on screen (ADR 0025).
+        val enabled = !LocalCatchingUp.current
         OutlinedButton(
             onClick = { onOpen(port.port) },
-            // The port may have closed since the chat on screen (ADR 0025).
-            enabled = !LocalCatchingUp.current,
+            enabled = enabled,
             modifier = Modifier.heightIn(min = spacing.minTouchTarget),
             shape = MaterialTheme.shapes.small,
-            border = BorderStroke(spacing.hairline, RafiqTheme.colors.borderStrong),
+            border = actionBorder(enabled),
         ) {
             val text = if (port.previewId == null) R.string.port_card_open else R.string.port_open_again
-            Text(stringResource(text), color = RafiqTheme.colors.text)
+            Text(stringResource(text), color = RafiqTheme.colors.actionLabel(enabled))
         }
     }
 }

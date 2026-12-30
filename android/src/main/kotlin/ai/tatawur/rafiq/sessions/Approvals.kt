@@ -119,8 +119,8 @@ private fun OptionButton(
             enabled = enabled,
             modifier = modifier,
             shape = MaterialTheme.shapes.small,
-            border = BorderStroke(RafiqTheme.spacing.hairline, RafiqTheme.colors.borderStrong),
-        ) { Text(option.label, color = RafiqTheme.colors.text, textAlign = TextAlign.Center) }
+            border = actionBorder(enabled),
+        ) { Text(option.label, color = RafiqTheme.colors.actionLabel(enabled), textAlign = TextAlign.Center) }
     }
 }
 

@@ -77,6 +77,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -319,7 +322,11 @@ fun SessionScreen(
             landing.onLanded()
         }
     }
-    val screenActions = remember(actions, scroll) { actions.scrollingOnSend(scroll) }
+    val catchingUp = state.catchingUp
+    val screenActions =
+        remember(actions, scroll, catchingUp) {
+            actions.scrollingOnSend(scroll).let { if (catchingUp) it.whileCatchingUp() else it }
+        }
     // The bottom pane drops the pinned approval while you type, so the timeline's card then keeps
     // its own buttons.
     val answeredBelow = !WindowInsets.isImeVisible
@@ -338,6 +345,7 @@ fun SessionScreen(
                     pinnedAnsweredBelow = answeredBelow,
                     showTabs = false,
                 ) {}
+                if (catchingUp) CatchingUpNote()
             }
         },
         bottom = { SessionBottomPane(state, screenActions, dictation) },
@@ -378,6 +386,7 @@ private fun SingleColumnSession(
                 verticalArrangement = Arrangement.spacedBy(spacing.small),
             ) {
                 FeedbackBar(state.feedback, actions.onDismissFeedback)
+                if (state.catchingUp) CatchingUpNote()
                 val pinned = state.pinned
                 if (pinned != null && !imeVisible && !pinnedCardOnScreen) {
                     PinnedApproval(
@@ -392,6 +401,23 @@ private fun SingleColumnSession(
             }
         }
     }
+}
+
+/**
+ * [this] for a chat that may be behind your server (ADR 0025): no sign-in or preview opens from it. Approvals and
+ * port actions are refused by the state holder, and their buttons are off through [LocalCatchingUp].
+ */
+private fun SessionActions.whileCatchingUp(): SessionActions = copy(onOpenSignIn = null, onOpenPreview = null)
+
+/** Says the chat shows from your phone's cache while your server confirms it, and why actions wait. */
+@Composable
+private fun CatchingUpNote() {
+    Text(
+        text = stringResource(R.string.session_catching_up),
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        style = MaterialTheme.typography.bodySmall,
+        color = RafiqTheme.colors.textMuted,
+    )
 }
 
 private val previewSession =

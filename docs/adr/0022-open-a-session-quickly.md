@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed, 2026-12-21. Amends [ADR 0020](0020-load-a-session-in-one-request.md): the request at open starts from a kept fold, and the loading state shows no spinner at first. Amended by [ADR 0023](0023-keep-only-the-current-conversation.md): a fold reads the cache in pages and holds only the current conversation, so a long session fits the budget.
+Proposed, 2026-12-21. Amends [ADR 0020](0020-load-a-session-in-one-request.md): the request at open starts from a kept fold, and the loading state shows no spinner at first. Amended by [ADR 0023](0023-keep-only-the-current-conversation.md): a fold reads the cache in pages and holds only the current conversation, so a long session fits the budget. Amended by [ADR 0025](0025-show-the-cached-chat-after-a-deadline.md): when the confirm takes longer than 1.5 s, the cached chat shows, marked as catching up, with its actions off until the answer.
 
 ## Context
 

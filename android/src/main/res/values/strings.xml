@@ -75,6 +75,7 @@
   <string name="back">Back</string>
   <string name="session_subtitle">%1$s · %2$s</string>
   <string name="session_loading">Loading session</string>
+  <string name="session_catching_up">Catching up with your server. Approvals, sign-ins and previews wait until then.</string>
   <plurals name="thread_needs_you">
     <item quantity="one">%1$d approval waiting on you</item>
     <item quantity="other">%1$d approvals waiting on you</item>

@@ -62,12 +62,12 @@ class OpenCachedSessionTest {
         }
 
     /**
-     * Documents today's wait, not a wish: the cached chat is held back until the confirm ends. The bridge never
-     * answers, and the phone's call limit (the `OkHttpBridge` limit) is what ends it, after which the chat draws when
-     * the socket has been quiet for 1.5 s. A faster first draw changes these numbers.
+     * The bridge never answers the confirm. The cached chat draws at the deadline, marked as catching up (ADR 0025),
+     * not after the phone's call limit (the `OkHttpBridge` limit) ends the request, as it did before. Once the call
+     * times out and the socket has been quiet for 1.5 s, the chat counts as caught up.
      */
     @Test
-    fun a_confirm_that_hangs_keeps_a_cached_chat_on_loading_until_the_call_times_out() =
+    fun a_confirm_that_hangs_draws_the_cached_chat_at_the_deadline_as_catching_up() =
         runTest(main) {
             val bridge = BacklogBridge(log, LongChat.SESSION_ID).apply { gate = CompletableDeferred() }
             val viewModel = open(bridge)
@@ -76,15 +76,23 @@ class OpenCachedSessionTest {
                 bridge.gate?.completeExceptionally(InterruptedIOException("timeout"))
             }
 
-            advanceTimeBy(CALL_LIMIT_MS - 1)
+            advanceTimeBy(DEADLINE_MS - 1)
             runCurrent()
             assertFalse(viewModel.state.value.isLoaded)
-            assertTrue(viewModel.state.value.showProgress, "a spinner, while the chat is cached")
+            assertTrue(viewModel.state.value.showProgress, "a spinner, before the deadline")
 
-            advanceTimeBy(1 + QUIET_SOCKET_MS)
+            advanceTimeBy(1)
+            runCurrent()
+            val early = viewModel.state.value
+            assertTrue(early.isLoaded, "the cached chat at the deadline")
+            assertTrue(early.catchingUp)
+            assertEquals(log.last().seq, early.screen.lastSeq)
+            assertTrue(early.rows.any { it.listKey == "message|${LongChat.STREAMING}" }, "the chat has rows")
+
+            advanceTimeBy(CALL_LIMIT_MS + QUIET_SOCKET_MS)
             runCurrent()
             assertTrue(viewModel.state.value.isLoaded)
-            assertEquals(CALL_LIMIT_MS + QUIET_SOCKET_MS, testScheduler.currentTime)
+            assertFalse(viewModel.state.value.catchingUp, "caught up once the socket has replayed")
         }
 
     private suspend fun TestScope.open(bridge: BacklogBridge): SessionViewModel {
@@ -116,5 +124,8 @@ class OpenCachedSessionTest {
          * wait changes, this test fails until the number is updated.
          */
         const val QUIET_SOCKET_MS = 1_500L
+
+        /** Mirrors `SyncingSessionRepository.CONFIRM_DEADLINE`, which is private, as above. */
+        const val DEADLINE_MS = 1_500L
     }
 }

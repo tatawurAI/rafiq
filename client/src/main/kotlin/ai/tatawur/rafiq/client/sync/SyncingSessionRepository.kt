@@ -235,7 +235,8 @@ class SyncingSessionRepository(
     /**
      * The session behind a [CatchUpHold] (ADR 0020, ADR 0022). It starts from the session's
      * kept fold, so the cached history is not folded again, and always asks your server what is new with
-     * `GET /sessions/{id}/events` before it shows anything: a chat is drawn only once it is known to be current. It
+     * `GET /sessions/{id}/events` before it shows the chat as current. If that takes longer than [CONFIRM_DEADLINE],
+     * the cached chat shows, marked as catching up, until the answer moves it to where your server is (ADR 0025). It
      * caches and folds the answer, shows it once, and only then opens the socket for what comes next. The loading
      * state has no spinner for its first [PROGRESS_DELAY], so a quick answer shows none. Without the history in
      * hand, because the bridge predates the route or could not be reached, the socket replays it instead and the
@@ -277,11 +278,23 @@ class SyncingSessionRepository(
             if (next != null) send(next)
         }
         show(hold.first())
+        // Each hold gets its deadline, after which a cached chat shows as catching up (ADR 0025).
+        var deadline: Job? = null
+
+        fun startDeadline() {
+            deadline?.cancel()
+            deadline =
+                launch {
+                    delay(CONFIRM_DEADLINE)
+                    lock.withLock { show(hold.deadline()) }
+                }
+        }
         if (pairedAs != null) {
             launch {
                 delay(PROGRESS_DELAY)
                 lock.withLock { show(hold.slow()) }
             }
+            startDeadline()
         }
         var state = currentOrEmpty(sessionId, pairedAs?.baseUrl)
         lock.withLock {
@@ -955,6 +968,11 @@ class SyncingSessionRepository(
         // How long a catch-up with the chat on screen may hold what comes next. Past it, the socket replays the rest
         // as it comes, so a card you wait for, such as an opened port's preview, does not wait out a slow request.
         val REHOLD_LIMIT = 1_500.milliseconds
+
+        // How long a hold waits for your server to confirm the chat before it shows the cached one, marked as catching
+        // up (ADR 0025). A confirm takes one round trip, about 70 ms on a quick link; a cold, relayed mobile link with a
+        // fresh TLS handshake takes about three of 300 ms each. Waiting longer only keeps you on a spinner.
+        val CONFIRM_DEADLINE = 1_500.milliseconds
 
         // A load that answers sooner shows no spinner at all, only the chat (ADR 0022).
         val PROGRESS_DELAY = 150.milliseconds

@@ -12,6 +12,9 @@ import ai.tatawur.rafiq.protocol.Session
  * what the view shows next, or null for nothing new. Once released, every state passes straight through, so a
  * reconnect later on applies events as they arrive, until [rehold].
  *
+ * A hold that outlasts its [deadline] shows the cached chat once, marked as catching up, and keeps holding: the
+ * chat then moves once more, to where your server is, at [release] (ADR 0025).
+ *
  * @param cached the fold of the cached events, or what the app knows of the session before it reads the cache.
  * @param header the session to name while it loads when the fold has none yet, as from the session list.
  */
@@ -28,6 +31,12 @@ internal class CatchUpHold(
     // Held again after the view drew the chat: it keeps that chat on screen, never the loading state.
     private var shown = false
 
+    // This hold outlasted its deadline, so a cached chat may show, marked as catching up.
+    private var due = false
+
+    // The chat this hold showed as catching up. One is enough: the next state is the caught-up one.
+    private var staleShown = false
+
     /** What the view shows first: the loading state, with no spinner yet. */
     fun first(): SessionLoad = SessionLoad.Loading(latest.session ?: header, showProgress = false)
 
@@ -35,10 +44,36 @@ internal class CatchUpHold(
     fun slow(): SessionLoad? =
         if (holding && !shown) SessionLoad.Loading(latest.session ?: header, showProgress = true) else null
 
-    /** An event was cached and folded into [next]. */
+    /**
+     * An event was cached and folded into [next]. While held past the deadline with nothing shown yet, as when the
+     * cache took longer to read than the deadline, the first chat there is shows as catching up.
+     */
     fun applied(next: SessionScreenState): SessionLoad? {
         latest = next
-        return if (holding) null else SessionLoad.Ready(next)
+        return when {
+            !holding -> SessionLoad.Ready(next)
+            due -> stale()
+            else -> null
+        }
+    }
+
+    /**
+     * The confirm at open has not answered in time: show the chat there is, if any, as catching up. Only the first
+     * hold has a deadline. A hold again after the chat was drawn keeps that chat on screen, so a deadline left over
+     * from the open does nothing then.
+     */
+    fun deadline(): SessionLoad? {
+        if (!holding || shown) return null
+        due = true
+        return stale()
+    }
+
+    private fun stale(): SessionLoad? {
+        // An empty fold is no chat: the loading state stays until there is one.
+        if (staleShown || latest.lastSeq == 0L) return null
+        staleShown = true
+        shown = true
+        return SessionLoad.Ready(latest, catchingUp = true)
     }
 
     /** The history is in, or cannot come now: show what there is. */
@@ -46,6 +81,8 @@ internal class CatchUpHold(
         if (!holding) return null
         holding = false
         shown = true
+        due = false
+        staleShown = false
         return SessionLoad.Ready(latest)
     }
 
@@ -55,6 +92,7 @@ internal class CatchUpHold(
      */
     fun rehold() {
         holding = true
+        due = false
     }
 }
 

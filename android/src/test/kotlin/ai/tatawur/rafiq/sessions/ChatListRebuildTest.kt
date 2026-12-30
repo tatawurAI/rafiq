@@ -9,6 +9,7 @@ import ai.tatawur.rafiq.protocol.ContentBlock
 import ai.tatawur.rafiq.protocol.Event
 import ai.tatawur.rafiq.protocol.EventPayload
 import ai.tatawur.rafiq.protocol.MessageRole
+import ai.tatawur.rafiq.protocol.OpenPort
 import ai.tatawur.rafiq.protocol.ThreadKind
 import ai.tatawur.rafiq.protocol.ToolCallKind
 import ai.tatawur.rafiq.protocol.ToolCallStatus
@@ -126,6 +127,37 @@ class ChatListRebuildTest {
 
             // The message, the two steps as one card, then the step that asks.
             assertEquals(2, viewModel.state.value.pinnedRow)
+        }
+
+    // A port that closes changes only the open ports, not the timeline, and its card from an earlier conversation
+    // must then fold.
+    @Test
+    fun a_port_that_closes_folds_its_card_from_an_earlier_conversation() =
+        runTest(main) {
+            val card = TimelineItem.PortOpened("port-3000", 2, 3000, "web")
+            val reply = TimelineItem.Message("new", 6, MessageRole.AGENT, emptyList(), isStreaming = false)
+            val screen =
+                testScreen().copy(
+                    timelines = mapOf("t-main" to listOf(card, reply)),
+                    conversationStarts = mapOf("t-main" to 5),
+                    openPorts = listOf(OpenPort(3000, "web")),
+                )
+            val repository = FakeSessionRepository(screen)
+            val viewModel = SessionViewModel(repository, "s-1", listDispatcher = main)
+            backgroundScope.launch { viewModel.state.collect {} }
+            assertEquals(
+                listOf("port|port-3000", "message|new"),
+                viewModel.state.value.rows
+                    .map { it.listKey },
+            )
+
+            repository.screen.value = screen.copy(openPorts = emptyList())
+
+            assertEquals(
+                listOf("earlier|earlier:t-main", "message|new"),
+                viewModel.state.value.rows
+                    .map { it.listKey },
+            )
         }
 
     private fun tool(

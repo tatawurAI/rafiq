@@ -28,11 +28,11 @@ import kotlin.time.Duration.Companion.seconds
  *
  * A session is visible only while the gate allows its name and tmux still has it. Both are checked on every
  * poll, so a session that is killed leaves the list on the next one. [start] waits a few seconds at most for the
- * first poll, so the bridge can serve the sessions tmux has from its first request. Until a poll has worked nothing is visible,
- * and a session in the log whose tmux session is gone never is. When tmux cannot be asked, the last good list stays
- * for one more poll, and then nothing is visible. A tmux session that is gone is also settled in the log:
- * if it was shown as working or waiting on you, it becomes done, so no later reader of the log sees a stale
- * "Waiting on you".
+ * first poll, so the bridge can serve the sessions tmux has from its first request. Until a poll has worked
+ * nothing is visible, and a session in the log whose tmux session is gone never is. When tmux cannot be asked,
+ * the last good list stays for one more poll, and then nothing is visible. A tmux session that is gone is also
+ * settled in the log: if it was shown as working or waiting on you, it becomes done, so no later reader of the
+ * log sees a stale "Waiting on you".
  *
  * The log keeps the tmux session each id was last seen as: tmux's own session id, its server's pid and the
  * second it was created.

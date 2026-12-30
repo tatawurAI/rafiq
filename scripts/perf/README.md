@@ -104,6 +104,13 @@ On an emulator, set up as in the smoke test above, but start the fake bridge wit
 3. `scripts/perf/capture-profile.sh`. It drives the journeys with `run.sh` three times, asks Android which code ran (Android 14 or later), and writes the file.
 4. Commit the new `baseline-prof.txt`.
 
+Record it again after a large refactor of start-up, the session list, the chat or streaming, and otherwise every few releases. Code that moved or was renamed since the last capture is missing from it, and the profile only helps code it names. The whole run, with the emulator set up and the app paired:
+
+```sh
+./gradlew :android:assembleBenchmark -Prafiq.profileCapture=true -Prafiq.perfCa=<folder>/ca.pem
+scripts/perf/capture-profile.sh
+```
+
 ## The fixture
 
 `fake-bridge.py` follows the shape of `client/src/test/kotlin/ai/tatawur/rafiq/client/LongSession.kt`: conversations split by `conversation_started`, turns with a prompt, tool calls with long output, a subagent every twelfth turn and a reply. If the wire protocol changes, the app stops decoding the events. Run the emulator smoke test after a protocol change.

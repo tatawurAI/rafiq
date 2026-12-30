@@ -2,7 +2,8 @@
 #
 # Four stages:
 #   prepare  Checks that the tag matches rafiq.version in gradle.properties and writes the release notes.
-#   apk      Builds the unsigned release APK, shrunk by R8, and keeps R8's mapping.txt. No secrets and no environment.
+#   apk      Builds the unsigned release APK, shrunk by R8, and keeps R8's mapping.txt for the release. No secrets and
+#            no environment.
 #   sign-apk Signs that APK with apksigner alone. The only job with the signing secrets. No checkout, no Gradle.
 #   bridge   Builds the self-contained bridge on four native runners (macOS and Linux, arm64 and x64), and
 #            starts each one with no JDK on PATH before it counts.
@@ -171,16 +172,24 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-      # R8 renames the app's classes. mapping.txt turns a crash report from this release back into real names, with
-      # `retrace`. It stays a workflow artifact for 90 days and is never attached to the release: its name does not
-      # match dist-*, which is all the release job collects.
+      # R8 renames the app's classes. mapping.txt turns a crash report from this release back into source names, with
+      # `retrace`. It is attached to the release as rafiq-<version>-mapping.txt, because people run an older APK long
+      # after it ships. It holds only names from this public code. SHA256SUMS lists it with the other files.
+      - name: Name the R8 mapping for the release
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir mapping
+          cp android/build/outputs/mapping/release/mapping.txt "mapping/rafiq-${VERSION}-mapping.txt"
+
       - name: Keep the R8 mapping
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: r8-mapping-${{ needs.prepare.outputs.version }}
-          path: android/build/outputs/mapping/release/mapping.txt
+          name: dist-mapping
+          path: mapping/*.txt
           if-no-files-found: error
-          retention-days: 90
+          retention-days: 7
 
   sign-apk:
     name: sign-apk
@@ -340,7 +349,7 @@ jobs:
           name: release-notes
           path: notes
 
-      - name: Get the APK and the bridge archives
+      - name: Get the APK, its R8 mapping and the bridge archives
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: dist-*

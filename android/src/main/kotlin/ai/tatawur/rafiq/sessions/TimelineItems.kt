@@ -102,12 +102,14 @@ private fun MessageBlocks(
     color: Color,
     modifier: Modifier = Modifier,
 ) {
+    // Deltas grow the last text block. The blocks before it are finished and draw as any finished message does.
+    val growing = if (message.isStreaming) message.blocks.indexOfLast { it.isText() } else -1
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(RafiqTheme.spacing.small)) {
-        message.blocks.forEach { block ->
+        message.blocks.forEachIndexed { index, block ->
             when (block) {
                 is ContentBlock.Markdown -> {
                     // Markdown links open through LocalUriHandler, which SessionContent routes to the classifier.
-                    SessionContent { MarkdownText(block.markdown, color = color) }
+                    SessionContent { MarkdownText(block.markdown, color = color, streaming = index == growing) }
                 }
 
                 is ContentBlock.Text -> {
@@ -132,6 +134,8 @@ private fun MessageBlocks(
         if (message.isStreaming) StreamingIndicator()
     }
 }
+
+private fun ContentBlock.isText(): Boolean = this is ContentBlock.Text || this is ContentBlock.Markdown
 
 /** A pulsing caret under a message that is still arriving. */
 @Composable

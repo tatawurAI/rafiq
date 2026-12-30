@@ -28,7 +28,7 @@ class TimelineScrollTest {
     @Test
     fun new_content_as_a_scroll_to_the_end_finishes_asks_for_another() =
         runTest(UnconfinedTestDispatcher()) {
-            val scroll = TimelineScroll()
+            val scroll = TimelineScroll(clock = { nowNs })
             val asks = mutableListOf<Boolean>()
             backgroundScope.launch { snapshotFlow { scroll.endRequest }.collect { asks += scroll.takeEndRequest() } }
 
@@ -46,7 +46,7 @@ class TimelineScrollTest {
     // Coming back from Terminal while you read higher up must not pull the list down for an ask already done.
     @Test
     fun an_ask_already_taken_is_not_taken_again() {
-        val scroll = TimelineScroll()
+        val scroll = TimelineScroll(clock = { nowNs })
 
         scroll.returned()
         assertTrue(scroll.takeEndRequest())
@@ -60,7 +60,7 @@ class TimelineScrollTest {
     @Test
     fun an_ask_during_a_scroll_waits_for_it_and_then_gets_its_own() =
         runTest(UnconfinedTestDispatcher()) {
-            val scroll = TimelineScroll()
+            val scroll = TimelineScroll(clock = { nowNs })
             val scrolls = mutableListOf<String>()
             val firstDone = CompletableDeferred<Unit>()
             var started = 0
@@ -91,7 +91,7 @@ class TimelineScrollTest {
             val list = MutatorMutex()
             val yourDrag = backgroundScope.launch { list.mutate(MutatePriority.UserInput) { awaitCancellation() } }
             var scrolls = 0
-            val scroll = TimelineScroll()
+            val scroll = TimelineScroll(clock = { nowNs })
             backgroundScope.launch { scroll.followEndRequests { list.mutate { scrolls++ } } }
 
             scroll.contentChanged("msg-2")
@@ -152,20 +152,41 @@ class TimelineScrollTest {
             assertEquals(1, scrolls())
         }
 
+    // Chat leaving the screen cancels a scroll to the end mid-way. That must stay a cancellation, not count as your
+    // scroll beating it: the caller would carry on and scroll a list that is gone. Through followEndRequests the two
+    // look the same, since its flow stops at its next emit either way, so this pins unlessBeaten itself.
     @Test
-    fun nothing_scrolls_while_you_read_higher_up() =
+    fun a_scroll_cancelled_mid_way_is_cancelled_not_beaten() =
         runTest(UnconfinedTestDispatcher()) {
-            val (scroll, scrolls) = followed()
+            var carriedOn = false
+            val scrolling =
+                launch {
+                    unlessBeaten { awaitCancellation() }
+                    carriedOn = true
+                }
 
+            scrolling.cancel()
+            scrolling.join()
+
+            assertTrue(scrolling.isCancelled)
+            assertFalse(carriedOn)
+        }
+
+    @Test
+    fun a_scroll_to_the_end_cancelled_when_chat_leaves_opens_no_settle_time() =
+        runTest(UnconfinedTestDispatcher()) {
+            val scroll = TimelineScroll(clock = { nowNs })
+            val follow = launch { scroll.followEndRequests { awaitCancellation() } }
             scroll.contentChanged("msg-2")
             Snapshot.sendApplyNotifications()
-            // "Jump to it" took you to an older row just after the scroll, then the bottom moved.
-            scroll.jumpedAway()
-            scroll.laidOut(movesTheBottom = true, atBottom = false)
-            scroll.laidOut(movesTheBottom = false, atBottom = false)
-            Snapshot.sendApplyNotifications()
+            val asked = scroll.endRequest
 
-            assertEquals(1, scrolls())
+            follow.cancel()
+            follow.join()
+            scroll.laidOut(movesTheBottom = false, atBottom = false)
+
+            assertTrue(follow.isCancelled)
+            assertEquals(asked, scroll.endRequest, "a late row is not followed after a scroll that never ended")
         }
 
     // A "Jump to it" that another scroll cut off, such as a settle that took over, must still count as done. The screen
@@ -174,7 +195,7 @@ class TimelineScrollTest {
     fun a_jump_to_a_row_that_another_scroll_cuts_off_is_still_done() =
         runTest(UnconfinedTestDispatcher()) {
             val list = MutatorMutex()
-            val scroll = TimelineScroll()
+            val scroll = TimelineScroll(clock = { nowNs })
             var done = false
             val jump =
                 launch {

@@ -1,6 +1,7 @@
 package ai.tatawur.rafiq.sessions
 
 import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -82,8 +83,7 @@ private fun FollowWhileAtBottom(
 
 /**
  * Tells [scroll] each time the list lays out again while nothing scrolls it: the keyboard opening, a fold, a new
- * item, a message that grew, or a row above the last that laid out late. It hears too when a scroll ends, so a change
- * measured during the screen's own scroll to the end is not missed. [TimelineScroll.laidOut] decides whether to scroll.
+ * item, a message that grew, or a row above the last that laid out late. See [BottomWatch].
  */
 @Composable
 private fun StayAtBottom(
@@ -91,16 +91,32 @@ private fun StayAtBottom(
     scroll: TimelineScroll,
 ) {
     LaunchedEffect(listState, scroll) {
-        var last: ListShape? = null
-        snapshotFlow { ListShape.of(listState) to listState.isScrollInProgress }
+        val watch = BottomWatch(scroll)
+        snapshotFlow { ListShape.of(listState.layoutInfo) to listState.isScrollInProgress }
             .distinctUntilChanged()
-            .collect { (shape, scrolling) ->
-                val before = last
-                last = shape
-                if (before != null && !scrolling) {
-                    scroll.laidOut(shape.movesTheBottom(before), atBottom = !listState.canScrollForward)
-                }
-            }
+            .collect { (shape, scrolling) -> watch.seen(shape, scrolling, atBottom = !listState.canScrollForward) }
+    }
+}
+
+/**
+ * Compares each [ListShape] the list settles in with the one before, and tells [scroll] through
+ * [TimelineScroll.laidOut]. Shapes seen while a scroll runs are skipped, so the one a scroll ends in is compared with
+ * the one before it started: a row that laid out late during the screen's own scroll to the end is still seen.
+ */
+internal class BottomWatch(
+    private val scroll: TimelineScroll,
+) {
+    private var last: ListShape? = null
+
+    fun seen(
+        shape: ListShape,
+        scrolling: Boolean,
+        atBottom: Boolean,
+    ) {
+        if (scrolling) return
+        val before = last
+        last = shape
+        if (before != null) scroll.laidOut(shape.movesTheBottom(before), atBottom)
     }
 }
 
@@ -128,8 +144,7 @@ internal data class ListShape(
             (lastItemHeight != null && lastItemHeight != before.lastItemHeight)
 
     companion object {
-        fun of(listState: LazyListState): ListShape {
-            val info = listState.layoutInfo
+        fun of(info: LazyListLayoutInfo): ListShape {
             val last = info.visibleItemsInfo.lastOrNull()?.takeIf { it.index == info.totalItemsCount - 1 }
             return ListShape(
                 info.viewportSize.height,

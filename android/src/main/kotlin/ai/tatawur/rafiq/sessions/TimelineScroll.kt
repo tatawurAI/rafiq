@@ -1,5 +1,6 @@
 package ai.tatawur.rafiq.sessions
 
+import android.os.SystemClock
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
@@ -24,7 +25,7 @@ import androidx.compose.runtime.setValue
 internal class TimelineScroll(
     rule: ChatFollow = ChatFollow(),
     restored: LazyListState? = null,
-    private val clock: () -> Long = System::nanoTime,
+    private val clock: () -> Long,
 ) {
     private var list: LazyListState? = restored
 
@@ -46,6 +47,7 @@ internal class TimelineScroll(
     private var endRequestTaken = 0
 
     // Until when, by [clock], a move of the list's bottom counts as rows still laying out after a scroll to the end.
+    // Null once you scroll yourself or the screen takes you away from the bottom.
     private var settlingUntil: Long? = null
 
     fun listState(lastIndex: Int): LazyListState =
@@ -65,11 +67,17 @@ internal class TimelineScroll(
     fun userSettled(
         atBottom: Boolean,
         shortOfBottom: Boolean = false,
-    ) = apply(rule.userSettled(atBottom, shortOfBottom))
+    ) {
+        if (!atBottom) settlingUntil = null
+        apply(rule.userSettled(atBottom, shortOfBottom))
+    }
 
     fun jumpedToLatest() = apply(rule.jumpedToLatest())
 
-    fun jumpedAway() = apply(rule.jumpedAway())
+    fun jumpedAway() {
+        settlingUntil = null
+        apply(rule.jumpedAway())
+    }
 
     fun resized(atBottom: Boolean) = apply(rule.resized(atBottom))
 
@@ -87,7 +95,11 @@ internal class TimelineScroll(
         if (movesTheBottom || settling) resized(atBottom)
     }
 
-    /** The timeline scrolled to the end. Rows that lay out late are followed for [SETTLE_NS] from now. */
+    /**
+     * The timeline scrolled to the end. Rows that lay out late are followed for [SETTLE_NS] from now, by [clock]. In
+     * the app that clock is [mainThreadIdleNanos], so a main thread busy laying out those rows, on a cold open or back
+     * from Terminal, does not use the time up, while a phone left idle at the bottom does.
+     */
     fun scrolledToEnd() {
         settlingUntil = clock() + SETTLE_NS
     }
@@ -132,6 +144,7 @@ internal class TimelineScroll(
                                 lastSeenKey = saved[LAST_KEY] as String?,
                             ),
                         restored = if (index != null && offset != null) LazyListState(index, offset) else null,
+                        clock = ::mainThreadIdleNanos,
                     )
                 },
             )
@@ -141,4 +154,13 @@ internal class TimelineScroll(
 /** A [TimelineScroll] per selected thread, so each tab opens at its latest item. */
 @Composable
 internal fun rememberTimelineScroll(threadId: String?): TimelineScroll =
-    rememberSaveable(threadId, saver = TimelineScroll.Saver) { TimelineScroll() }
+    rememberSaveable(threadId, saver = TimelineScroll.Saver) { TimelineScroll(clock = ::mainThreadIdleNanos) }
+
+/**
+ * The time the calling thread has spent not running, in nanoseconds: elapsed time less the thread's own CPU time. Read
+ * on the main thread, it grows while the screen waits for the next event and stands still while it composes and lays
+ * out, so a long frame does not count against the time given to rows that lay out late.
+ */
+internal fun mainThreadIdleNanos(): Long = System.nanoTime() - SystemClock.currentThreadTimeMillis() * NANOS_PER_MS
+
+private const val NANOS_PER_MS = 1_000_000L

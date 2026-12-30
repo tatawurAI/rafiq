@@ -8,6 +8,7 @@ import ai.tatawur.rafiq.protocol.protocolJson
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import java.io.ByteArrayOutputStream
@@ -16,6 +17,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The fold snapshot in the cache (ADR 0022): a fold restored from it and the events cached after it equal a full fold,
@@ -179,12 +181,15 @@ class FoldSnapshotsTest {
         }
 
     @Test
-    fun folds_kept_one_after_another_are_written_once() =
+    fun folds_kept_a_moment_apart_are_written_once() =
         runTest {
             val store = InMemoryEventStore().apply { appendAll(LOG) }
             val snapshots = snapshots(store)
 
-            for (n in 60..LOG.size) snapshots.save(SessionReducer.fold(SESSION_ID, LOG.take(n)))
+            // A load ends, and the view closes a second later.
+            snapshots.save(SessionReducer.fold(SESSION_ID, LOG.take(60)))
+            advanceTimeBy(1.seconds)
+            for (n in 61..LOG.size) snapshots.save(SessionReducer.fold(SESSION_ID, LOG.take(n)))
             advanceUntilIdle()
 
             assertEquals(1, store.snapshotWrites)

@@ -10,8 +10,12 @@ import ai.tatawur.rafiq.protocol.Session
 import ai.tatawur.rafiq.protocol.ThreadKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Timeout
@@ -23,6 +27,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /** The tmux session source against a real tmux on a throwaway socket. */
 @Timeout(120)
@@ -87,8 +92,13 @@ class TmuxSessionSourceTest {
         assertEquals(emptyList(), bridge.listed())
     }
 
-    /** A scope whose work never runs, so only what [TmuxSessionSource.start] does before it returns is seen. */
-    private fun idleScope() = CoroutineScope(StandardTestDispatcher())
+    private val scopes = mutableListOf<CoroutineScope>()
+
+    /** A scope for a started source's polls, cancelled after the test. */
+    private fun pollScope() = CoroutineScope(Dispatchers.Default).also(scopes::add)
+
+    @AfterEach
+    fun stopPolls() = scopes.forEach(CoroutineScope::cancel)
 
     @Test
     fun a_session_killed_while_the_bridge_was_down_is_not_shown_as_waiting_after_it_restarts() {
@@ -115,9 +125,10 @@ class TmuxSessionSourceTest {
         tmux.tmux("kill-session", "-t", "=weather-app")
 
         val restarted = open("weather-app", "docs-site")
-        runBlocking { restarted.tmuxSource!!.start(idleScope()) }
+        runBlocking { restarted.tmuxSource!!.start(pollScope()) }
 
         // Started before the server answers: the live session is there at once, the dead one never is.
+        assertTrue(restarted.tmuxSource!!.isVisible("tmux-docs-site"), "start returned before the first poll")
         assertEquals(listOf("tmux-docs-site"), restarted.listed(), "listed as the bridge starts")
         restarted.refresh()
         assertEquals(listOf("tmux-docs-site"), restarted.listed())
@@ -283,6 +294,44 @@ class TmuxSessionSourceTest {
             log.close()
         }
     }
+
+    @Test
+    fun a_tmux_that_hangs_holds_the_start_for_the_first_poll_limit_only_and_the_polls_go_on() =
+        runTest {
+            val hanging = dir.resolve("tmux-hangs")
+            val hung = dir.resolve("tmux-hung")
+            Files.createFile(hanging)
+            val standIn = dir.resolve("tmux")
+            Files.writeString(
+                standIn,
+                "#!/bin/sh\n[ -e '$hanging' ] && { touch '$hung'; exec sleep 300; }\n[ \"$1\" = -u ] && shift\n" +
+                    "case \"$1\" in\n" +
+                    "  list-sessions) printf '\$1\\t0\\t1767225600\\t4242\\tweather-app\\n' ;;\n" +
+                    "esac\n",
+            )
+            standIn.toFile().setExecutable(true)
+            val gate =
+                TerminalGate(TerminalSettings(true, setOf("weather-app")), TmuxServer(binary = standIn.toString()))
+            val log = EventLog.open(null, Dispatchers.IO.limitedParallelism(1))
+            val source = TmuxSessionSource(gate, log, AgentDetector(claudeCommand = "rafiq-no-such-claude"))
+            try {
+                source.start(backgroundScope, firstPollLimit = 5.seconds)
+
+                assertEquals(5_000, testScheduler.currentTime, "the start did not wait out the limit")
+                assertFalse(source.isVisible("tmux-weather-app"))
+
+                // Once tmux answers again, a later poll lists the session.
+                withContext(Dispatchers.Default) {
+                    withTimeout(60.seconds) {
+                        while (!Files.exists(hung)) delay(50)
+                        Files.delete(hanging)
+                        while (!source.isVisible("tmux-weather-app")) delay(50)
+                    }
+                }
+            } finally {
+                log.close()
+            }
+        }
 
     @Test
     fun a_failed_poll_after_a_good_one_keeps_which_sessions_terminal_may_open() {

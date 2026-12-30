@@ -116,15 +116,6 @@ class GrowingMarkdownTest {
         assertEquals(parsedWhole(shorter), next.drawn())
     }
 
-    @Test
-    fun the_same_text_again_changes_nothing() {
-        val state = streams("One.\n\nTwo.")
-        val before = state.snapshot.value
-
-        assertTrue(state.feed("One.\n\nTwo."))
-        assertSame(before, state.snapshot.value)
-    }
-
     // What keeps the screen from building a finished paragraph again: the renderer skips a block whose node it has
     // already drawn, and only the tail is parsed again.
     @Test

@@ -4,6 +4,16 @@ A maintainer runs this on a real phone once, for everything merged since the las
 
 It is the acceptance run for Milestones 3, 5, 7 Wave 2 and 8, and it points at the Milestone 4 run for the fold. Run it on a debug build first. Use the release build for the final pass.
 
+## Before a release candidate is signed off
+
+The release build runs through R8, which no emulator check covers for push. Do these on the phone with the signed release candidate APK, not a debug build, even when no other section is due. A fail blocks the sign-off.
+
+| ID | Do | You should see | Result |
+|---|---|---|---|
+| RC-1 | Install the release candidate over your current app. Open Settings, then Notifications, and check the status. If it is not on, tap Set up. | The status says "On, through ntfy." (the name of your push app replaces ntfy). | [ ] pass [ ] fail |
+| RC-2 | Force-stop Rafiq. Make the agent ask for an approval, for example "run `ls` in the project". | A notification "<session> needs you" arrives with the command and Approve and Deny. This proves the minified app decrypts a Web Push message. | [ ] pass [ ] fail |
+| RC-3 | Tap Deny on that notification. | The notification becomes "Sent", then goes, and the session shows the approval answered. | [ ] pass [ ] fail |
+
 ## How to use it
 
 Copy this file, or print it, and fill in the boxes. Each row has an ID, one thing to do, what you should see, and a result. Tick `pass` or `fail` for every row. A `fail` needs an issue before anything ships. Write the issue number next to the row.

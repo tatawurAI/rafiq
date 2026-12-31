@@ -12,6 +12,10 @@ Two ports:
   60 s streamed reply with two busy subagents, `POST /perf/reset` drops everything streamed so far, and
   `POST /perf/fresh` gives the session a new id so the app has no cached copy of it.
 
+With --extras, for a smoke test of a release-like build rather than for timing: the session has a Terminal served by
+a fake pane, and `POST /perf/extras` adds one of each event the fixture otherwise lacks (an approval, a sign-in, a
+preview, open ports, a changed file, an image and a note that Chat may be incomplete).
+
 The events follow the shape of client/src/test/.../LongSession.kt. If the wire protocol changes, the app stops
 decoding them: run the emulator smoke test in scripts/perf/README.md after a protocol change.
 """
@@ -36,6 +40,13 @@ TOKEN = "perf-token-" + "0" * 32
 MAX_EVENTS_PER_ANSWER = 20_000
 MAX_BYTES_PER_ANSWER = 8 * 1024 * 1024
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+TERMINAL_WS_PROTOCOL = "rafiq.term.v1"
+# Set by --extras: the session offers a Terminal, and the fake pane behind it answers.
+TERMINAL = False
+# A 1x1 PNG, for the image in the extras.
+PIXEL_PNG = (
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+)
 WORDS = (
     "forecast parser units hourly wind speed cache window request response token session thread render list "
     "builder module config value result error retry timeout buffer stream frame index state"
@@ -96,7 +107,7 @@ def session_json(session_id, status="done", updated=1):
         "status": status,
         "created_at_ms": START_MS,
         "updated_at_ms": START_MS + updated,
-        "terminal": False,
+        "terminal": TERMINAL,
     }
 
 
@@ -207,6 +218,60 @@ def build_fixture(count, output_chars, conversations, session_id):
         payloads.append(status("main", "done"))
         turn += 1
     return [event(session_id, i + 1, p) for i, p in enumerate(payloads)]
+
+
+def extras(session_id):
+    """One of each event kind the long fixture lacks, so a smoke test sees every card the app can draw."""
+    return [
+        {
+            "type": "message",
+            "id": "agent:extras",
+            "thread_id": "main",
+            "role": "agent",
+            "content": [
+                {"type": "text", "text": "Here is the chart you asked for."},
+                {"type": "image", "uri": PIXEL_PNG, "mime_type": "image/png", "alt_text": "A chart"},
+            ],
+        },
+        {"type": "file_changed", "path": "src/forecast.kt", "change_type": "modified", "git_status": " M"},
+        {"type": "session_ports_changed", "ports": [{"port": 3000, "label": "node on port 3000", "preview_id": "p-1"}]},
+        {
+            "type": "preview_available",
+            "id": "p-1",
+            "url": "https://localhost:8741/preview/",
+            "label": "weather-app",
+            "port": 3000,
+        },
+        {
+            "type": "auth_required",
+            "id": "au-1",
+            "provider": "example-provider",
+            "kind": "device_code",
+            "url": "https://login.example.com/device",
+            "code": "ABCD-1234",
+        },
+        tool_call("tool:extras", "main", "pending"),
+        {
+            "type": "approval_request",
+            "id": "a-1",
+            "tool_call_id": "tool:extras",
+            "description": "Run the test suite",
+            "options": [
+                {"id": "o-1", "kind": "allow_once", "label": "Allow once"},
+                {"id": "o-2", "kind": "deny", "label": "Deny"},
+            ],
+            "detail": {"text": "./gradlew test", "line_count": 1},
+        },
+        {"type": "chat_incomplete", "thread_id": "main", "reason": "reply_mismatch"},
+        status("main", "waiting_on_you"),
+        {"type": "session_updated", "session": session_json(session_id, "waiting_on_you", 1)},
+    ]
+
+
+def pane_screen(rows):
+    """The fake pane's screen: a prompt and a few coloured lines, one row per line."""
+    lines = ["\x1b[1;32mweather-app\x1b[0m $ ./gradlew test", "> Task :test", "\x1b[32mBUILD SUCCESSFUL\x1b[0m in 4s"]
+    return ("\r\n".join(lines + [""] * (rows - len(lines)))).encode()
 
 
 def hash_int(text):
@@ -348,6 +413,11 @@ def make_handler(log, streamer, quiet):
                 return self.send_json(200, [{"id": "claude-code"}])
             if url.path == "/projects":
                 return self.send_json(200, {"recent": [], "roots": []})
+            if TERMINAL and url.path == "/terminal":
+                return self.terminal()
+            if TERMINAL and url.path == "/terminal/history":
+                text = "\n".join("history line %d" % i for i in range(200))
+                return self.send_json(200, {"text": text, "line_count": 200, "cols": 80})
             if url.path.startswith("/sessions/") and url.path.endswith("/events"):
                 return self.backlog(url.path.split("/")[2], int(query.get("after", ["0"])[0]))
             if url.path.startswith("/sessions/") and url.path.endswith("/threads"):
@@ -362,6 +432,9 @@ def make_handler(log, streamer, quiet):
                 if code != PAIR_CODE.replace("-", ""):
                     return self.error(401, "invalid_pairing_code")
                 return self.send_json(201, {"device_id": "dev_perf", "name": "perf", "token": TOKEN})
+            if TERMINAL and self.authorised() and self.path.startswith(("/sessions/", "/approvals/", "/auth/")):
+                # Answers to approvals, sign-ins and prompts in the smoke test. Nothing is done with them.
+                return self.send_json(202, {"status": "accepted"})
             self.error(404, "not_found")
 
         def do_PUT(self):
@@ -379,7 +452,8 @@ def make_handler(log, streamer, quiet):
             last_line = "Step done."
             for e in reversed(events):
                 if e["payload"].get("type") == "message" and e["payload"]["role"] == "agent":
-                    last_line = e["payload"]["content"][0]["markdown"][:140]
+                    block = e["payload"]["content"][0]
+                    last_line = block.get("markdown", block.get("text", ""))[:140]
                     break
             return {
                 "session": session_json(log.session_id, updated=len(events)),
@@ -402,6 +476,39 @@ def make_handler(log, streamer, quiet):
                 size += encoded
             last = events[-1]["seq"] if events else after
             self.send_json(200, {"events": events, "last_seq": last, "more": more}, gz=True)
+
+        def upgrade(self, protocol):
+            key = self.headers.get("Sec-WebSocket-Key")
+            accept = base64.b64encode(hashlib.sha1((key + WS_GUID).encode()).digest()).decode()
+            self.send_response(101)
+            self.send_header("Upgrade", "websocket")
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Sec-WebSocket-Accept", accept)
+            self.send_header("Sec-WebSocket-Protocol", protocol)
+            self.end_headers()
+            self.close_connection = True
+
+        def terminal(self):
+            """A fake pane: a snapshot, the window list, then a line of output each second until the app leaves."""
+            if not self.headers.get("Sec-WebSocket-Key"):
+                return self.error(400, "not_a_websocket")
+            self.upgrade(TERMINAL_WS_PROTOCOL)
+            sock = self.connection
+            closed = threading.Event()
+            threading.Thread(target=read_frames, args=(self.rfile, sock, closed), daemon=True).start()
+            snapshot = {"type": "snapshot", "cols": 80, "rows": 24, "cursor_x": 0, "cursor_y": 3}
+            snapshot["window"] = {"index": 0, "name": "agent"}
+            send_text(sock, json.dumps(snapshot))
+            send_frame(sock, 0x2, pane_screen(24))
+            windows = [{"index": 0, "name": "agent"}, {"index": 1, "name": "shell"}]
+            send_text(sock, json.dumps({"type": "windows", "windows": windows, "shown": 0}))
+            line = 0
+            try:
+                while not closed.wait(1.0):
+                    line += 1
+                    send_frame(sock, 0x2, ("\x1b[36mtick %d\x1b[0m\r\n" % line).encode())
+            except OSError:
+                pass
 
         def websocket(self, query):
             session_id = query.get("session", [""])[0]
@@ -434,8 +541,11 @@ def make_handler(log, streamer, quiet):
 
 
 def send_text(sock, text):
-    data = text.encode()
-    header = b"\x81"
+    send_frame(sock, 0x1, text.encode())
+
+
+def send_frame(sock, opcode, data):
+    header = bytes([0x80 | opcode])
     if len(data) < 126:
         header += bytes([len(data)])
     elif len(data) < 65536:
@@ -487,6 +597,9 @@ def make_control(log, streamer):
                 log.reset()
             elif url.path == "/perf/fresh":
                 log.fresh()
+            elif url.path == "/perf/extras" and TERMINAL:
+                for payload in extras(log.session_id):
+                    log.append(payload)
             else:
                 code, body = 404, {"ok": False}
             body["session_id"] = log.session_id
@@ -514,7 +627,10 @@ def main():
     parser.add_argument("--key", help="PEM private key for --cert")
     parser.add_argument("--chars-per-second", type=int, default=160, help="speed of the streamed reply")
     parser.add_argument("--quiet", action="store_true")
+    parser.add_argument("--extras", action="store_true", help="serve a Terminal and POST /perf/extras, for smoke tests")
     args = parser.parse_args()
+    global TERMINAL
+    TERMINAL = args.extras
 
     log = Log(args.events, args.output_chars, args.conversations)
     streamer = Streamer(log, args.chars_per_second)

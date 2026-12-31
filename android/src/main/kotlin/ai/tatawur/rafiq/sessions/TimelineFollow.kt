@@ -1,6 +1,7 @@
 package ai.tatawur.rafiq.sessions
 
 import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -11,7 +12,6 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -30,7 +30,7 @@ internal fun trackBottom(
     scroll: TimelineScroll,
 ): State<Boolean> {
     FollowWhileAtBottom(listState, scroll)
-    StayAtBottom(listState, scroll::resized)
+    StayAtBottom(listState, scroll)
     return offBottom(listState)
 }
 
@@ -82,41 +82,61 @@ private fun FollowWhileAtBottom(
 }
 
 /**
- * Tells [onResized] whether the list is at its bottom each time the list's height, its item count or its last
- * item's height changes while you are not scrolling it: the keyboard opening, a fold, a new item or a message that
- * grew. A card higher up that you open does not count, so the list does not jump away from it.
+ * Tells [scroll] each time the list lays out again while nothing scrolls it: the keyboard opening, a fold, a new
+ * item, a message that grew, or a row above the last that laid out late. See [BottomWatch].
  */
 @Composable
 private fun StayAtBottom(
     listState: LazyListState,
-    onResized: (Boolean) -> Unit,
+    scroll: TimelineScroll,
 ) {
-    LaunchedEffect(listState) {
-        var last: ListShape? = null
-        snapshotFlow { ListShape.of(listState) }
+    LaunchedEffect(listState, scroll) {
+        val watch = BottomWatch(scroll)
+        snapshotFlow { ListShape.of(listState.layoutInfo) to listState.isScrollInProgress }
             .distinctUntilChanged()
-            .collect { shape ->
-                val before = last
-                last = shape
-                if (before != null && shape.movesTheBottom(before) && !listState.isScrollInProgress) {
-                    onResized(!listState.canScrollForward)
-                }
-            }
+            .collect { (shape, scrolling) -> watch.seen(shape, scrolling, atBottom = !listState.canScrollForward) }
     }
 }
 
 /**
- * What decides whether the bottom of the list moved: its height, its item count, and the height of its last item
- * while that item is on screen.
+ * Compares each [ListShape] the list settles in with the one before, and tells [scroll] through
+ * [TimelineScroll.laidOut]. Shapes seen while a scroll runs are skipped, so the one a scroll ends in is compared with
+ * the one before it started: a row that laid out late during the screen's own scroll to the end is still seen.
+ */
+internal class BottomWatch(
+    private val scroll: TimelineScroll,
+) {
+    private var last: ListShape? = null
+
+    fun seen(
+        shape: ListShape,
+        scrolling: Boolean,
+        atBottom: Boolean,
+    ) {
+        if (scrolling) return
+        val before = last
+        last = shape
+        if (before != null) scroll.laidOut(shape.movesTheBottom(before), atBottom)
+    }
+}
+
+/**
+ * Where the bottom of the list is: its height, its item count, and the height and end of its last item while that
+ * item is on screen.
+ *
+ * @property lastItemEnd where the last item ends in the viewport, or null while it is off screen. A row above it that
+ *   grows moves it.
  */
 internal data class ListShape(
     val viewportHeight: Int,
     val itemCount: Int,
     val lastItemHeight: Int?,
+    val lastItemEnd: Int? = null,
 ) {
     /**
-     * True when the change from [before] can leave a following list above its bottom. A last item that went off
-     * screen while nothing else changed was pushed down by a card above it that you opened, and does not count.
+     * True when the change from [before] can leave a following list above its bottom whenever it happens. A last item
+     * that moved down or went off screen while nothing else changed was pushed by a row above it. That counts only
+     * just after a scroll to the end (see [TimelineScroll.laidOut]): later, it is a card you opened.
      */
     fun movesTheBottom(before: ListShape): Boolean =
         viewportHeight != before.viewportHeight ||
@@ -124,10 +144,14 @@ internal data class ListShape(
             (lastItemHeight != null && lastItemHeight != before.lastItemHeight)
 
     companion object {
-        fun of(listState: LazyListState): ListShape {
-            val info = listState.layoutInfo
+        fun of(info: LazyListLayoutInfo): ListShape {
             val last = info.visibleItemsInfo.lastOrNull()?.takeIf { it.index == info.totalItemsCount - 1 }
-            return ListShape(info.viewportSize.height, info.totalItemsCount, last?.size)
+            return ListShape(
+                info.viewportSize.height,
+                info.totalItemsCount,
+                last?.size,
+                last?.let { it.offset + it.size },
+            )
         }
     }
 }
@@ -153,89 +177,16 @@ private const val OFF_BOTTOM_MS = 400L
 private val SETTLE_SLACK = 24.dp
 
 /**
- * Runs the scrolls to the end that this asks for, one [settle] at a time. An ask made while a settle runs does
- * not restart it: the settle takes it and keeps watching for longer. An ask it did not take, because your own scroll
- * ended it first, starts the next settle once it returns, so no ask is lost. A [settle] must not throw when your own
- * scroll beats it: that would end this for as long as Chat is shown, and with it every later scroll to the end.
+ * Runs the scrolls to the end that this asks for, one [scrollToEnd] at a time. An ask made while one runs gets its own
+ * scroll once that one returns, so no ask is lost. A scroll that your own scroll beats is dropped, and does not end
+ * this: that would stop every later scroll to the end for as long as Chat is shown. Once a scroll reaches the end,
+ * rows that lay out late are followed through [TimelineScroll.laidOut], with no frame loop.
  */
-internal suspend fun TimelineScroll.followEndRequests(settle: suspend (newAsk: () -> Boolean) -> Unit) {
+internal suspend fun TimelineScroll.followEndRequests(scrollToEnd: suspend () -> Unit) {
     snapshotFlow { endRequest }.collect {
-        if (takeEndRequest()) settle(::takeEndRequest)
+        if (takeEndRequest() && unlessBeaten { screenScrolls.run { scrollToEnd() } }) scrolledToEnd()
     }
 }
-
-/** What [settleAtEnd] watches and moves: the timeline's list in the app, a fake in tests. */
-internal interface EndTarget {
-    /** True while your own drag or fling moves the list. */
-    val userScrolling: Boolean
-
-    /** True while the list can still scroll toward its end. */
-    val aboveBottom: Boolean
-
-    suspend fun scrollToEnd()
-}
-
-/** The timeline's list as an [EndTarget]. Its scrolls count as the screen's own in [screens]. */
-internal class ListEnd(
-    private val list: LazyListState,
-    private val screens: ScreenScrolls,
-    private val lastIndex: () -> Int,
-) : EndTarget {
-    override val userScrolling: Boolean get() = list.isScrollInProgress
-    override val aboveBottom: Boolean get() = list.canScrollForward
-
-    override suspend fun scrollToEnd() = screens.run { list.scrollToEnd(lastIndex()) }
-}
-
-/**
- * Scrolls to the end, then keeps the list there while rows settle: an image that loads, a message that lays out late
- * or catch-up that is still arriving can push the bottom down. It watches until [END_SETTLE_NS] pass with no new ask
- * taken through [newAsk], and your own scroll ends it at once, also when it beats one of the settle's scrolls.
- *
- * @param frame waits for the next frame and returns its time in nanoseconds.
- */
-internal suspend fun settleAtEnd(
-    target: EndTarget,
-    newAsk: () -> Boolean,
-    frame: suspend () -> Long = { withFrameNanos { it } },
-) {
-    var watching = target.tryScrollToEnd()
-    var deadline = if (watching) frame() + END_SETTLE_NS else 0L
-    while (watching) {
-        val now = frame()
-        val step = EndSettle.next(userScrolling = target.userScrolling, aboveBottom = target.aboveBottom)
-        if (step == EndSettle.DONE) break
-        // Taken before the deadline check, so an ask is either part of this settle or left for the next one.
-        if (newAsk()) deadline = now + END_SETTLE_NS
-        watching = now < deadline && (step != EndSettle.SCROLL || target.tryScrollToEnd())
-    }
-}
-
-/** Scrolls to the end, or returns false when your own scroll holds the list and the scroll gave way to it. */
-private suspend fun EndTarget.tryScrollToEnd(): Boolean = unlessBeaten { scrollToEnd() }
-
-/** One frame of [settleAtEnd]: stop for your own scroll, scroll again if the bottom moved, or keep watching. */
-internal enum class EndSettle {
-    KEEP,
-    SCROLL,
-    DONE,
-    ;
-
-    companion object {
-        fun next(
-            userScrolling: Boolean,
-            aboveBottom: Boolean,
-        ): EndSettle =
-            when {
-                userScrolling -> DONE
-                aboveBottom -> SCROLL
-                else -> KEEP
-            }
-    }
-}
-
-/** How long a settle watches after it starts or takes an ask, in nanoseconds. */
-internal const val END_SETTLE_NS = 1_500_000_000L
 
 internal suspend fun LazyListState.scrollToEnd(lastIndex: Int) {
     if (lastIndex < 0) return

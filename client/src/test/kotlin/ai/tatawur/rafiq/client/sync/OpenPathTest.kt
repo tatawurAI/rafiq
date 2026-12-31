@@ -156,7 +156,8 @@ class OpenPathTest {
             val walks = repository.foldSizeWalks()
 
             view.cancel()
-            runCurrent()
+            // Past the time the session's shared flow outlives its last collector.
+            advanceTimeBy(10.seconds)
             store.pagesAfter.clear()
             repository.openSession(SESSION).first { it is SessionLoad.Ready }
 

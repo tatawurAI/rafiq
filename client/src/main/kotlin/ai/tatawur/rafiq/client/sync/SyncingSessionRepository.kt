@@ -32,6 +32,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.ProducerScope
 import kotlinx.coroutines.completeWith
 import kotlinx.coroutines.coroutineScope
@@ -49,6 +50,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
@@ -68,11 +70,11 @@ import kotlin.time.Duration.Companion.seconds
  * The app's [SessionRepository]: the cache first, then the bridge. Everything here is plain Kotlin, so
  * the reconnect and replay rules run in JVM tests (ADR 0011). :android supplies the ports.
  *
- * - [session] folds the cached events, then holds a socket open while the app is in the foreground. Each
- *   event is cached before it is applied, and every reconnect resumes after the newest applied `seq`
- *   (ADR 0005). A gap in `seq` reconnects at once and replays what was missed.
- * - [openSession] is [session] for the session's view: it shows a loading state, loads the history in one
- *   request, shows it in one state, and then opens the socket.
+ * - [openSession] shows a loading state, loads the history in one request, shows it in one state, and then holds a
+ *   socket open while the app is in the foreground. Each event is cached before it is applied, and every reconnect
+ *   resumes after the newest applied `seq` (ADR 0005). A gap in `seq` reconnects at once and replays what was missed.
+ *   Every collector of one session shares one such flow, so a session has one socket and one fold however many
+ *   parts of the app follow it, and [session] is the same flow without the loading state.
  * - [sessions] shows the cached list, then polls `GET /sessions/summaries` while the app is in the
  *   foreground. [refresh] asks once more at once, and [latestSummaries] holds the newest answer.
  *
@@ -111,6 +113,9 @@ class SyncingSessionRepository(
     private val loader =
         HistoryLoader(api, this.store, folds, { credentials.value?.baseUrl }, onApplied) { answer -> answer.noting() }
     private val opening = OpenSessions()
+
+    // Each session's one shared flow, for the pairing it was opened for.
+    private val live = LiveSessions(scope, credentials, LIVE_STOP)
     private val prefetcher =
         BacklogPrefetcher(
             folds,
@@ -223,28 +228,12 @@ class SyncingSessionRepository(
         }
     }
 
+    /** The states of [openSession] once it is ready. It shares that flow, so it opens no socket of its own. */
     override fun session(sessionId: String): Flow<SessionScreenState> =
-        channelFlow {
-            var state = currentOrEmpty(sessionId, credentials.value?.baseUrl)
-            val kept = KeptOnStop()
-            send(state)
-            try {
-                whileAllowed { paired ->
-                    counted {
-                        stream(paired, { state }, SocketWatch.None) { next ->
-                            state = next
-                            kept.moved(paired.baseUrl)
-                            send(next)
-                        }
-                    }
-                }
-            } finally {
-                kept.keep(state)
-            }
-        }.flowOn(work)
+        openSession(sessionId).mapNotNull { (it as? SessionLoad.Ready)?.state }
 
     /**
-     * [session] behind a [CatchUpHold], for the session's view (ADR 0020, ADR 0022). It starts from the session's
+     * The session behind a [CatchUpHold] (ADR 0020, ADR 0022). It starts from the session's
      * kept fold, so the cached history is not folded again, and always asks your server what is new with
      * `GET /sessions/{id}/events` before it shows anything: a chat is drawn only once it is known to be current. It
      * caches and folds the answer, shows it once, and only then opens the socket for what comes next. The loading
@@ -252,19 +241,32 @@ class SyncingSessionRepository(
      * hand, because the bridge predates the route or could not be reached, the socket replays it instead and the
      * view still sees one state: when the socket has been quiet for [QUIET_SOCKET], or when the link goes down and
      * the cache is all there is (ADR 0020).
+     *
+     * Every collector of the session shares one flow, which runs while any of them collects and for [LIVE_STOP] after
+     * the last one leaves. Each time the app comes back to the foreground, or the network or the link changes, it
+     * loads what is new in one request again and shows it in one state, and never goes back to the loading state once
+     * it showed the chat.
      */
     override fun openSession(sessionId: String): Flow<SessionLoad> =
-        channelFlow {
-            opening.enter(sessionId)
-            try {
-                showSession(sessionId)
-            } finally {
-                opening.leave(sessionId)
-            }
-        }.flowOn(work)
+        live.open(sessionId) { pairedAs ->
+            channelFlow {
+                opening.enter(sessionId)
+                try {
+                    showSession(sessionId, pairedAs)
+                } finally {
+                    opening.leave(sessionId)
+                }
+            }.flowOn(work)
+        }
+
+    /** The keys of the sessions' shared flows that run now, for tests that nothing is left behind. */
+    internal fun liveKeys(): Set<LiveKey> = live.keys
 
     @Suppress("LongMethod") // One session view's load and socket, kept in one place so their order reads plainly.
-    private suspend fun ProducerScope<SessionLoad>.showSession(sessionId: String) {
+    private suspend fun ProducerScope<SessionLoad>.showSession(
+        sessionId: String,
+        pairedAs: BridgeCredentials?,
+    ) {
         // The loading state goes out before the cache is read, so a long refold never leaves the screen empty. It
         // names the session from the kept fold or the list, both in memory.
         val hold = CatchUpHold(folds.peek(sessionId) ?: SessionScreenState(sessionId), listed(sessionId))
@@ -275,16 +277,16 @@ class SyncingSessionRepository(
             if (next != null) send(next)
         }
         show(hold.first())
-        if (credentials.value != null) {
+        if (pairedAs != null) {
             launch {
                 delay(PROGRESS_DELAY)
                 lock.withLock { show(hold.slow()) }
             }
         }
-        var state = currentOrEmpty(sessionId, credentials.value?.baseUrl)
+        var state = currentOrEmpty(sessionId, pairedAs?.baseUrl)
         lock.withLock {
             hold.applied(state)
-            if (credentials.value == null) show(hold.release())
+            if (pairedAs == null) show(hold.release())
         }
         var quiet: Job? = null
         val watch =
@@ -307,9 +309,17 @@ class SyncingSessionRepository(
                     lock.withLock { show(hold.release()) }
                 }
             }
+        // Unpaired, the cached chat is all there is. Pairing starts a new flow of the session.
+        if (pairedAs == null) awaitCancellation()
         val kept = KeptOnStop()
+        var resumed = false
         try {
-            whileAllowed { paired ->
+            whileAllowed(pairedAs) { paired ->
+                // Back from the background, or after the link changed, with the chat on screen: catch up in one
+                // request again, but for no longer than [REHOLD_LIMIT].
+                val reheld = resumed && !hold.holding
+                if (reheld) lock.withLock { hold.rehold() }
+                resumed = true
                 counted {
                     val commit: suspend (SessionScreenState) -> Unit = { next ->
                         state = next
@@ -318,9 +328,16 @@ class SyncingSessionRepository(
                     }
                     if (hold.holding) {
                         link.value = ConnectionState.Connecting
-                        val complete = heldLoad(sessionId, paired, { state }, commit)
+                        val complete =
+                            if (reheld) {
+                                withTimeoutOrNull(REHOLD_LIMIT) { heldLoad(sessionId, paired, { state }, commit) }
+                            } else {
+                                heldLoad(sessionId, paired, { state }, commit)
+                            }
                         kept.keep(state)
-                        if (complete) lock.withLock { show(hold.release()) }
+                        // The chat is on screen already, so what the socket brings next shows as it comes: a card
+                        // you wait for never waits behind a request that is slow or failed.
+                        if (complete == true || reheld) lock.withLock { show(hold.release()) }
                     }
                     stream(paired, { state }, watch, commit)
                 }
@@ -546,10 +563,17 @@ class SyncingSessionRepository(
         result.noting()
     }
 
-    /** Runs [block] while the app is in the foreground and paired, restarting it when the pairing changes. */
-    private suspend fun whileAllowed(block: suspend (BridgeCredentials) -> Unit) {
-        combine(conditions.foreground, credentials) { foreground, paired -> paired.takeIf { foreground } }
-            .distinctUntilChanged()
+    /**
+     * Runs [block] while the app is in the foreground and paired, restarting it when the pairing changes. With
+     * [only], it runs only while the app is paired with exactly those credentials.
+     */
+    private suspend fun whileAllowed(
+        only: BridgeCredentials? = null,
+        block: suspend (BridgeCredentials) -> Unit,
+    ) {
+        combine(conditions.foreground, credentials) { foreground, paired ->
+            paired.takeIf { foreground && (only == null || it == only) }
+        }.distinctUntilChanged()
             .collectLatest { paired -> if (paired != null) block(paired) }
     }
 
@@ -923,6 +947,14 @@ class SyncingSessionRepository(
         // half of silence on an open socket most likely means the replay is over. Best effort: a slow link can
         // pause longer, and the rest then arrives live.
         val QUIET_SOCKET = 1_500.milliseconds
+
+        // How long a session's shared flow, and its socket, outlive the last collector, so a screen that comes straight
+        // back, as after a configuration change, finds it running.
+        val LIVE_STOP = 5.seconds
+
+        // How long a catch-up with the chat on screen may hold what comes next. Past it, the socket replays the rest
+        // as it comes, so a card you wait for, such as an opened port's preview, does not wait out a slow request.
+        val REHOLD_LIMIT = 1_500.milliseconds
 
         // A load that answers sooner shows no spinner at all, only the chat (ADR 0022).
         val PROGRESS_DELAY = 150.milliseconds

@@ -42,6 +42,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -49,9 +50,11 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -64,7 +67,7 @@ import kotlin.time.Duration.Companion.seconds
  *
  * @property isLoaded false while the session's history loads after you open it. The view then shows a loading
  *   state, and draws the timeline once it is true. It stays true for the life of the view model, also when the
- *   session reloads after the app was in the background.
+ *   session catches up after the app was in the background: the repository never goes back to loading.
  * @property showProgress true once a load has taken long enough to show a spinner. A quick load shows none.
  * @property selectedThread the open tab: the one you picked while it exists, otherwise the main thread.
  * @property tabs the thread tabs the row shows, by [threadTabRow]: active, open or recent threads.
@@ -227,10 +230,6 @@ class SessionViewModel(
      */
     val links = LinkOpener(repository, sessionId, bridgeHost, viewModelScope, ::openPort)
 
-    // The last chat this view drew. Coming back from the background restarts the session's flow, which starts
-    // loading again: the view keeps showing this until the new load is ready, never the loading state.
-    @Volatile private var lastReady: SessionScreenState? = null
-
     // The chat list last built, so a change that leaves its inputs alone, such as typing, does not build it again.
     @Volatile private var lastChat: ChatList? = null
 
@@ -344,6 +343,9 @@ class SessionViewModel(
     /** How many times this view built the chat list. For tests of how often it does. */
     internal val chatBuilds: Int get() = chatBuildCount.get()
 
+    /** The newest state the earlier-window guards compare with, or null. For tests. */
+    internal val newestState: SessionScreenState? get() = newest
+
     // The read of each thread's earlier conversation still on its way, with the conversation start it reads for, so
     // folding the row again, or a newer conversation, stops it. A read that finished takes itself out.
     private val earlierReads = ConcurrentHashMap<String, EarlierRead>()
@@ -353,22 +355,43 @@ class SessionViewModel(
         val job: Job,
     )
 
+    // The newest state from the repository, which can be ahead of the screen while its list is being built. Set before
+    // anything else looks at a new state, so a tap on a stale screen sees that a newer conversation started. Declared
+    // before [load], which may set it while the view model is being built.
+    @Volatile private var newest: SessionScreenState? = null
+
+    /**
+     * The session as the repository shows it, followed for as long as this view model lives, so leaving the screen for
+     * Files, a preview or the background never starts it over. The repository closes its socket in the background and
+     * catches up in one state on return. A shared flow, not a state flow: comparing two states would walk the chat.
+     */
+    private val load: SharedFlow<SessionLoad> =
+        repository
+            .openSession(sessionId)
+            .onEach { load ->
+                when (load) {
+                    is SessionLoad.Ready -> {
+                        newest = load.state
+                        dropStaleEarlier(load.state)
+                    }
+
+                    // Another server, or none: the guards must not compare with the chat of the one before.
+                    is SessionLoad.Loading -> {
+                        newest = null
+                    }
+                }
+            }
+            // Off the main thread, where the list is built, so a busy main thread never holds the newest state back.
+            .shareIn(viewModelScope + listDispatcher, SharingStarted.Eagerly, replay = 1)
+
     val state: StateFlow<SessionUiState> =
         combine(
             // Conflated, so updates that queued while a list was being built are built once, as the latest.
-            repository
-                .openSession(sessionId)
-                .conflate()
-                .onEach { load ->
-                    (load as? SessionLoad.Ready)?.state?.let {
-                        lastReady = it
-                        dropStaleEarlier(it)
-                    }
-                },
+            load.conflate(),
             local,
             repository.connection,
         ) { load, local, connection ->
-            val ready = (load as? SessionLoad.Ready)?.state?.also { lastReady = it } ?: lastReady
+            val ready = (load as? SessionLoad.Ready)?.state
             val screen = ready ?: SessionScreenState(sessionId, session = (load as? SessionLoad.Loading)?.session)
             val selected =
                 screen.threads.firstOrNull { it.id == local.selectedThreadId }
@@ -497,7 +520,7 @@ class SessionViewModel(
         earlierReads[threadId] = read
         // The screen this was tapped on can be behind the newest state, which the list is still being built for. A
         // newer conversation that already started would never stop this read, so it does not start.
-        if (lastReady?.conversationStarts?.get(threadId) != start) {
+        if (newest?.conversationStarts?.get(threadId) != start) {
             earlierReads.remove(threadId, read)
             job.cancel()
             return
@@ -555,7 +578,7 @@ class SessionViewModel(
         earlierReads[threadId] = read
         // The newest state can be ahead of the screen this was tapped on, with a newer conversation whose list is
         // still being built. Its window is stale: no page is read for it, and it goes.
-        if (lastReady?.conversationStarts?.get(threadId) != window.start) {
+        if (newest?.conversationStarts?.get(threadId) != window.start) {
             earlierReads.remove(threadId, read)
             job.cancel()
             local.update { now ->
@@ -1058,7 +1081,7 @@ class SessionViewModel(
         // once over a live socket, so this only runs out when the socket is down.
         val PREVIEW_WAIT = 15.seconds
 
-        // Keeps the session's socket open across a configuration change such as unfolding.
+        // Keeps the chat list built across a configuration change such as unfolding.
         const val STOP_TIMEOUT_MS = 5_000L
 
         val REFUSAL_CODES =

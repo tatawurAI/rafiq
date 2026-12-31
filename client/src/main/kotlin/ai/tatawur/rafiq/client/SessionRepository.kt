@@ -47,8 +47,10 @@ interface SessionRepository {
     suspend fun refresh(): CommandResult<Unit> = CommandResult.Ok(Unit)
 
     /**
-     * One session's state. While collected, the repository keeps that session's socket open, resumes
-     * it after the cached `lastSeq` on every reconnect, and caches each event before applying it.
+     * One session's state, for what follows the session beside its view, such as a browser waiting for a card. While
+     * collected, the repository keeps that session's socket open, resumes it after the cached `lastSeq` on every
+     * reconnect, and caches each event before applying it. A repository that loads before it shows, as
+     * [openSession] does, gives the states from once it is ready, and shares one socket with [openSession].
      */
     fun session(sessionId: String): Flow<SessionScreenState>
 

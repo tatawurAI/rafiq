@@ -75,6 +75,7 @@
   <string name="back">Back</string>
   <string name="session_subtitle">%1$s · %2$s</string>
   <string name="session_loading">Loading session</string>
+  <string name="session_catching_up">Catching up with your server. Approvals, sign-ins and previews wait until then.</string>
   <plurals name="thread_needs_you">
     <item quantity="one">%1$d approval waiting on you</item>
     <item quantity="other">%1$d approvals waiting on you</item>
@@ -328,6 +329,7 @@
   <string name="link_refused_too_long">This link is longer than any real one.</string>
   <string name="link_refused_preview_path">Your server does not open a preview at this path.</string>
   <string name="link_could_not_open">Could not open this link.</string>
+  <string name="link_catching_up">Your phone is still catching up with your server, so nothing was sent. Try again in a moment.</string>
   <string name="link_sign_in_failed_title">Sign-in not started</string>
   <string name="link_sign_in_relay_off">The sign-in relay is off on your server.</string>
   <string name="link_sign_in_ports_unknown">Your server cannot see which ports this session listens on.</string>

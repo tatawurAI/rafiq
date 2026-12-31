@@ -69,6 +69,7 @@ internal class FakeSessionRepository(
     val screen = MutableStateFlow(initial)
     var promptResult: CommandResult<Unit> = CommandResult.Ok(Unit)
     var approveResult: CommandResult<Unit> = CommandResult.Ok(Unit)
+    val answered = mutableListOf<String>()
     val prompts = mutableListOf<String>()
     val clientIds = mutableListOf<String?>()
     val promptImageIds = mutableListOf<List<String>>()
@@ -211,7 +212,10 @@ internal class FakeSessionRepository(
         approvalId: String,
         optionId: String,
         answers: Map<String, String>?,
-    ): CommandResult<Unit> = approveResult
+    ): CommandResult<Unit> {
+        answered += approvalId
+        return approveResult
+    }
 
     override suspend fun hookSetup(sessionId: String): CommandResult<HookSetupPreview> = CommandResult.NotFound
 
@@ -250,10 +254,16 @@ internal class FakeSessionRepository(
         return closeResult
     }
 
+    /** The sign-ins asked of your server, by URL. */
+    val signIns = mutableListOf<String>()
+
     override suspend fun startSignIn(
         sessionId: String,
         url: String,
-    ): CommandResult<SignInStart> = CommandResult.NotFound
+    ): CommandResult<SignInStart> {
+        signIns += url
+        return CommandResult.NotFound
+    }
 
     override suspend fun openPreview(
         previewId: String,

@@ -186,14 +186,18 @@ fun SessionRoute(
                     onDismiss = viewModel::hidePreviews,
                 )
             }
-        PreviewsSheet(sheet, state.screen.openPorts, sheetActions)
+        CompositionLocalProvider(LocalCatchingUp provides state.catchingUp) {
+            PreviewsSheet(sheet, state.screen.openPorts, sheetActions)
+        }
     }
     state.closePrompt?.let {
-        ClosePreviewDialog(
-            it,
-            onClose = viewModel::closeAndOpen,
-            onKeep = viewModel::keepPreviews,
-        )
+        CompositionLocalProvider(LocalCatchingUp provides state.catchingUp) {
+            ClosePreviewDialog(
+                it,
+                onClose = viewModel::closeAndOpen,
+                onKeep = viewModel::keepPreviews,
+            )
+        }
     }
     val hinge = LocalHinge.current
     val landing = Landing(landAtLatest, onLandedAtLatest)
@@ -319,29 +323,36 @@ fun SessionScreen(
             landing.onLanded()
         }
     }
-    val screenActions = remember(actions, scroll) { actions.scrollingOnSend(scroll) }
+    val catchingUp = state.catchingUp
+    val screenActions =
+        remember(actions, scroll, catchingUp) {
+            actions.scrollingOnSend(scroll).let { if (catchingUp) it.whileCatchingUp() else it }
+        }
     // The bottom pane drops the pinned approval while you type, so the timeline's card then keeps
     // its own buttons.
     val answeredBelow = !WindowInsets.isImeVisible
-    FoldSplit(
-        hinge = hinge,
-        modifier = modifier,
-        fitBottomToKeyboard = true,
-        single = { SingleColumnSession(state, screenActions, dictation, scroll) },
-        top = {
-            Column(modifier = Modifier.fillMaxSize()) {
-                TimelinePane(
-                    state,
-                    screenActions,
-                    compact = false,
-                    scroll,
-                    pinnedAnsweredBelow = answeredBelow,
-                    showTabs = false,
-                ) {}
-            }
-        },
-        bottom = { SessionBottomPane(state, screenActions, dictation) },
-    )
+    CompositionLocalProvider(LocalCatchingUp provides catchingUp) {
+        FoldSplit(
+            hinge = hinge,
+            modifier = modifier,
+            fitBottomToKeyboard = true,
+            single = { SingleColumnSession(state, screenActions, dictation, scroll) },
+            top = {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    TimelinePane(
+                        state,
+                        screenActions,
+                        compact = false,
+                        scroll,
+                        pinnedAnsweredBelow = answeredBelow,
+                        showTabs = false,
+                    ) {}
+                    if (catchingUp) CatchingUpNote()
+                }
+            },
+            bottom = { SessionBottomPane(state, screenActions, dictation) },
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -378,6 +389,7 @@ private fun SingleColumnSession(
                 verticalArrangement = Arrangement.spacedBy(spacing.small),
             ) {
                 FeedbackBar(state.feedback, actions.onDismissFeedback)
+                if (state.catchingUp) CatchingUpNote()
                 val pinned = state.pinned
                 if (pinned != null && !imeVisible && !pinnedCardOnScreen) {
                     PinnedApproval(

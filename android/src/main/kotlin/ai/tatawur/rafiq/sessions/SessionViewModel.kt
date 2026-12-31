@@ -69,6 +69,8 @@ import kotlin.time.Duration.Companion.seconds
  *   state, and draws the timeline once it is true. It stays true for the life of the view model, also when the
  *   session catches up after the app was in the background: the repository never goes back to loading.
  * @property showProgress true once a load has taken long enough to show a spinner. A quick load shows none.
+ * @property catchingUp true while the chat shows from the cache because your server has not yet confirmed it is
+ *   current (ADR 0025). It may be behind, so approvals, sign-ins and port and preview actions are off until then.
  * @property selectedThread the open tab: the one you picked while it exists, otherwise the main thread.
  * @property tabs the thread tabs the row shows, by [threadTabRow]: active, open or recent threads.
  * @property earlierTabs how many threads wait behind the "earlier" tab, or zero for no such tab.
@@ -99,6 +101,7 @@ data class SessionUiState(
     val screen: SessionScreenState,
     val isLoaded: Boolean = false,
     val showProgress: Boolean = false,
+    val catchingUp: Boolean = false,
     val selectedThread: ThreadTab? = null,
     val tabs: List<ThreadTab> = emptyList(),
     val earlierTabs: Int = 0,
@@ -228,7 +231,7 @@ class SessionViewModel(
      * Links you tap in Terminal and Chat. A `localhost` link opens through [openPort] at its own path, as a port
      * card does at `/`.
      */
-    val links = LinkOpener(repository, sessionId, bridgeHost, viewModelScope, ::openPort)
+    val links = LinkOpener(repository, sessionId, bridgeHost, viewModelScope, ::openPort, catchingUp = { catchingUp })
 
     // The chat list last built, so a change that leaves its inputs alone, such as typing, does not build it again.
     @Volatile private var lastChat: ChatList? = null
@@ -355,6 +358,11 @@ class SessionViewModel(
         val job: Job,
     )
 
+    // True while the newest state is a cached chat your server has not confirmed yet (ADR 0025). Read by the actions,
+    // which must not act on a chat that may be behind, so it does not wait for the screen's state to be built.
+    private val catchingUp: Boolean
+        get() = (load.replayCache.lastOrNull() as? SessionLoad.Ready)?.catchingUp == true
+
     // The newest state from the repository, which can be ahead of the screen while its list is being built. Set before
     // anything else looks at a new state, so a tap on a stale screen sees that a newer conversation started. Declared
     // before [load], which may set it while the view model is being built.
@@ -412,6 +420,7 @@ class SessionViewModel(
                 screen = screen,
                 isLoaded = ready != null,
                 showProgress = ready == null && (load as? SessionLoad.Loading)?.showProgress == true,
+                catchingUp = (load as? SessionLoad.Ready)?.catchingUp == true,
                 selectedThread = selected,
                 tabs = tabRow.shown,
                 earlierTabs = tabRow.earlier,
@@ -774,7 +783,7 @@ class SessionViewModel(
         optionId: String,
         answers: Map<String, String>?,
     ) {
-        if (approvalId in local.value.answering) return
+        if (approvalId in local.value.answering || catchingUp) return
         local.update { it.copy(answering = it.answering + approvalId) }
         viewModelScope.launch {
             val result = repository.approve(approvalId, optionId, answers)
@@ -827,7 +836,7 @@ class SessionViewModel(
         port: Int,
         path: String = ROOT_PATH,
     ) {
-        if (claiming) return
+        if (claiming || catchingUp) return
         local.update { it.copy(previews = null) }
         waiting?.cancel()
         val screen = state.value.screen
@@ -866,7 +875,8 @@ class SessionViewModel(
      */
     fun goToAddress() {
         val sheet = local.value.previews ?: return
-        if (sheet.address.isBlank()) return
+        // The Go button is off while catching up. A port goes to your server, and so may a link's sign-in.
+        if (sheet.address.isBlank() || catchingUp) return
         when (val address = parsePreviewAddress(sheet.address, bridgeHost)) {
             is PreviewAddress.Port -> {
                 val listening =
@@ -897,7 +907,7 @@ class SessionViewModel(
     /** You said yes on [SessionUiState.closePrompt]: its preview closes, then the port is asked for once more. */
     fun closeAndOpen() {
         val prompt = local.value.closePrompt
-        if (prompt == null || claiming) return
+        if (prompt == null || claiming || catchingUp) return
         local.update { it.copy(closePrompt = null) }
         waiting?.cancel()
         whileClaiming {

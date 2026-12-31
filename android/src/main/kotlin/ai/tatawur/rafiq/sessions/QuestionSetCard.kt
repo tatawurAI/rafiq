@@ -84,12 +84,13 @@ internal fun QuestionSetCard(
             )
         }
         if (onSkip != null) {
+            val canSkip = !answering && !LocalCatchingUp.current
             TextButton(
                 onClick = onSkip,
-                enabled = !answering,
+                enabled = canSkip,
                 modifier = Modifier.heightIn(min = RafiqTheme.spacing.minTouchTarget),
             ) {
-                Text(stringResource(R.string.question_skip), color = RafiqTheme.colors.textMuted)
+                Text(stringResource(R.string.question_skip), color = forState(RafiqTheme.colors.textMuted, canSkip))
             }
         }
         if (answering) {
@@ -230,9 +231,9 @@ private fun OptionRow(
         enabled = enabled,
     ) {
         Column(Modifier.padding(horizontal = spacing.smallMedium, vertical = spacing.small)) {
-            Text(option.label, style = MaterialTheme.typography.labelLarge, color = colors.text)
+            Text(option.label, style = MaterialTheme.typography.labelLarge, color = forState(colors.text, enabled))
             option.description?.takeIf(String::isNotBlank)?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                Text(it, style = MaterialTheme.typography.bodySmall, color = forState(colors.textSecondary, enabled))
             }
         }
     }
@@ -253,15 +254,15 @@ private fun StepButtons(
             enabled = enabled && canGoBack,
             modifier = Modifier.weight(1f).heightIn(min = spacing.minTouchTarget),
             shape = MaterialTheme.shapes.small,
-            border = BorderStroke(spacing.hairline, RafiqTheme.colors.borderStrong),
-        ) { Text(stringResource(R.string.question_back), color = RafiqTheme.colors.text) }
+            border = actionBorder(enabled && canGoBack),
+        ) { Text(stringResource(R.string.question_back), color = RafiqTheme.colors.actionLabel(enabled && canGoBack)) }
         OutlinedButton(
             onClick = onNext,
             enabled = enabled && canGoNext,
             modifier = Modifier.weight(1f).heightIn(min = spacing.minTouchTarget),
             shape = MaterialTheme.shapes.small,
-            border = BorderStroke(spacing.hairline, RafiqTheme.colors.borderStrong),
-        ) { Text(stringResource(R.string.question_next), color = RafiqTheme.colors.text) }
+            border = actionBorder(enabled && canGoNext),
+        ) { Text(stringResource(R.string.question_next), color = RafiqTheme.colors.actionLabel(enabled && canGoNext)) }
     }
 }
 
@@ -315,11 +316,12 @@ private fun Review(
             enabled = !answering,
             modifier = Modifier.heightIn(min = spacing.minTouchTarget),
             shape = MaterialTheme.shapes.small,
-            border = BorderStroke(spacing.hairline, colors.borderStrong),
-        ) { Text(stringResource(R.string.question_back), color = colors.text) }
+            border = actionBorder(!answering),
+        ) { Text(stringResource(R.string.question_back), color = colors.actionLabel(!answering)) }
         Button(
             onClick = onSend,
-            enabled = !answering && state.canSend(questions),
+            // Your picks stay yours to change, but a chat that may be behind your server sends none (ADR 0025).
+            enabled = !answering && !LocalCatchingUp.current && state.canSend(questions),
             modifier = Modifier.weight(1f).heightIn(min = spacing.minTouchTarget),
             shape = MaterialTheme.shapes.small,
         ) { Text(stringResource(R.string.question_send, questions.count(state::answered))) }

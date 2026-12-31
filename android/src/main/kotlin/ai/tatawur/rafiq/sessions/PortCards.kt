@@ -55,12 +55,15 @@ fun PortOpenedCard(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+            // The port may have closed since the chat on screen (ADR 0025).
+            val enabled = !LocalCatchingUp.current
             OutlinedButton(
                 onClick = { onOpen(item.port) },
+                enabled = enabled,
                 modifier = Modifier.heightIn(min = spacing.minTouchTarget),
                 shape = MaterialTheme.shapes.small,
-                border = BorderStroke(spacing.hairline, RafiqTheme.colors.borderStrong),
-            ) { Text(stringResource(R.string.port_card_open), color = RafiqTheme.colors.text) }
+                border = actionBorder(enabled),
+            ) { Text(stringResource(R.string.port_card_open), color = RafiqTheme.colors.actionLabel(enabled)) }
         }
     }
 }

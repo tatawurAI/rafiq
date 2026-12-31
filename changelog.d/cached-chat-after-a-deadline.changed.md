@@ -1,0 +1,1 @@
+When your server is slow to answer, a session you have opened before now shows its chat after a second and a half, marked as catching up, instead of a spinner for up to half a minute. Approvals, sign-ins and previews wait until the chat has caught up.

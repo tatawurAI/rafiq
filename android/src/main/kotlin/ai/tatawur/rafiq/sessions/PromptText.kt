@@ -42,6 +42,10 @@ internal fun promptText(prompt: LinkPrompt): PromptText =
             PromptText(stringResource(R.string.link_refused_title), stringResource(R.string.link_could_not_open))
         }
 
+        is LinkPrompt.CatchingUp -> {
+            PromptText(stringResource(R.string.link_refused_title), stringResource(R.string.link_catching_up))
+        }
+
         is LinkPrompt.NotOpened -> {
             PromptText(stringResource(R.string.link_sign_in_failed_title), stringResource(problemText(prompt.problem)))
         }

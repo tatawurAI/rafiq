@@ -13,6 +13,7 @@ import ai.tatawur.rafiq.client.SessionRepository
 import ai.tatawur.rafiq.client.SessionScreenState
 import ai.tatawur.rafiq.client.SignInStart
 import ai.tatawur.rafiq.client.roomFor
+import ai.tatawur.rafiq.client.serverNowMs
 import ai.tatawur.rafiq.client.toListItems
 import ai.tatawur.rafiq.client.withoutValue
 import ai.tatawur.rafiq.protocol.Event
@@ -61,6 +62,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.absoluteValue
 import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -235,7 +237,8 @@ class SyncingSessionRepository(
     /**
      * The session behind a [CatchUpHold] (ADR 0020, ADR 0022). It starts from the session's
      * kept fold, so the cached history is not folded again, and always asks your server what is new with
-     * `GET /sessions/{id}/events` before it shows anything: a chat is drawn only once it is known to be current. It
+     * `GET /sessions/{id}/events` before it shows the chat as current. If that takes longer than [CONFIRM_DEADLINE],
+     * the cached chat shows, marked as catching up, until the answer moves it to where your server is (ADR 0025). It
      * caches and folds the answer, shows it once, and only then opens the socket for what comes next. The loading
      * state has no spinner for its first [PROGRESS_DELAY], so a quick answer shows none. Without the history in
      * hand, because the bridge predates the route or could not be reached, the socket replays it instead and the
@@ -282,6 +285,11 @@ class SyncingSessionRepository(
                 delay(PROGRESS_DELAY)
                 lock.withLock { show(hold.slow()) }
             }
+            // After it, a cached chat shows as catching up (ADR 0025). Only the hold at open has one.
+            launch {
+                delay(CONFIRM_DEADLINE)
+                lock.withLock { show(hold.deadline()) }
+            }
         }
         var state = currentOrEmpty(sessionId, pairedAs?.baseUrl)
         lock.withLock {
@@ -289,11 +297,21 @@ class SyncingSessionRepository(
             if (pairedAs == null) show(hold.release())
         }
         var quiet: Job? = null
+        // A socket that never pauses and never reaches the head, which only a phone clock more than [AT_HEAD] off from
+        // your server's can make, would otherwise hold the chat for good.
+        var streamLimit: Job? = null
         val watch =
             object : SocketWatch {
                 override fun heard() {
                     quiet?.cancel()
                     if (!hold.holding) return
+                    if (streamLimit == null) {
+                        streamLimit =
+                            launch {
+                                delay(HELD_STREAM_CAP)
+                                lock.withLock { show(hold.release()) }
+                            }
+                    }
                     quiet =
                         launch {
                             delay(QUIET_SOCKET)
@@ -317,14 +335,23 @@ class SyncingSessionRepository(
             whileAllowed(pairedAs) { paired ->
                 // Back from the background, or after the link changed, with the chat on screen: catch up in one
                 // request again, but for no longer than [REHOLD_LIMIT].
-                val reheld = resumed && !hold.holding
-                if (reheld) lock.withLock { hold.rehold() }
+                // Once drawn, the chat is on screen, confirmed or still marked as catching up.
+                val reheld = resumed && hold.drawn
+                if (reheld) {
+                    lock.withLock { hold.rehold() }
+                    streamLimit?.cancel()
+                    streamLimit = null
+                }
                 resumed = true
                 counted {
                     val commit: suspend (SessionScreenState) -> Unit = { next ->
                         state = next
                         kept.moved(paired.baseUrl)
-                        lock.withLock { show(hold.applied(next)) }
+                        // An event stamped about now is at the head of the log: the replay is over. A chat with no
+                        // stamped activity yet, as one started again from nothing, says nothing about it.
+                        val stamped = next.serverNowMs
+                        val atHead = stamped > 0 && (nowMs() - stamped).absoluteValue <= AT_HEAD.inWholeMilliseconds
+                        lock.withLock { show(hold.applied(next, atHead)) }
                     }
                     if (hold.holding) {
                         link.value = ConnectionState.Connecting
@@ -948,6 +975,15 @@ class SyncingSessionRepository(
         // pause longer, and the rest then arrives live.
         val QUIET_SOCKET = 1_500.milliseconds
 
+        // How close to now an event's own stamp must be for it to be at the head of the log, live rather than
+        // replayed. A busy agent's events are, so a hold on its socket ends at its first event. Your phone's clock is
+        // compared with your server's stamps: both are usually set from the network, well within this.
+        val AT_HEAD = 2.seconds
+
+        // The longest a hold waits on a socket that keeps talking without reaching the head, counted from its first
+        // frame. Only a phone clock off from your server's by more than [AT_HEAD] can keep it from the head for good.
+        val HELD_STREAM_CAP = 30.seconds
+
         // How long a session's shared flow, and its socket, outlive the last collector, so a screen that comes straight
         // back, as after a configuration change, finds it running.
         val LIVE_STOP = 5.seconds
@@ -955,6 +991,11 @@ class SyncingSessionRepository(
         // How long a catch-up with the chat on screen may hold what comes next. Past it, the socket replays the rest
         // as it comes, so a card you wait for, such as an opened port's preview, does not wait out a slow request.
         val REHOLD_LIMIT = 1_500.milliseconds
+
+        // How long a hold waits for your server to confirm the chat before it shows the cached one, marked as
+        // catching up (ADR 0025). A confirm takes one round trip, about 70 ms on a quick link. A cold, relayed mobile
+        // link with a fresh TLS handshake takes about three of 300 ms each. Waiting longer only keeps you on a spinner.
+        val CONFIRM_DEADLINE = 1_500.milliseconds
 
         // A load that answers sooner shows no spinner at all, only the chat (ADR 0022).
         val PROGRESS_DELAY = 150.milliseconds

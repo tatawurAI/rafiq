@@ -6,7 +6,6 @@ import ai.tatawur.rafiq.protocol.OpenPort
 import ai.tatawur.rafiq.protocol.api.BusyPreview
 import ai.tatawur.rafiq.ui.theme.RafiqTheme
 import ai.tatawur.rafiq.ui.theme.plexMono
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -106,6 +105,8 @@ private fun AddressField(
 ) {
     val spacing = RafiqTheme.spacing
     val canGo = sheet.address.isNotBlank()
+    // A port or a sign-in it names would ask your server to act while the chat may be behind it (ADR 0025).
+    val catchingUp = LocalCatchingUp.current
     val problem = sheet.problem
     Row(
         horizontalArrangement = Arrangement.spacedBy(spacing.small),
@@ -129,12 +130,12 @@ private fun AddressField(
                     keyboardType = KeyboardType.Uri,
                     imeAction = ImeAction.Go,
                 ),
-            keyboardActions = KeyboardActions(onGo = { if (canGo) actions.onGo() }),
+            keyboardActions = KeyboardActions(onGo = { if (canGo && !catchingUp) actions.onGo() }),
             colors = newSessionFieldColors(),
         )
         Button(
             onClick = actions.onGo,
-            enabled = canGo,
+            enabled = canGo && !catchingUp,
             // Level with the field's outline, which sits below the room its floating label takes.
             modifier = Modifier.padding(top = spacing.small).heightIn(min = spacing.largeTouchTarget),
             shape = MaterialTheme.shapes.small,
@@ -171,14 +172,17 @@ private fun OpenPortRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        // The port may have closed since the chat on screen (ADR 0025).
+        val enabled = !LocalCatchingUp.current
         OutlinedButton(
             onClick = { onOpen(port.port) },
+            enabled = enabled,
             modifier = Modifier.heightIn(min = spacing.minTouchTarget),
             shape = MaterialTheme.shapes.small,
-            border = BorderStroke(spacing.hairline, RafiqTheme.colors.borderStrong),
+            border = actionBorder(enabled),
         ) {
             val text = if (port.previewId == null) R.string.port_card_open else R.string.port_open_again
-            Text(stringResource(text), color = RafiqTheme.colors.text)
+            Text(stringResource(text), color = RafiqTheme.colors.actionLabel(enabled))
         }
     }
 }
@@ -203,7 +207,12 @@ fun ClosePreviewDialog(
                 color = RafiqTheme.colors.text,
             )
         },
-        confirmButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.port_close_confirm)) } },
+        confirmButton = {
+            // Closing a preview asks your server to act, so it waits while the chat catches up (ADR 0025).
+            TextButton(onClick = onClose, enabled = !LocalCatchingUp.current) {
+                Text(stringResource(R.string.port_close_confirm))
+            }
+        },
         dismissButton = { TextButton(onClick = onKeep) { Text(stringResource(R.string.port_close_keep)) } },
     )
 }

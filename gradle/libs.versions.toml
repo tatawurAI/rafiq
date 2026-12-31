@@ -22,7 +22,10 @@ activity-compose = "1.13.0"
 # entry below.
 navigation-compose = "2.10.2"
 # Markdown in chat bubbles. Apache-2.0. Releases after 0.41 need compileSdk 37. It brings no
-# Compose artifacts of its own, so the Compose BOM decides those versions.
+# Compose artifacts of its own, so the Compose BOM decides those versions. On an upgrade, re-check
+# what GrowingMarkdown relies on: StreamingMarkdownSuccess draws the stable and tail blocks in two
+# positional loops, MarkdownElementInternal remembers each block on (node, content, typography) and
+# skips, and LinkedMarkdownText mirrors MarkdownParagraph and MarkdownHeader. See GrowingMarkdown.kt.
 markdown-renderer = "0.46.0"
 # Fold posture (hinge position and state) for the half-folded layout.
 window = "1.5.0"

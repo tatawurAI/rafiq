@@ -6,7 +6,6 @@ import ai.tatawur.rafiq.protocol.OpenPort
 import ai.tatawur.rafiq.protocol.api.BusyPreview
 import ai.tatawur.rafiq.ui.theme.RafiqTheme
 import ai.tatawur.rafiq.ui.theme.plexMono
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row

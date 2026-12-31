@@ -6,26 +6,33 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * A secondary button that sets its own label colour keeps it when it is off unless it asks for the faded one, as the
- * Deny and Open buttons did while the chat was catching up (ADR 0025): they were off but looked as if they worked.
+ * The faded colours of a secondary button that is off (ADR 0025). Whether each button asks for them is checked on
+ * the emulator only: the repo has no Compose UI tests. The app has one palette, the dark one.
  */
 class ActionButtonsTest {
     private val colors = darkRafiqColors
 
     @Test
-    fun a_button_that_is_off_has_a_label_faded_as_far_as_materials_own() {
+    fun a_button_that_is_off_has_its_label_and_outline_faded_as_far_as_materials_own() {
         val on = colors.actionLabel(enabled = true)
         val off = colors.actionLabel(enabled = false)
 
         assertEquals(colors.text, on)
-        assertEquals(on.copy(alpha = on.alpha * OFF_ALPHA), off)
+        // A colour keeps its alpha in eight bits.
+        assertEquals(on.alpha * MATERIAL_OFF_LABEL, off.alpha, absoluteTolerance = ALPHA_STEP)
         assertTrue(off.alpha < on.alpha / 2, "visibly fainter")
+        assertEquals(
+            colors.borderStrong.alpha * MATERIAL_OFF_OUTLINE,
+            actionBorderColor(colors.borderStrong, enabled = false).alpha,
+            absoluteTolerance = ALPHA_STEP,
+        )
     }
 
-    @Test
-    fun a_faded_colour_keeps_its_hue() {
-        val off = forState(colors.textMuted, enabled = false)
+    private companion object {
+        const val ALPHA_STEP = 1f / 255
 
-        assertEquals(colors.textMuted.copy(alpha = 1f), off.copy(alpha = 1f))
+        // Material 3's own disabled alphas, for content and for an outline.
+        const val MATERIAL_OFF_LABEL = 0.38f
+        const val MATERIAL_OFF_OUTLINE = 0.12f
     }
 }

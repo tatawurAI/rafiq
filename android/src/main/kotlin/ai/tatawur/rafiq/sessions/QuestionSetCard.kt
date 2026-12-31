@@ -231,9 +231,9 @@ private fun OptionRow(
         enabled = enabled,
     ) {
         Column(Modifier.padding(horizontal = spacing.smallMedium, vertical = spacing.small)) {
-            Text(option.label, style = MaterialTheme.typography.labelLarge, color = colors.text)
+            Text(option.label, style = MaterialTheme.typography.labelLarge, color = forState(colors.text, enabled))
             option.description?.takeIf(String::isNotBlank)?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                Text(it, style = MaterialTheme.typography.bodySmall, color = forState(colors.textSecondary, enabled))
             }
         }
     }
